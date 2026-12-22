@@ -362,6 +362,9 @@ def test_stopped_daemon_gives_one_line_and_exit_code_3(running):
 
 
 def test_daemon_stops_promptly_during_a_refresh(machine):
+    # More repositories than collector threads, so that work is still queued.
+    for number in range(20):
+        make_repo(machine.root / f"extra-{number}", commit=False)
     slow = machine.base / "bin" / "git"
     slow.write_text("#!/bin/sh\nexec /bin/sleep 30\n")
     machine.start_daemon()
