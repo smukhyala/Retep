@@ -19,6 +19,7 @@ import pytest
 from conftest import git, make_repo
 
 from retep import config as settings
+from retep.client import Client, RequestFailed
 from retep.config import Config
 
 RETEP = Path(sys.executable).parent / "retep"
@@ -58,6 +59,28 @@ statements = [
     {"text": "An invented claim.", "fact_ids": ["made-up"]},
 ]
 item = {"type": "agent_message", "text": json.dumps({"statements": statements})}
+print(json.dumps({"type": "item.completed", "item": item}))
+"""
+
+# Codex doing a job: it notes that it started, and ends once the test lets it.
+WORKING_CODEX = """
+import json
+import os
+import sys
+import time
+from pathlib import Path
+
+prompt = sys.stdin.read()
+home = Path(os.environ["HOME"])
+with open(home / "starts", "a") as handle:
+    handle.write("start\\n")
+print(json.dumps({"type": "thread.started", "thread_id": "thread-1"}), flush=True)
+Path("parser.py").write_text("done = True\\n")
+end = time.monotonic() + 60
+while not (home / "go-on").exists() and time.monotonic() < end:
+    time.sleep(0.05)
+report = {"outcome": "done", "summary": "Half: \\ud800", "requested_profile": None, "reason": None}
+item = {"type": "agent_message", "text": json.dumps(report)}
 print(json.dumps({"type": "item.completed", "item": item}))
 """
 
@@ -414,6 +437,61 @@ def test_daemon_stops_promptly_while_a_client_waits(machine, stop_signal):
     finally:
         waiting.kill()
         waiting.wait()
+
+
+@pytest.mark.parametrize("stop_signal", [signal.SIGTERM, signal.SIGKILL])
+def test_job_outlives_the_daemon_and_is_recorded(machine, stop_signal):
+    codex = machine.base / "bin" / "codex"
+    codex.write_text(f"#!{sys.executable}\n{WORKING_CODEX}")
+    machine.start_daemon()
+    machine.cli("status", "--refresh")
+    client = Client()
+    body = {"project": "engine", "prompt": "Finish the parser", "submission_id": "s1"}
+    with pytest.raises(RequestFailed, match="projects allow engine"):
+        client.post("/jobs", body)
+    command = 'echo prepared > "$HOME/setup"'
+    client.post("/projects/allow", {"name": "engine", "setup_command": command})
+    job_id = client.post("/jobs", body)["job"]["id"]
+    starts = machine.home / "starts"
+    try:
+        wait_until(starts.exists)
+        started = time.monotonic()
+        machine.stop_daemon(stop_signal)
+        assert time.monotonic() - started < 10
+        if stop_signal == signal.SIGTERM:
+            assert "Traceback" not in machine.log.read_text()
+
+        machine.start_daemon()
+        assert client.get(f"/jobs/{job_id}")["job"]["state"] == "running"
+        assert client.post("/jobs", body)["created"] is False
+    finally:
+        (machine.home / "go-on").touch()
+    wait_until(lambda: client.get(f"/jobs/{job_id}")["job"]["state"] != "running")
+
+    # This job's report holds half a character, which must not break the answers.
+    job = client.get("/jobs")["jobs"][0]
+    assert (job["state"], job["error"]) == ("succeeded", None)
+    assert job["changed_files"] == ["parser.py"]
+    assert starts.read_text() == "start\n"
+    assert (machine.home / "setup").read_text() == "prepared\n"
+    kinds = []
+    for event in client.get(f"/jobs/{job_id}/events")["events"]:
+        kinds.append(event["kind"])
+    assert kinds == ["started", "setup", "message", "finished"]
+    assert "+done = True" in client.get(f"/jobs/{job_id}/diff")["diff"]
+    engine = machine.root / "engine"
+    assert git(engine, "show", f"retep/{job_id}:parser.py") == "done = True"
+    assert not (engine / "parser.py").exists()
+    assert client.post(f"/jobs/{job_id}/stop")["job"]["state"] == "succeeded"
+    with pytest.raises(RequestFailed, match="asks for no approval"):
+        client.post(f"/jobs/{job_id}/approve")
+
+
+def wait_until(condition) -> None:
+    end = time.monotonic() + 20
+    while not condition():
+        assert time.monotonic() < end, "waited too long"
+        time.sleep(0.05)
 
 
 def test_relink_shows_the_facts_of_the_new_place(running):

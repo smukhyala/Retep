@@ -5,7 +5,8 @@ from pathlib import Path
 
 import pytest
 
-from retep.codex_cli import build_command, find_codex
+from retep import codex_cli
+from retep.codex_cli import build_command, find_codex, tool_folders
 
 SCHEMA = Path("/tmp/schema.json")
 
@@ -68,6 +69,8 @@ def test_read_command_matches_the_trial(codex):
         ":minimal": "read",
         str(release): "read",
         str(standalone): "read",
+        "/tmp": "deny",
+        "/private/tmp": "deny",
         ":workspace_roots": {".": "read"},
     }
 
@@ -121,8 +124,8 @@ def test_a_program_near_home_never_opens_home(location):
     table = filesystem(build_command(codex, "read", False, SCHEMA))
     assert table[str(codex.resolve())] == "read"
     home = Path.home().resolve()
-    for key in table:
-        if key.startswith("/"):
+    for key, rule in table.items():
+        if key.startswith("/") and rule != "deny":
             assert not home.is_relative_to(key)
             assert Path(key) != home / ".local"
 
@@ -146,3 +149,78 @@ def test_find_codex_looks_in_local_bin(codex, tmp_path, monkeypatch):
 def test_find_codex_when_not_installed(tmp_path, monkeypatch):
     monkeypatch.setenv("PATH", str(tmp_path))
     assert find_codex() is None
+
+
+def test_explain_command_still_works(codex, monkeypatch):
+    """No tool folders, nothing writable, and the shared temporary folder is closed."""
+    (Path.home() / ".local" / "share" / "uv" / "python").mkdir(parents=True)
+    command = build_command(codex, "read", False, SCHEMA, ephemeral=True)
+    table = filesystem(command)
+    assert len(table) == 6
+    assert table["/tmp"] == "deny" and table["/private/tmp"] == "deny"
+    assert table[":workspace_roots"] == {".": "read"}
+    assert "write" not in table.values()
+    assert command[-2:] == ["--ephemeral", "-"]
+
+
+def test_shared_temporary_folder_that_is_missing_is_left_out(codex, tmp_path, monkeypatch):
+    monkeypatch.setattr(codex_cli, "SHARED_TEMPORARY", [tmp_path / "gone"])
+    assert str(tmp_path / "gone") not in filesystem(build_command(codex, "read", False, SCHEMA))
+
+
+def test_extra_entries_exist_and_the_strictest_wins(codex, tmp_path):
+    there = tmp_path / "there"
+    there.mkdir()
+    both = tmp_path / "both"
+    both.mkdir()
+    command = build_command(
+        codex,
+        "read",
+        False,
+        SCHEMA,
+        readable=[there, tmp_path / "gone", both],
+        writable=[both],
+        denied=[both, tmp_path / ".env"],
+    )
+    table = filesystem(command)
+    assert table[str(there)] == "read"
+    assert str(tmp_path / "gone") not in table
+    assert table[str(both)] == "deny"
+    assert table[str(tmp_path / ".env")] == "deny"
+
+
+def test_tool_folders_are_those_of_the_trial(tmp_path, monkeypatch):
+    assert codex_cli.PACKAGE_PREFIXES == [Path("/usr/local"), Path("/opt/homebrew")]
+    assert codex_cli.PACKAGE_FOLDERS == [
+        "bin",
+        "Cellar",
+        "opt",
+        "lib",
+        "share",
+        "include",
+        "Frameworks",
+        "etc/openssl@3",
+        "etc/ca-certificates",
+    ]
+    assert codex_cli.DEVELOPER_TOOLS == Path("/Library/Developer/CommandLineTools")
+    local = tmp_path / "local"
+    for name in codex_cli.PACKAGE_FOLDERS:
+        (local / name).mkdir(parents=True)
+    (local / "var").mkdir()
+    brew = tmp_path / "brew"
+    (brew / "bin").mkdir(parents=True)
+    (brew / "lib").write_text("a file, not a folder")
+    developer = tmp_path / "developer"
+    developer.mkdir()
+    python = Path.home() / ".local" / "share" / "uv" / "python"
+    python.mkdir(parents=True)
+    monkeypatch.setattr(codex_cli, "PACKAGE_PREFIXES", [local, brew, tmp_path / "gone"])
+    monkeypatch.setattr(codex_cli, "DEVELOPER_TOOLS", developer)
+    expected = [python.resolve(), developer]
+    for name in codex_cli.PACKAGE_FOLDERS:
+        expected.append(local / name)
+    expected.append(brew / "bin")
+    assert tool_folders() == expected
+    developer.rmdir()
+    python.rmdir()
+    assert developer not in tool_folders() and python.resolve() not in tool_folders()

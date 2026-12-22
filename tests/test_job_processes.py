@@ -1,0 +1,206 @@
+"""Recognising and stopping processes. Every process here is started by the test itself."""
+
+import os
+import signal
+import subprocess
+import sys
+import time
+
+import psutil
+import pytest
+
+from retep import processes
+from retep.processes import ProcessRecord, identify, is_alive, stop_tree
+
+LIFETIME = 60
+SLEEP = f"import time; time.sleep({LIFETIME})"
+
+# Starts a child, notes its ID in the file given, and then sleeps or ends.
+PARENT = f"""
+import subprocess, sys, time
+child = subprocess.Popen(
+    [sys.executable, "-c", {SLEEP!r}], start_new_session=sys.argv[2] == "own-session"
+)
+with open(sys.argv[1], "w") as handle:
+    handle.write(str(child.pid) + "\\n")
+if sys.argv[3] == "stay":
+    time.sleep({LIFETIME})
+"""
+
+IGNORES_TERM = f"""
+import signal, time
+signal.signal(signal.SIGTERM, signal.SIG_IGN)
+print("ready", flush=True)
+time.sleep({LIFETIME})
+"""
+
+
+@pytest.fixture
+def start():
+    """Start Python code as the leader of its own session. It is ended after the test."""
+    started = []
+
+    def run(code, *args, **options):
+        command = [sys.executable, "-c", code]
+        for arg in args:
+            command.append(str(arg))
+        process = subprocess.Popen(command, start_new_session=True, **options)
+        started.append(process)
+        return process
+
+    yield run
+    for process in started:
+        if process.poll() is None:
+            process.kill()
+        process.wait(10)
+        if process.stdout is not None:
+            process.stdout.close()
+
+
+@pytest.fixture
+def child_of(tmp_path):
+    """Wait for the ID that PARENT notes. The child is ended after the test."""
+    records = []
+
+    def read():
+        file = tmp_path / "child"
+        end = time.monotonic() + 10
+        while not (file.exists() and file.read_text().endswith("\n")):
+            assert time.monotonic() < end
+            time.sleep(0.02)
+        record = identify(int(file.read_text()))
+        records.append(record)
+        return record
+
+    yield read
+    for record in records:
+        if is_alive(record):
+            os.kill(record.pid, signal.SIGKILL)
+
+
+def test_identify_gives_the_same_record_each_time(start):
+    process = start(SLEEP)
+    record = identify(process.pid)
+    assert identify(process.pid) == record
+    assert abs(record.started_at - time.time()) < 60
+    assert is_alive(record)
+
+
+def test_record_does_not_depend_on_a_changed_clock(start, monkeypatch):
+    process = start(SLEEP)
+    record = identify(process.pid)
+    monkeypatch.setattr(psutil._psplatform, "INIT_BOOT_TIME", psutil.boot_time() - 100)
+    assert is_alive(record)
+
+
+def test_ended_process_is_not_alive_even_before_it_is_reaped(start):
+    process = start("pass")
+    record = identify(process.pid)
+    os.waitid(os.P_PID, process.pid, os.WEXITED | os.WNOWAIT)
+    assert not is_alive(record)
+    process.wait(10)
+    assert not is_alive(record)
+    with pytest.raises(psutil.NoSuchProcess):
+        identify(process.pid)
+
+
+def test_reused_pid_is_never_signalled(start, monkeypatch):
+    process = start(SLEEP)
+    record = identify(process.pid)
+    sent = []
+    earlier = ProcessRecord(process.pid, record.started_at - 1)
+    assert not is_alive(earlier)
+    with monkeypatch.context() as patch:
+        patch.setattr(processes.os, "kill", lambda pid, number: sent.append(pid))
+        stop_tree(earlier, 0.1)
+    assert sent == []
+    assert process.poll() is None
+
+
+def test_stop_tree_asks_first(start):
+    process = start(SLEEP)
+    began = time.monotonic()
+    stop_tree(identify(process.pid), 10)
+    assert process.wait(10) == -signal.SIGTERM
+    assert time.monotonic() - began < 8
+
+
+def test_stop_tree_kills_what_ignores_the_request(start):
+    process = start(IGNORES_TERM, stdout=subprocess.PIPE)
+    process.stdout.readline()
+    stop_tree(identify(process.pid), 0.3)
+    assert process.wait(10) == -signal.SIGKILL
+
+
+@pytest.mark.parametrize("session", ["same-session", "own-session"])
+def test_stop_tree_ends_children(start, child_of, tmp_path, session):
+    process = start(PARENT, tmp_path / "child", session, "stay")
+    child = child_of()
+    stop_tree(identify(process.pid))
+    assert not is_alive(child)
+    process.wait(10)
+
+
+def test_stop_tree_ends_the_group_of_an_ended_process(start, child_of, tmp_path):
+    process = start(PARENT, tmp_path / "child", "same-session", "end")
+    record = identify(process.pid)
+    child = child_of()
+    process.wait(10)
+    assert is_alive(child)
+    # A record from before the last restart of the Mac says nothing about today's processes.
+    stop_tree(ProcessRecord(record.pid, psutil.boot_time() - 1))
+    assert is_alive(child)
+    stop_tree(record)
+    assert not is_alive(child)
+
+
+@pytest.mark.parametrize("ending", ["stay", "end"])
+def test_stop_tree_ends_the_session_when_a_group_leader_is_gone(start, child_of, tmp_path, ending):
+    code = f"""
+import subprocess, sys, time
+command = [sys.executable, "-c", {PARENT!r}, sys.argv[1], "same-session", "end"]
+subprocess.run(command, process_group=0)
+if sys.argv[2] == "stay":
+    time.sleep({LIFETIME})
+"""
+    process = start(code, tmp_path / "child", ending)
+    record = identify(process.pid)
+    child = child_of()
+    if ending == "end":
+        process.wait(10)
+    else:
+        leader = os.getpgid(child.pid)
+        while psutil.pid_exists(leader):
+            time.sleep(0.02)
+    assert os.getpgid(child.pid) != process.pid
+    stop_tree(record)
+    assert not is_alive(child)
+    process.wait(10)
+
+
+def test_family_forgets_what_is_gone(start):
+    process = start(SLEEP)
+    family = processes.Family([identify(process.pid)])
+    try:
+        assert list(family.known) == [process.pid]
+        process.kill()
+        process.wait(10)
+        family.refresh()
+        assert family.known == {}
+    finally:
+        family.close()
+
+
+def test_stop_tree_spares_the_group_a_process_only_belongs_to(start):
+    bystander = start(SLEEP)
+    member = subprocess.Popen([sys.executable, "-c", SLEEP], process_group=0)
+    try:
+        # The member's own child shares its group without leading it.
+        second = subprocess.Popen([sys.executable, "-c", SLEEP], process_group=member.pid)
+        stop_tree(identify(second.pid))
+        assert second.wait(10) == -signal.SIGTERM
+        assert member.poll() is None
+        assert bystander.poll() is None
+    finally:
+        member.kill()
+        member.wait(10)

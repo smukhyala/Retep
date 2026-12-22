@@ -12,6 +12,7 @@ the prompt counts, and without one the agent edits. Tests use the `fake_agent` f
     hang           never ends by itself
     ignore-term    the same, and ignores SIGTERM
     grandchild     starts a child process, then hangs
+    detach         has a command leave a child in a session of its own, then hangs
     leave-child    starts a child process, then edits and ends while the child runs on
     crash          edits, then exits with code 3 and no report
     no-report      edits, then exits with code 0 and no report
@@ -76,6 +77,13 @@ def start_child():
     note("children", child.pid)
 
 
+if sys.argv[1] == "--detach":
+    control = sys.argv[2]
+    start_child()
+    # As long as a real command takes, so that the supervisor can note the child.
+    time.sleep(1)
+    sys.exit()
+
 if sys.argv[1] == "--child":
     time.sleep(LIFETIME)
     sys.exit()
@@ -105,7 +113,10 @@ say("command", command="make test", exit_code=0, output="ok")
 
 if word in ("grandchild", "leave-child"):
     start_child()
-if word in ("hang", "ignore-term", "grandchild"):
+if word == "detach":
+    command = [sys.executable, __file__, "--detach", control]
+    subprocess.run(command, start_new_session=True)
+if word in ("hang", "ignore-term", "grandchild", "detach"):
     time.sleep(LIFETIME)
     sys.exit(1)
 if word == "wait":

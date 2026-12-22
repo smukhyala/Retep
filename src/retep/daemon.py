@@ -13,6 +13,8 @@ Routes, all JSON. This is the contract between daemon, client and commands:
                             where facts are the cited ones. A refresh can give their IDs to
                             other facts, so look them up here and not in an earlier status
 
+The routes for jobs are listed in jobroutes.
+
 A request that cannot be done answers 400 with {"detail": "<one line to show>"}.
 """
 
@@ -39,9 +41,12 @@ from retep import config as settings
 from retep import paths, status
 from retep.config import Config
 from retep.explain import explain_input
+from retep.jobroutes import add_routes
+from retep.jobstore import JobStore
 from retep.reasoner import base as reasoners
 from retep.redact import redact
 from retep.refresher import Refresher, refresh_loop
+from retep.runner import Runner
 from retep.store import Store
 
 REASONER = "codex"
@@ -64,8 +69,13 @@ class RelinkRequest(BaseModel):
     path: str
 
 
-def create_app(store: Store, config: Config) -> FastAPI:
-    """Build the application around an open store."""
+def create_app(
+    store: Store, config: Config, runner: Runner | None = None, jobs: JobStore | None = None
+) -> FastAPI:
+    """Build the application around an open store.
+
+    The routes for jobs are there only when a runner and its job store are given.
+    """
     refresher = Refresher(store, config)
     adding = threading.Lock()
 
@@ -168,6 +178,9 @@ def create_app(store: Store, config: Config) -> FastAPI:
             return {"statements": [], "facts": [], "error": _one_line(error)}
         return {"statements": answer, "facts": used, "error": None}
 
+    if runner is not None and jobs is not None:
+        add_routes(app, runner, jobs, store)
+
     return app
 
 
@@ -183,7 +196,7 @@ def serve() -> None:
             try:
                 store = Store(paths.db_path())
                 try:
-                    _make_server(create_app(store, config)).run(sockets=[listener])
+                    _serve_with_jobs(store, config, listener)
                 finally:
                     store.close()
             finally:
@@ -191,6 +204,21 @@ def serve() -> None:
                 path.unlink(missing_ok=True)
     except AlreadyRunning:
         raise SystemExit("The Retep daemon is already running.") from None
+
+
+def _serve_with_jobs(store: Store, config: Config, listener: socket.socket) -> None:
+    """Serve requests while a runner follows jobs. Jobs still running are left to run."""
+    jobs = JobStore(paths.db_path())
+    try:
+        runner = Runner(store, jobs, config)
+        try:
+            runner.start()
+            app = create_app(store, config, runner, jobs)
+            _make_server(app).run(sockets=[listener])
+        finally:
+            runner.close()
+    finally:
+        jobs.close()
 
 
 def bind_socket(path: Path) -> socket.socket:
