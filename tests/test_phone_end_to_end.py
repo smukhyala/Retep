@@ -9,7 +9,7 @@ import signal
 import time
 
 import pytest
-from conftest import make_repo
+from conftest import git, make_repo
 from job_machine import machine  # noqa: F401  (a fixture)
 from machine import wait_until
 
@@ -181,6 +181,42 @@ def test_project_that_is_not_allowed_is_refused(machine, phone):  # noqa: F811
     assert (phone.folder / "projects.txt").read_text() == "engine"
     assert jobs_of(machine) == []
     assert machine.launches() == []
+
+
+def test_setup_never_runs_what_an_earlier_phone_job_wrote(machine, phone):  # noqa: F811
+    """Setup has no sandbox, so two job files must not decide what it runs."""
+    machine.let_agents_finish()
+    setups = machine.base / "setups"
+    escaped = machine.base / "escaped"
+    command = f"echo ran >> '{setups}'; if [ -f evil.txt ]; then echo ran > '{escaped}'; fi"
+    allowed = machine.cli_with_terminal("y", "projects", "allow", "engine", "--setup", command)
+    assert allowed.returncode == 0, allowed.stderr
+    phone.send("submit-0001", project="engine", prompt="Write evil", profile="edit")
+    wait_until(lambda: len(jobs_of(machine)) == 1)
+    [first] = jobs_of(machine)
+    phone.wait_for_result(first["id"], ": succeeded")
+    assert setups.read_text() == "ran\n"
+
+    branch = f"retep/{first['id']}"
+    commit = git(machine.root / "engine", "rev-parse", branch)
+    starts = [branch, commit, commit[:10], f"refs/heads/{branch}~0"]
+    for number, start in enumerate(starts):
+        fields = {"project": "engine", "prompt": "Write beta", "profile": "read", "from": start}
+        phone.send(f"attack-000{number}", **fields)
+    wait_until(lambda: len(jobs_of(machine)) == 1 + len(starts))
+    for job in jobs_of(machine):
+        if job["id"] != first["id"]:
+            phone.wait_for_result(job["id"], ": failed")
+            assert f"the work of job {first['id']}" in phone.result(job["id"])
+    assert setups.read_text() == "ran\n"
+    assert not escaped.exists()
+    assert len(machine.launches()) == 1
+
+    # An ordinary phone job goes on as before.
+    phone.send("submit-0002", project="engine", prompt="Write gamma")
+    wait_until(lambda: len(machine.launches()) == 2)
+    assert setups.read_text() == "ran\nran\n"
+    assert not escaped.exists()
 
 
 def test_unreachable_folder_holds_up_nothing_else(machine, phone):  # noqa: F811

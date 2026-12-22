@@ -17,6 +17,10 @@ class ChannelError(RuntimeError):
     """The channel is unreachable. The message is one line to show."""
 
 
+class EntryError(ChannelError):
+    """Only one file or result cannot be dealt with. The channel itself may be fine."""
+
+
 class Channel(ABC):
     """Carries messages in and results out. Every method may raise ChannelError, or hang.
 

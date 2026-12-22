@@ -55,12 +55,14 @@ uv run retep inbox on
 
 It names the folder and asks. Anyone who can get into that Apple Account can then send jobs to your allowed projects. Do not share the `Retep` folder with anyone.
 
+**Turn it on on one Mac only.** Each Mac remembers for itself which jobs it has run. Two Macs that use the same `Retep` folder could both run the same job.
+
 Stay at the Mac. macOS asks before a program may [read files in iCloud Drive](https://support.apple.com/guide/security/controlling-app-access-to-files-secddd1d86a6/web). If a question appears, allow it. It may name Python instead of Retep. If you refused by accident, look in System Settings > Privacy & Security > [Files & Folders](https://support.apple.com/guide/mac-help/control-access-to-files-and-folders-on-mac-mchld5a35146/mac), then run the command again.
 
 If it says that the folder `com~apple~CloudDocs` is not there, iCloud Drive is off on this Mac. Turn it on, then run the command again.
 
 - **Check:** `uv run retep inbox` says it is on, without a problem. On the iPhone, open Files > iCloud Drive > Retep. You see `inbox`, `results` and `projects.txt`. Syncing can take a while.
-- **Undo:** `uv run retep inbox off`. The files stay. You can delete the `Retep` folder yourself afterwards.
+- **Undo:** `uv run retep inbox off`. The files stay. Jobs already taken go on, but their result files no longer change; `uv run retep jobs` shows them. You can delete the `Retep` folder yourself afterwards.
 
 ### Keep the Mac awake
 
@@ -125,13 +127,15 @@ Put a quotation mark in your task, as here, and check that a backslash stands be
 
 Retep needs `version`, `id`, `action`, `project` and `prompt`. Without `profile`, a job may edit. You can also add `agent`, and `from` for the branch or commit to start from. An `id` has 8 to 64 letters, digits, dashes or underscores.
 
+A phone job cannot start from the work of an earlier job while that work is only on a `retep/` branch, if the project has a setup command. The setup command runs outside the agent's limits, so that work could do anything on your Mac. Review it and merge it into a branch of your own first, or start the job on the Mac or over SSH.
+
 **Then send a real one.** Change the folder in step 14 to `Retep/inbox` and run the shortcut again, with a small question about a project.
 
 - **Check:** The file leaves `inbox` once the awake Mac has seen it. A file named after the job's ID appears in `results`, and changes as the job goes on. On the Mac, `uv run retep jobs` lists the job.
 - **If it was refused:** `results` has a file starting with `refused-` that says why.
 - **If it cannot be read:** Retep tries for ten minutes. Then it moves the file to `inbox/unreadable` and says so in `results`.
 - **If nothing happens:** Do not send it again at once. The Mac may be asleep, or iCloud slow. Every run of the shortcut makes a new ID, so a second run is a second job. Copying or renaming the same file is harmless.
-- **Undo:** Delete the shortcut, and the `Retep test` folder in the Files app, which holds the tasks you typed. `uv run retep inbox off` stops the Mac from taking jobs.
+- **Undo:** Delete the shortcut, and the `Retep test` folder in the Files app, which holds the tasks you typed. `uv run retep inbox off` stops the Mac from taking jobs, but not those it has taken.
 
 ### "Retep cancel"
 
@@ -291,12 +295,12 @@ Do this from the Mac or another device you trust, in this order.
 2. **Remove its key.** On the Mac, run `nano ~/.ssh/authorized_keys` and delete the line that ends with `phone`. Check with `ssh-keygen -lf ~/.ssh/authorized_keys`. This stops new sign-ins, but does not end an open one.
 3. **Stop phone jobs.** The phone may still reach iCloud Drive. Run `uv run retep inbox off`. Look through `uv run retep jobs`, and stop what you did not send.
 4. **Protect the Apple Account.** [Mark the phone as lost](https://support.apple.com/en-us/101593). If it was stolen, follow [Apple's steps](https://support.apple.com/en-us/120837), and change your Apple Account password.
-5. **End open connections.** `who` lists the sessions on the Mac. If one is from the phone, restart the Mac.
+5. **End open connections.** Turn Remote Login off in System Settings > General > Sharing. Then restart the Mac in any case. Do not rely on `who`: it does not list connections that only run a command, copy files or forward a port.
 
-If someone may have used the phone's SSH app, they had a full shell as you. Treat everything your Mac account can reach as seen.
+If someone may have used the phone's SSH app, they had a full shell as you. Treat everything your Mac account can reach as seen, and possibly changed. Before you turn Remote Login on again, look at every line of `~/.ssh/authorized_keys`, not only the phone's, and remove any key you do not know. Look through System Settings > General > Login Items & Extensions for anything you did not add.
 
 - **Check:** If you still have the phone, try to connect. It must fail.
-- **Undo:** To let a phone back in, add it to Tailscale, make a new key and repeat step 4. Then run `uv run retep inbox on`.
+- **Undo:** To let a phone back in, add it to Tailscale, make a new key and repeat step 4, which also turns Remote Login on again. Then run `uv run retep inbox on`.
 
 ## Turn everything off
 

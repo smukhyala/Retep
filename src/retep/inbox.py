@@ -17,12 +17,13 @@ import logging
 import threading
 import time
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 
 from retep import inboxfile, resultfile
 from retep.agents import base
 from retep.attemptfiles import one_line
-from retep.channel.base import Channel, ChannelError, Message
+from retep.channel.base import Channel, ChannelError, EntryError, Message
 from retep.config import Config
 from retep.inboxfile import (
     ID_PATTERN,
@@ -57,10 +58,6 @@ class _Stopped(BaseException):
     """The channel is no longer in use. No handler for trouble may catch this."""
 
 
-class _FileError(ChannelError):
-    """One file cannot be moved. The channel itself may be fine."""
-
-
 class _Session:
     """One channel in use, with what its thread remembers."""
 
@@ -74,7 +71,8 @@ class _Session:
         self.error: str | None = None
         self.failures = 0  # looks in a row that did not reach the channel
         self.asked_at: float | None = None  # when the call that is under way began
-        self.first_seen: dict[str, float] = {}  # files that make no sense, by name
+        # Files that make no sense, by name: which file it was, and since when.
+        self.first_seen: dict[str, tuple[Message, float]] = {}
         self.shown: dict[str, tuple[Job, str]] = {}  # by ID, with the digest of the result
         self.troubles: dict[str, str] = {}  # what was logged, so that it is logged once
 
@@ -100,11 +98,11 @@ class _Session:
             self.asked_at = None
 
     def move(self, call: Callable, message: Message) -> None:
-        """Remove a file or set it aside. Raises _FileError if that fails."""
+        """Remove a file or set it aside. Raises EntryError if that fails."""
         try:
             self.ask(call, message)
         except ChannelError as error:
-            raise _FileError(_line(error)) from error
+            raise EntryError(_line(error)) from error
 
     def note_trouble(self, about: str, error: Exception) -> str:
         """Log an error, unless it is the same as at the last look. Returns a line to show."""
@@ -268,7 +266,11 @@ class Inbox:
             self._projects = None  # The folder may be a new one.
         messages = session.ask(session.channel.messages)
         failure, problem = self._take_messages(session, messages)
-        self._publish_projects(session)
+        try:
+            self._publish_projects(session)
+        except EntryError as error:
+            session.note_trouble("publishing the list of projects", error)
+            problem = problem or _line(error)
         job_problem = self._publish_jobs(session)
         if failure is not None:
             raise failure
@@ -292,13 +294,15 @@ class Inbox:
             try:
                 problem = self._sort(session, message, cancels, submits)
                 if problem is not None:
-                    unreadable[message.name] = session.first_seen.get(
-                        message.name, time.monotonic()
-                    )
-                    if time.monotonic() - unreadable[message.name] >= UNREADABLE_SECONDS:
+                    file = _file_of(message)
+                    known, since = session.first_seen.get(message.name, (None, 0.0))
+                    if known != file:
+                        since = time.monotonic()  # Another file may have taken the name.
+                    unreadable[message.name] = (file, since)
+                    if time.monotonic() - since >= UNREADABLE_SECONDS:
                         self._set_aside(session, message, problem)
                         del unreadable[message.name]
-            except _FileError as error:
+            except EntryError as error:
                 session.note_trouble(about, error)
                 trouble = trouble or _line(error)
             except ChannelError as error:
@@ -308,19 +312,25 @@ class Inbox:
                 trouble = trouble or line
         session.first_seen = unreadable
         # Cancels go first, so that a job that arrives together with its cancel never starts.
+        # If one fails, the job it names waits for the next look as well.
+        held = set()
         for action, orders in [(self._cancel, cancels), (self._submit, submits)]:
             for message, order in orders:
                 session.check()
+                if type(order) is Submit and order.id in held:
+                    continue
                 about = f"handling {message.name!r}"
                 try:
                     action(session, order)
                     session.move(session.channel.remove, message)
-                except _FileError as error:
+                except EntryError as error:
                     session.note_trouble(about, error)
                     trouble = trouble or _line(error)
                 except ChannelError as error:
                     failure = failure or error
                 except Exception as error:
+                    if type(order) is Cancel:
+                        held.add(order.target)
                     line = session.note_trouble(about, error)
                     trouble = trouble or line
         return failure, trouble
@@ -352,7 +362,9 @@ class Inbox:
         digest = _digest(message.name)[:8]
         text = resultfile.render_unreadable(message.name, problem)
         # Reported first: once the file is away, nothing would bring a missing report back.
-        self._publish(session, f"unreadable-{digest}.md", text)
+        # Another file with this name and problem gets a report of its own.
+        version = _digest(text + repr(_file_of(message)))
+        self._publish(session, f"unreadable-{digest}.md", text, version)
         session.move(session.channel.set_aside, message)
 
     # What a message asks for
@@ -460,6 +472,9 @@ class Inbox:
                 digest = _digest(resultfile.render(job, time.gmtime))
                 self._publish(session, name, resultfile.render(job), digest)
                 session.shown[job.id] = (job, digest)
+            except EntryError as error:
+                session.note_trouble(f"publishing job {job.id}", error)
+                trouble = trouble or _line(error)
             except ChannelError:
                 raise
             except Exception as error:
@@ -486,6 +501,14 @@ def _end(session: _Session | None) -> None:
     if session is not None:
         session.stop()
         session.thread.join(CLOSE_SECONDS)
+
+
+def _file_of(message: Message) -> Message:
+    """Return what tells this file from another one of its name.
+
+    What is wrong with it does not: that may change from one try to the next.
+    """
+    return replace(message, problem=None)
 
 
 def _digest(text: str) -> str:

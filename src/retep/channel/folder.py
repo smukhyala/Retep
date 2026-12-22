@@ -11,7 +11,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
-from retep.channel.base import Channel, ChannelError, Message
+from retep.channel.base import Channel, ChannelError, EntryError, Message
 
 LARGEST_FILE = 64 * 1024  # bytes
 INBOX = "inbox"
@@ -224,8 +224,16 @@ def _write_whole(name: str, text: str, folder: int) -> None:
     try:
         with open(descriptor, "wb") as opened:
             opened.write(text.encode("utf-8", errors="replace"))
-        os.rename(temporary, name, src_dir_fd=folder, dst_dir_fd=folder)
-    except OSError:
+            # Otherwise a power cut could leave an empty file under the final name.
+            opened.flush()
+            os.fsync(opened.fileno())
+        try:
+            os.rename(temporary, name, src_dir_fd=folder, dst_dir_fd=folder)
+        except OSError as error:
+            # The folder took the file, so it is this name that is in trouble.
+            reason = error.strerror or str(error)
+            raise EntryError(f"{name} cannot be written: {reason}") from error
+    except (OSError, EntryError):
         try:
             os.unlink(temporary, dir_fd=folder)
         except OSError:

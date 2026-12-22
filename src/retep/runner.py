@@ -15,6 +15,7 @@ import retep.agents  # noqa: F401  (registers the built-in agents)
 from retep import attemptfiles, isolation, jobinput, jobwork, paths, processes
 from retep.agents import base
 from retep.config import Config
+from retep.inboxfile import ORIGIN as PHONE
 from retep.isolation import IsolationError
 from retep.jobinput import JobError
 from retep.jobstore import JobStore
@@ -114,6 +115,7 @@ class Runner:
                 if job.state == "queued":
                     try:
                         job = self._prepare(job, project)
+                        self._setup_command(job)  # Refuses now what a launch would refuse.
                     except Exception as error:
                         job = self._fail_queued(job, error)
                 if job.state == "failed" and not self._jobs.attempts(job.id):
@@ -358,12 +360,16 @@ class Runner:
 
     def _fail_queued(self, job: Job, error: Exception) -> Job:
         """End a job that cannot be launched. No attempt was made."""
-        log.warning("job %s cannot start", job.id, exc_info=error)
+        reason = attemptfiles.one_line(str(error))
+        trace = error
+        if type(error) in (IsolationError, JobError):
+            trace = None  # A refusal, and its message says all there is.
+        log.warning("job %s cannot start: %s", job.id, reason, exc_info=trace)
         self._jobs.move(
             job.id,
             ["queued"],
             "failed",
-            error=attemptfiles.one_line(str(error)),
+            error=reason,
             finished_at=time.time(),
             **_nothing_next(),
         )
@@ -378,6 +384,9 @@ class Runner:
             # Retep ended before it could record the copy, so nobody has used it.
             isolation.discard_unused(project, job.id)
         mark.touch()
+        warned_command = None
+        if job.origin != PHONE:  # A phone job is refused instead of warned about.
+            warned_command = self._jobs.permission(project.id)[1]
         try:
             workspace = isolation.create(project, job.id, job.from_ref)
         except IsolationError:
@@ -392,10 +401,17 @@ class Runner:
             common_dir=workspace.common_dir,
             git_dir=workspace.git_dir,
             uncommitted=workspace.uncommitted,
-            note=jobwork.warnings(workspace, self._jobs.permission(project.id)[1]),
+            note=jobwork.warnings(workspace, warned_command),
         )
         mark.unlink()
         return job
+
+    def _setup_command(self, job: Job) -> str | None:
+        """Return the command to run before the agent, or raise if this job may not have it."""
+        command = self._jobs.permission(job.project_id)[1]
+        if command is not None and job.worktree is not None and job.origin == PHONE:
+            jobwork.check_reviewed(job)
+        return command
 
     def _launch(self, job_id: str) -> None:
         """Start the next attempt of a queued job. The database knows of it first."""
@@ -420,7 +436,7 @@ class Runner:
             setup = None
             # Setup would change the person's own files in a folder without a worktree.
             if job.worktree is not None and jobinput.needs_setup(attempts):
-                setup = jobinput.setup_launch(self._jobs.permission(project.id)[1])
+                setup = jobinput.setup_launch(self._setup_command(job))
             session = jobinput.session_to_continue(attempts, agent.name)
             prompt = jobinput.build_prompt(job, project, folder, attempts, session)
             (paths.job_folder(job_id) / "prompt.md").write_text(job.prompt, encoding="utf-8")

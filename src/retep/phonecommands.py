@@ -37,6 +37,10 @@ def run_inbox(args: list[str], as_json: bool) -> int:
     _print_inbox(answer)
     if args:
         print("Files in its folder were left as they are.")
+        print(
+            "Jobs already taken go on, but their results no longer change there."
+            " See them with: retep jobs"
+        )
     return 0
 
 
@@ -55,6 +59,9 @@ def _turn_inbox_on(folder: Path, as_json: bool) -> int:
         file=out,
     )
     print("Results, and the names of those projects, are written to the folder.", file=out)
+    print(
+        "Only one Mac may use this folder. A second one would run the same jobs again.", file=out
+    )
     agreed = _commands()._ask_yes("Take jobs from this folder?", out)
     if agreed is None:
         print("This needs a terminal to answer in. Nothing was changed.", file=sys.stderr)

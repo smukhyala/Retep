@@ -2,7 +2,7 @@ import os
 
 import pytest
 
-from retep.channel.base import ChannelError
+from retep.channel.base import ChannelError, EntryError
 from retep.channel.folder import FolderChannel
 
 
@@ -172,9 +172,24 @@ def test_publish_replaces_the_whole_result(folder, channel, tmp_path):
 
 def test_publish_that_fails_leaves_no_temporary_file(folder, channel):
     (folder / "results" / "a.md").mkdir()
-    with pytest.raises(ChannelError):
+    # Only this name is in trouble, not the channel.
+    with pytest.raises(EntryError, match="a.md"):
         channel.publish("a.md", "text")
     assert names(folder / "results") == ["a.md"]
+
+
+def test_a_result_is_on_the_disk_before_it_gets_its_name(folder, channel, monkeypatch):
+    synced = []
+    fsync = os.fsync
+
+    def noted(descriptor):
+        fsync(descriptor)
+        synced.append(os.fstat(descriptor).st_size)
+        assert not (folder / "results" / "a.md").exists()
+
+    monkeypatch.setattr(os, "fsync", noted)
+    channel.publish("a.md", "text")
+    assert synced == [4]
 
 
 def test_publish_projects(folder, channel):

@@ -49,6 +49,22 @@ def warnings(workspace: Workspace, setup_command: str | None) -> str | None:
     return " ".join(found)
 
 
+def check_reviewed(job: Job) -> None:
+    """Raise IsolationError if a job starts from the work of another that nobody took over.
+
+    The setup command runs the code it finds, without a sandbox. A job file that starts from
+    what an earlier one had an agent write would decide what that is. The commit counts, not
+    the name it was asked for by. If it cannot be checked, that raises IsolationError too.
+    """
+    source = isolation.unreviewed_job(_workspace(job))
+    if source is not None:
+        raise IsolationError(
+            f"This starts from the work of job {source}, which is on no branch of your own."
+            " The project's setup command would run that code outside the agent's limits, so"
+            " a job from the phone cannot start there. Review and merge that work first."
+        )
+
+
 def add_note(note: str | None, sentence: str) -> str:
     """Return a job's note with one more sentence."""
     if not note:
@@ -74,7 +90,17 @@ def _save(job: Job) -> list[str]:
     if job.worktree.is_symlink():
         # An agent may have put it there. What it leads to is not the job's.
         raise IsolationError("The worktree is now a link.")
-    workspace = Workspace(
+    workspace = _workspace(job)
+    title = ""
+    lines = job.prompt.strip().splitlines()
+    if lines:
+        title = lines[0][:60]
+    isolation.commit(workspace, f"Retep job {job.id}: {title}")
+    return isolation.write_diff(workspace, paths.job_folder(job.id) / "diff.patch")
+
+
+def _workspace(job: Job) -> Workspace:
+    return Workspace(
         path=job.worktree,
         branch=job.branch,
         base_ref=job.base_ref,
@@ -83,12 +109,6 @@ def _save(job: Job) -> list[str]:
         git_dir=job.git_dir,
         uncommitted=job.uncommitted,
     )
-    title = ""
-    lines = job.prompt.strip().splitlines()
-    if lines:
-        title = lines[0][:60]
-    isolation.commit(workspace, f"Retep job {job.id}: {title}")
-    return isolation.write_diff(workspace, paths.job_folder(job.id) / "diff.patch")
 
 
 def _is_certain_secret(path: str) -> bool:

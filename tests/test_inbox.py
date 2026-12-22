@@ -3,6 +3,7 @@
 import hashlib
 import json
 import logging
+import sqlite3
 import threading
 import time
 from pathlib import Path
@@ -14,6 +15,7 @@ from memory_channel import MemoryChannel
 from retep import inbox as inboxes
 from retep import inboxfile
 from retep.channel.base import ChannelError
+from retep.channel.folder import FolderChannel
 from retep.config import Config
 from retep.inbox import Inbox
 from retep.inboxfile import Submit
@@ -231,6 +233,29 @@ def test_cancel_that_arrives_together_with_its_job_comes_first(phone):
     assert phone.channel.files == {}
 
 
+def test_job_waits_while_its_cancel_fails(phone, monkeypatch):
+    cancel = phone.jobs.cancel_submission
+    failures = []
+
+    def locked_once(*values):
+        if not failures:
+            failures.append(None)
+            raise sqlite3.OperationalError("database is locked")
+        return cancel(*values)
+
+    monkeypatch.setattr(phone.jobs, "cancel_submission", locked_once)
+    phone.channel.put("a.json", submit_text())
+    phone.channel.put("b.json", submit_text("submit-0002"))
+    phone.channel.put("c.json", cancel_text("submit-0001"))
+    session = inboxes._Session(FOLDER, phone.channel)
+    phone.inbox._visit(session)
+    assert set(phone.channel.files) == {"a.json", "c.json"}
+    phone.inbox._visit(session)
+    assert phone.channel.files == {}
+    [job] = phone.all_jobs()
+    assert phone.jobs.job_of("icloud:submit-0002").id == job.id
+
+
 @pytest.mark.parametrize("by", ["submission", "job"])
 def test_cancel_running_job(phone, by):
     phone.channel.put("a.json", submit_text())
@@ -354,6 +379,38 @@ def test_unreadable_file_is_set_aside_after_ten_minutes(phone, monkeypatch):
     assert list(phone.channel.aside) == ["a.json"]
     assert "a.json" in phone.channel.results[unreadable_name("a.json")]
     assert len(phone.all_jobs()) == 1
+
+
+def test_another_broken_file_of_the_same_name_is_reported_again(phone, monkeypatch):
+    monkeypatch.setattr(inboxes, "UNREADABLE_SECONDS", 0)
+    phone.channel.put("a.json", "{")
+    phone.inbox.start()
+    phone.look()
+    phone.channel.results.clear()
+    phone.channel.put("a.json", "{")
+    phone.look()
+    assert phone.channel.results == {}
+    phone.channel.put("a.json", "{bad")
+    phone.look()
+    assert list(phone.channel.results) == [unreadable_name("a.json")]
+
+
+def test_a_file_does_not_inherit_the_age_of_one_it_replaced(phone, monkeypatch):
+    monkeypatch.setattr(inboxes, "UNREADABLE_SECONDS", 0.3)
+    session = inboxes._Session(FOLDER, phone.channel)
+    phone.channel.put("a.json", "{bad")
+    phone.inbox._visit(session)
+    time.sleep(0.35)
+    phone.channel.put("a.json", submit_text()[:20])
+    phone.inbox._visit(session)
+    assert phone.channel.aside == {}
+    # What is wrong with it may change from look to look. It is still the same file.
+    phone.channel.put("b.json", None, "It cannot be read: one")
+    phone.inbox._visit(session)
+    time.sleep(0.35)
+    phone.channel.put("b.json", None, "It cannot be read: two")
+    phone.inbox._visit(session)
+    assert set(phone.channel.aside) == {"a.json", "b.json"}
 
 
 def test_link_and_huge_file_are_not_read(phone, monkeypatch):
@@ -792,6 +849,40 @@ def test_refusal_that_cannot_be_published_counts_as_unreachable(phone, monkeypat
     phone.channel.put("a.json", submit_text(project="private"))
     assert phone.inbox._visit(session) == 60
     assert "a.json" in phone.channel.files
+
+
+def test_result_whose_name_is_taken_does_not_stop_the_others(phone, tmp_path, monkeypatch):
+    monkeypatch.setattr(inboxes, "RETRY_SECONDS", [60.0])
+    folder = tmp_path / "Retep"
+    channel = FolderChannel(folder)
+    channel.prepare()
+    results = folder / "results"
+    (folder / "projects.txt").mkdir()
+    (results / "refused-submit-0003.md").mkdir()
+    session = inboxes._Session(folder, channel)
+    inbox = folder / "inbox"
+    (inbox / "a.json").write_text(submit_text())
+    assert phone.inbox._visit(session) == inboxes.LOOK_SECONDS
+    [first] = phone.all_jobs()
+    taken = results / f"{first.id}.md"
+    assert "queued" in taken.read_text()
+    taken.unlink()
+    taken.mkdir()
+    phone.jobs.move(first.id, ["queued"], "running")
+    (inbox / "b.json").write_text(submit_text("submit-0002"))
+    (inbox / "c.json").write_text(submit_text("submit-0003", project="private"))
+    assert phone.inbox._visit(session) == inboxes.LOOK_SECONDS
+    second = phone.all_jobs()[1]
+    assert "queued" in (results / f"{second.id}.md").read_text()
+    assert "refused-submit-0003.md" in session.error
+
+    for path in [taken, results / "refused-submit-0003.md", folder / "projects.txt"]:
+        path.rmdir()
+    phone.inbox._visit(session)
+    assert session.error is None
+    assert "running" in taken.read_text()
+    assert (results / "refused-submit-0003.md").exists()
+    assert (folder / "projects.txt").read_text() == "app"
 
 
 def test_folder_that_cannot_be_opened_is_tried_again(phone, monkeypatch):

@@ -32,6 +32,30 @@ def test_result_tells_the_story_of_a_job():
     assert "retep jobs 7f3a01" in text
 
 
+def test_result_names_the_start_and_what_was_left_out():
+    job = make_job(base_ref="feature/x", base_commit="0123456789abcdef", uncommitted=4)
+    text = resultfile.render(job)
+    assert "- Started from: `feature/x` at 0123456789ab\n" in text
+    assert "- 4 uncommitted changes in the main folder were not included" in text
+    job = make_job(base_ref="0123456789abcdef", base_commit="0123456789abcdef", uncommitted=1)
+    text = resultfile.render(job)
+    assert "- Started from commit: 0123456789ab\n" in text
+    assert "- 1 uncommitted change in the main folder was not included" in text
+    assert "uncommitted" not in resultfile.render(make_job())
+
+
+def test_name_of_the_start_cannot_leave_its_place():
+    job = make_job(base_ref=f"a`![x](y)\n{SECRET}", base_commit="0123456789abcdef")
+    text = resultfile.render(job)
+    assert "`a'![x](y) [redacted]`" in text
+
+
+def test_the_answer_comes_before_the_task():
+    report = Report("done", "Fixed both.", None, None)
+    text = resultfile.render(make_job(state="succeeded", report=report))
+    assert text.index("Fixed both.") < text.index("## Next") < text.index("## Task")
+
+
 def test_result_does_not_depend_on_the_current_time(monkeypatch):
     job = make_job(state="running")
     before = resultfile.render(job)

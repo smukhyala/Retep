@@ -52,6 +52,7 @@ def test_inbox_on_asks_and_applies_without_restart(inbox):
     question = result.output.index("[y/N]")
     assert result.output.index(str(folder)) < question
     assert result.output.index("Anyone with access to the iCloud account") < question
+    assert result.output.index("Only one Mac") < question
     assert inbox.folder == folder
     assert config.load().inbox == folder
     assert not folder.exists()  # only the daemon may create it
@@ -102,6 +103,7 @@ def test_off_keeps_files(inbox, tmp_path):
     result = shell("inbox", "off")
     assert result.exit_code == 0
     assert "The inbox is off" in result.output and "left as they are" in result.output
+    assert "Jobs already taken go on" in result.output and "retep jobs" in result.output
     assert inbox.folder is None
     assert config.load().inbox is None
     assert waiting.read_text() == "{}"

@@ -21,7 +21,6 @@ def render(job: Job, clock: Callable = time.localtime) -> str:
     With time.gmtime as the clock, it depends only on the job.
     """
     parts = [f"# Job {job.id}: {state_name(job.state)}", "\n".join(_facts(job, clock))]
-    _add_section(parts, "Task", job.prompt)
     report = job.report
     if report is not None:
         _add_section(parts, f"Report: {state_name(report.outcome)}", report.summary)
@@ -43,6 +42,8 @@ def render(job: Job, clock: Callable = time.localtime) -> str:
         _add_section(parts, f"Changed files ({len(job.changed_files)})", "\n".join(names))
     parts.append("## Next")
     parts.append(_next_step(job))
+    # Last, because it can be long, and the person knows it.
+    _add_section(parts, "Task", job.prompt)
     return "\n\n".join(parts) + "\n"
 
 
@@ -72,7 +73,19 @@ def _facts(job: Job, clock: Callable) -> list[str]:
     if job.finished_at is not None:
         lines.append(f"- Finished: {_date(job.finished_at, clock)}")
     if job.base_commit is not None:
-        lines.append(f"- Started from commit: {clean(job.base_commit)[:COMMIT_LENGTH]}")
+        start = clean(job.base_commit)[:COMMIT_LENGTH]
+        if job.base_ref is not None and job.base_ref != job.base_commit:
+            # As code, because a job file can choose this text.
+            name = redact(clean(job.base_ref)).replace("`", "'")
+            lines.append(f"- Started from: `{name}` at {start}")
+        else:
+            lines.append(f"- Started from commit: {start}")
+    if job.uncommitted == 1:
+        lines.append("- 1 uncommitted change in the main folder was not included")
+    elif job.uncommitted:
+        lines.append(
+            f"- {job.uncommitted} uncommitted changes in the main folder were not included"
+        )
     return lines
 
 
