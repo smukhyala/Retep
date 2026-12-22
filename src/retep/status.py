@@ -8,7 +8,7 @@ from retep.models import CollectorError, Fact, Project
 from retep.store import Store
 
 # Fact kinds whose "at" value shows that work happened. A running process is not one.
-EVIDENCE_KINDS = {"git.commit", "files.recent", "files.output", "session.recent"}
+EVIDENCE_KINDS = {"git.commit", "git.latest", "files.recent", "files.output", "session.recent"}
 SECONDS_PER_DAY = 86400
 FUTURE_SECONDS = 300  # a time further ahead than this is wrong, and no evidence
 

@@ -15,6 +15,7 @@ COMMIT_LIMIT = 5
 STATUS_SECONDS = 10
 # All worktrees of one repository together, so that slow ones cannot hold up a refresh.
 WORKTREES_SECONDS = 20
+DETACHED = "(detached)"  # what git status calls the branch of a detached worktree
 
 
 class GitCollector(ProjectCollector):
@@ -51,11 +52,19 @@ class GitCollector(ProjectCollector):
                 facts.append(_fact("git.commit", project, number, commit, context))
                 number += 1
         number = 0
+        detached = []
         deadline = time.monotonic() + WORKTREES_SECONDS
         for checkout in active[:WORKTREE_LIMIT]:
-            value = _read_worktree(checkout.path, deadline)
+            value, commit = _read_worktree(checkout.path, deadline)
             facts.append(_fact("git.worktree", project, number, value, context))
             number += 1
+            if value["branch"] == DETACHED and commit is not None:
+                detached.append(commit)
+        if head["commit"] is not None:
+            detached.append(head["commit"])
+        latest = _read_latest(project.path, detached)
+        if latest is not None:
+            facts.append(_fact("git.latest", project, 0, latest, context))
         return facts
 
 
@@ -124,19 +133,44 @@ def _read_commits(path: Path) -> list[dict]:
     return commits
 
 
-def _read_worktree(path: Path, deadline: float) -> dict:
-    """Describe one worktree. One not read in time or at all has an unknown branch and count."""
+def _read_latest(path: Path, others: list[str]) -> dict | None:
+    """Return the newest commit among the tips of all local branches and the other commits.
+
+    Its branch is None if only one of the others is that commit.
+    """
+    args = ["log", "-1", "--no-walk=sorted", "--no-show-signature"]
+    args.extend(["--format=%ct%x00%S%x00%s", "--branches"])
+    args.extend(others)
+    try:
+        output = run_git(path, args).rstrip("\n")
+    except GitError:
+        # One damaged branch must not cost the project its other facts.
+        return None
+    if not output:
+        return None
+    at, source, subject = output.split("\0", 2)
+    branch = None
+    if source not in others:
+        branch = redact(source.removeprefix("refs/heads/"))
+    return {"subject": redact(subject), "at": float(at), "branch": branch}
+
+
+def _read_worktree(path: Path, deadline: float) -> tuple[dict, str | None]:
+    """Describe one worktree and return its commit.
+
+    One not read in time or at all has an unknown branch, count and commit.
+    """
     value = {"path": redact(str(path)), "branch": None, "dirty": None}
     remaining = deadline - time.monotonic()
     if remaining <= 0:
-        return value
+        return value, None
     try:
         status = _read_status(path, min(STATUS_SECONDS, remaining))
     except GitError:
-        return value
+        return value, None
     value["branch"] = status["branch"]
     value["dirty"] = status["dirty"]
-    return value
+    return value, status["commit"]
 
 
 def _last_active(checkout: Checkout) -> float:

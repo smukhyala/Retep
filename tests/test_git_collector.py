@@ -1,3 +1,4 @@
+import os
 import shutil
 import subprocess
 import time
@@ -324,3 +325,61 @@ def test_worktree_inside_a_project_renamed_by_letter_case_is_not_a_change(tmp_pa
     facts = collect(make_project(found.path, checkouts=found.checkouts))
 
     assert of_kind(facts, "git.head")[0].value["dirty"] == 0
+
+
+def commit_at(folder, subject, at):
+    """Make an empty commit with the given time."""
+    git(folder, "commit", "--quiet", "--allow-empty", "-m", subject)
+    environment = dict(os.environ)
+    environment["GIT_COMMITTER_DATE"] = f"{int(at)} +0000"
+    command = ["git", "-C", str(folder), "commit", "--quiet", "--amend", "--allow-empty", "--no-edit"]
+    subprocess.run(command, check=True, env=environment)
+
+
+def test_latest_commit_is_found_on_any_branch(tmp_path):
+    project = project_with_worktrees(tmp_path, [0, 0])
+    later = time.time() + 100
+    commit_at(tmp_path / "tree0", "Newest", later + 50)
+    commit_at(tmp_path / "tree1", "Newer", later)
+    facts = collect(project)
+    latest = of_kind(facts, "git.latest")
+    assert len(latest) == 1
+    assert latest[0].value == {"subject": "Newest", "at": float(int(later + 50)), "branch": "feature0"}
+    assert of_kind(facts, "git.commit")[0].value["subject"] == "Initial commit"
+
+
+def test_latest_commit_can_be_on_a_branch_without_a_worktree(tmp_path):
+    repo = make_repo(tmp_path / "repo")
+    git(repo, "checkout", "--quiet", "-b", "side")
+    commit_at(repo, "Aside", time.time() + 100)
+    git(repo, "checkout", "--quiet", "main")
+    value = of_kind(collect(make_project(repo)), "git.latest")[0].value
+    assert (value["subject"], value["branch"]) == ("Aside", "side")
+
+
+def test_latest_commit_can_be_in_a_detached_worktree(tmp_path):
+    project = project_with_worktrees(tmp_path, [0])
+    git(tmp_path / "tree0", "checkout", "--quiet", "--detach")
+    commit_at(tmp_path / "tree0", "Loose", time.time() + 100)
+    value = of_kind(collect(project), "git.latest")[0].value
+    assert (value["subject"], value["branch"]) == ("Loose", None)
+
+
+def test_latest_commit_is_found_while_the_main_folder_has_none(tmp_path):
+    repo = make_repo(tmp_path / "repo")
+    git(repo, "checkout", "--quiet", "--orphan", "empty")
+    facts = collect(make_project(repo))
+    assert of_kind(facts, "git.commit") == []
+    assert of_kind(facts, "git.latest")[0].value["branch"] == "main"
+
+
+def test_a_damaged_branch_costs_only_the_latest_commit(tmp_path):
+    repo = make_repo(tmp_path / "repo")
+    (repo / ".git" / "refs" / "heads" / "broken").write_text("1" * 40 + "\n")
+    facts = collect(make_project(repo))
+    assert len(of_kind(facts, "git.commit")) == 1
+
+
+def test_no_latest_commit_in_a_new_repository(tmp_path):
+    repo = make_repo(tmp_path / "repo", commit=False)
+    assert of_kind(collect(make_project(repo)), "git.latest") == []
