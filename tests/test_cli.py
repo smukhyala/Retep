@@ -1,11 +1,26 @@
 import json
 import shutil
+import subprocess
+import time
 
 import pytest
 from rich.text import Text
 from typer.testing import CliRunner
 
-from retep import cli, client, codex_cli, commands, config, daemon, launchd, paths, render, repl
+from retep import (
+    cli,
+    client,
+    codex_cli,
+    commands,
+    config,
+    daemon,
+    launchd,
+    paths,
+    render,
+    repl,
+    status,
+)
+from retep.models import CollectorError, Fact
 
 VIEW = {"active": [], "quiet": ["app"]}
 PROJECTS = {
@@ -28,6 +43,7 @@ class FakeDaemon:
 
     def __init__(self):
         self.requests = []
+        self.before_answer = None
         self.answers = {
             "/status": VIEW,
             "/refresh": VIEW,
@@ -45,6 +61,8 @@ class FakeDaemon:
 
     def _answer(self, method, path, body):
         self.requests.append((method, path, body))
+        if self.before_answer is not None:
+            self.before_answer(path)
         answer = self.answers[path]
         if issubclass(type(answer), Exception):
             raise answer
@@ -129,6 +147,17 @@ def test_status_reads_and_refresh_posts(fake):
     assert fake.requests == [("GET", "/status", None), ("POST", "/refresh", None)]
 
 
+def test_facts_are_printed_before_the_summary_is_requested(fake, capsys):
+    printed = {}
+
+    def look(path):
+        printed[path] = capsys.readouterr().out
+
+    fake.before_answer = look
+    assert commands.dispatch("status", ["--explain"]) == 0
+    assert "FACTS" in printed["/explain"]
+
+
 def test_explain_prints_facts_first_then_summary(fake):
     result = shell("status", "--explain")
     assert result.exit_code == 0
@@ -196,7 +225,7 @@ def test_init_shows_folders_and_writes_only_after_yes():
         for root in config.suggested().roots:
             assert str(root) in result.output
         assert str(config.suggested().exclude[0]) in result.output
-        assert config.load() is None
+        assert not paths.location().exists()
     assert shell("init", typed="yes\n").exit_code == 0
     assert config.load() == config.suggested()
 
@@ -209,20 +238,70 @@ def test_init_keeps_an_existing_config():
     assert config.load() == kept
 
 
+@pytest.mark.parametrize("text", ["roots = [", "roots = 5"])
+@pytest.mark.parametrize("words", [["init"], ["daemon", "run"]])
+def test_broken_config_is_one_line(monkeypatch, text, words):
+    monkeypatch.setattr(daemon, "serve", config.load)
+    paths.home()
+    config.file().write_text(text)
+    result = shell(*words)
+    assert result.exit_code == 1
+    assert len(result.output.strip().splitlines()) == 1
+    assert "config.toml" in result.output
+
+
 def test_init_json_keeps_stdout_parseable():
     result = shell("init", "--json", typed="y\n")
     assert json.loads(result.stdout)["written"] is True
 
 
-def test_install_prints_plist_and_needs_confirmation(monkeypatch):
-    installed = []
-    monkeypatch.setattr(launchd, "plist", lambda: b"<plist>definition</plist>")
-    monkeypatch.setattr(launchd, "install", lambda: installed.append(True))
-    result = shell("daemon", "install", typed="n\n")
-    assert "<plist>definition</plist>" in result.output
-    assert installed == []
-    assert shell("daemon", "install", typed="y\n").exit_code == 0
-    assert installed == [True]
+class FakeLaunchctl:
+    """Stands in for launchctl only. The launchd module itself is real."""
+
+    def __init__(self):
+        self.verbs = []
+        self.refuse = False
+
+    def __call__(self, args):
+        self.verbs.append(args[0])
+        code = 113
+        if args[0] == "bootstrap" and not self.refuse:
+            code = 0
+        return subprocess.CompletedProcess(args, code, "", "boom\n")
+
+
+@pytest.fixture
+def launchctl(monkeypatch):
+    stand_in = FakeLaunchctl()
+    monkeypatch.setattr(launchd, "run_launchctl", stand_in)
+    monkeypatch.setattr(launchd, "RETRY_SECONDS", 0)
+    return stand_in
+
+
+def service_file():
+    return paths.Path.home() / "Library" / "LaunchAgents" / "com.sanjay.retep.plist"
+
+
+def test_install_prints_plist_and_needs_confirmation(launchctl):
+    for typed in ["n\n", ""]:
+        result = shell("daemon", "install", typed=typed)
+        assert result.exit_code == 0
+        assert launchd.plist().decode() in result.output
+        assert "Nothing was installed." in result.output
+        assert launchctl.verbs == [] and not service_file().exists()
+    result = shell("daemon", "install", "--json", typed="y\n")
+    assert json.loads(result.stdout) == {"installed": True}
+    assert "bootstrap" in launchctl.verbs and service_file().is_file()
+    assert shell("daemon", "uninstall").exit_code == 0
+    assert not service_file().exists()
+
+
+def test_launchd_failure_is_one_line(launchctl):
+    launchctl.refuse = True
+    result = shell("daemon", "install", typed="y\n")
+    assert result.exit_code == 1
+    assert result.stderr.strip() == "launchctl could not start the service: boom"
+    assert not service_file().exists()
 
 
 def test_daemon_run_and_uninstall(monkeypatch):
@@ -234,11 +313,14 @@ def test_daemon_run_and_uninstall(monkeypatch):
     assert calls == ["run", "uninstall"]
 
 
-def test_daemon_run_failure_is_one_line(monkeypatch):
+@pytest.mark.parametrize("kind", [RuntimeError, SystemExit])
+def test_daemon_run_failure_is_one_line(monkeypatch, capsys, kind):
     def refuse():
-        raise RuntimeError("Retep is already running.")
+        raise kind("Retep is already running.")
 
     monkeypatch.setattr(daemon, "serve", refuse)
+    assert prompt("/daemon run", "/help") == 0
+    assert "/doctor" in capsys.readouterr().out
     result = shell("daemon", "run")
     assert result.exit_code == 1
     assert result.output.strip() == "Retep is already running."
@@ -264,8 +346,20 @@ def test_doctor_reports_everything_and_changes_nothing(fake, monkeypatch):
     assert sorted(paths.home().iterdir()) == before
 
 
+def test_doctor_creates_nothing_and_survives_a_broken_config(fake, monkeypatch):
+    monkeypatch.setattr(codex_cli, "find_codex", lambda: None)
+    assert shell("doctor").exit_code == 1
+    assert not paths.location().exists()
+    paths.home()
+    config.file().write_text("roots = 5")
+    result = shell("doctor")
+    assert result.exit_code == 1
+    assert "roots must be a list" in result.output and "running, pid 42" in result.output
+
+
 def test_doctor_names_problems(fake, monkeypatch):
     monkeypatch.setattr(codex_cli, "find_codex", lambda: None)
+    paths.home()
     fake.answers["/health"] = client.DaemonUnavailable()
     result = shell("doctor")
     assert result.exit_code == 1
@@ -288,3 +382,45 @@ def test_prompt_survives_errors_and_leaves_on_exit(fake, capsys):
     output = capsys.readouterr()
     assert "boom" in output.err and "/doctor" in output.out
     assert len(fake.requests) == 1
+
+
+def test_shell_and_prompt_show_real_rendering(monkeypatch, capsys):
+    """Commands, prompt and render together. Only the daemon's answers are made up."""
+    now = time.time()
+    commit = Fact(
+        id="git.commit:p1:0",
+        project_id="p1",
+        collector="git",
+        kind="git.commit",
+        value={"subject": "[red]Fix\x1b[2J seams", "at": now - 7200},
+        source="git",
+        observed_at=now,
+    )
+    view = status.StatusView(
+        generated_at=now,
+        refreshed_at=now - 120,
+        refreshing=False,
+        active=[status.ProjectView("meshcam", "git", "/p/meshcam", now, [commit])],
+        quiet=["cortex"],
+        missing=[],
+        running=[],
+        errors=[CollectorError("git", "p1", "timed out", now)],
+        project_names={"p1": "meshcam", "p2": "cortex"},
+    )
+    stand_in = FakeDaemon()
+    stand_in.answers["/status"] = json.loads(json.dumps(status.to_dict(view)))
+    stand_in.answers["/explain"] = {
+        "statements": [{"text": "Seams are fixed.", "fact_ids": ["git.commit:p1:0"]}],
+        "error": None,
+    }
+    monkeypatch.setattr(client, "Client", lambda: stand_in)
+
+    from_shell = shell("status", "--explain")
+    assert from_shell.exit_code == 0
+    assert prompt("/status --explain") == 0
+    for output in [from_shell.output, capsys.readouterr().out]:
+        assert "last commit 2 hours ago" in output
+        assert '"[red]Fix[2J seams"' in output and "\x1b" not in output
+        assert "QUIET (1)" in output and "meshcam: git: timed out" in output
+        assert output.index("PROBLEMS") < output.index("\n\nInferred")
+        assert "based on: meshcam git.commit" in output

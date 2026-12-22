@@ -68,6 +68,9 @@ def head(dirty=0, unpushed=None, worktrees=1, active=1, branch="main"):
 def test_render_matches_expected_sections():
     facts = [
         head(worktrees=290, active=3),
+        fact("git.worktree", {"path": "/x/w1", "branch": "a", "dirty": 2}, number=1),
+        fact("git.worktree", {"path": "/x/w2", "branch": "b", "dirty": 0}, number=2),
+        fact("git.worktree", {"path": "/x/w3", "branch": None, "dirty": None}, number=3),
         fact("git.commit", {"subject": "Older", "at": NOW - 9 * DAY}, number=1),
         fact("git.commit", {"subject": "Fix seams", "at": NOW - 2 * DAY}, number=2),
         fact("docs.task", {"text": "Write the report", "file": "TASKS.md", "line": 3}),
@@ -86,7 +89,7 @@ def test_render_matches_expected_sections():
     assert "Retep · 21 Dec 20:41 · facts from 2 min ago" in text
     assert text.index("RUNNING") < text.index("ACTIVE PROJECTS") < text.index("QUIET (2)")
     assert "Baleen" in text and "codex · 6 min" in text
-    assert "main · clean · last commit 2 days ago · 290 worktrees, 3 active" in text
+    assert "main · clean · last commit 2 days ago · 290 worktrees, 3 active, 1 with changes" in text
     assert '"Fix seams"' in text and "Older" not in text
     assert 'next in TASKS.md: "Write the report"' in text
     assert "cortex, mirn" in text
@@ -159,9 +162,13 @@ def test_render_escapes_markup_and_control_characters():
     )
     result = {"statements": [{"text": nasty, "fact_ids": [nasty, "git.commit:p1:1"]}], "error": None}
 
-    for renderable in [render_status(view, NOW), render_explanation(result, view)]:
+    # Every field is rendered once: project, branch, commit, task and its file, session,
+    # change, output, quiet, missing, running project and label, and the problem's three.
+    # The explanation shows its text, the unknown citation, and the project of the known one.
+    expected = [(render_status(view, NOW), 15), (render_explanation(result, view), 3)]
+    for renderable, count in expected:
         text = show(renderable, width=300)
-        assert "[red]x[2J y[/]" in text
+        assert text.count("[red]x[2J y[/]") == count
         for bad in ["\x1b", "\x07", "\x9b", "‮", "\udcff"]:
             assert bad not in text
 
@@ -169,18 +176,33 @@ def test_render_escapes_markup_and_control_characters():
     assert "[red]x[2J y[/]" in failed and "\x1b" not in failed
 
 
+def test_joined_characters_survive():
+    family = "\U0001f468\u200d\U0001f469"
+    view = status_view(active=[project("meshcam", [fact("git.commit", {"subject": family, "at": NOW})])])
+    assert family in show(render_status(view, NOW))
+
+
+def test_citations_are_short_and_named():
+    view = status_view(active=[project("meshcam", [head()])])
+    ids = ["git.commit:p1:1", "git.commit:p1:2", "git.head:p1:1", "docs.task:p2:4"]
+    result = {"statements": [{"text": "Busy.", "fact_ids": ids}], "error": None}
+    text = show(render_explanation(result, view))
+    assert "based on: meshcam git.commit, meshcam git.head, Baleen docs.task\n" in text
+
+
 def test_explanation_is_a_separate_inferred_section_with_citations():
     view = status_view(active=[project("meshcam", [head()])])
     result = {
-        "statements": [{"text": "The tree is clean.", "fact_ids": ["git.head:p1:1", "gone:p1:9"]}],
+        "statements": [{"text": "The tree is clean.", "fact_ids": ["git.head:p1:1", "gone:p9:1"]}],
         "error": None,
     }
 
     text = show(render_explanation(result, view))
 
-    assert text.splitlines()[0].strip() == "Inferred"
+    assert text.splitlines()[0].strip() == ""
+    assert text.splitlines()[1].strip() == "Inferred"
     assert "The tree is clean." in text
-    assert "meshcam git.head" in text and "gone:p1:9" in text
+    assert "meshcam git.head" in text and "gone:p9:1" in text
     assert "ACTIVE PROJECTS" not in text
 
 

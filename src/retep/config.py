@@ -10,6 +10,10 @@ import tomli_w
 from retep import paths
 
 
+class ConfigError(ValueError):
+    """config.toml cannot be used. The message is one line naming the file."""
+
+
 @dataclass
 class Config:
     """Approved folders and limits. An extra path is always a project itself."""
@@ -31,19 +35,21 @@ def suggested() -> Config:
 
 
 def load() -> Config | None:
-    """Read config.toml, or return None when it does not exist."""
+    """Read config.toml, or return None when it does not exist. Creates nothing."""
+    source = file()
     try:
-        text = _file().read_text(encoding="utf-8")
+        data = tomllib.loads(source.read_text(encoding="utf-8"))
+        config = Config(
+            roots=_to_paths(data, "roots"),
+            exclude=_to_paths(data, "exclude"),
+            extra=_to_paths(data, "extra"),
+        )
+        config.refresh_seconds = _to_number(data, "refresh_seconds", config.refresh_seconds)
+        config.active_days = _to_number(data, "active_days", config.active_days)
     except FileNotFoundError:
         return None
-    data = tomllib.loads(text)
-    config = Config(
-        roots=_to_paths(data.get("roots", [])),
-        exclude=_to_paths(data.get("exclude", [])),
-        extra=_to_paths(data.get("extra", [])),
-    )
-    config.refresh_seconds = data.get("refresh_seconds", config.refresh_seconds)
-    config.active_days = data.get("active_days", config.active_days)
+    except (OSError, ValueError) as error:
+        raise ConfigError(f"{source} cannot be read: {error}") from error
     return config
 
 
@@ -56,22 +62,36 @@ def save(config: Config) -> None:
         "refresh_seconds": config.refresh_seconds,
         "active_days": config.active_days,
     }
-    target = _file()
+    target = paths.home() / file().name
     temporary = target.with_suffix(".toml.new")
     temporary.write_text(tomli_w.dumps(data), encoding="utf-8")
     temporary.chmod(0o600)
     os.replace(temporary, target)
 
 
-def _file() -> Path:
-    return paths.home() / "config.toml"
+def file() -> Path:
+    """Return the location of config.toml."""
+    return paths.location() / "config.toml"
 
 
-def _to_paths(values: list[str]) -> list[Path]:
+def _to_paths(data: dict, name: str) -> list[Path]:
+    # A plain string must not be read letter by letter: "~/x" would approve "~" and "/".
+    values = data.get(name, [])
+    if type(values) is not list:
+        raise ValueError(f"{name} must be a list of folders")
     result = []
     for value in values:
+        if type(value) is not str:
+            raise ValueError(f"{name} must be a list of folders")
         result.append(Path(value).expanduser())
     return result
+
+
+def _to_number(data: dict, name: str, default: int) -> int:
+    value = data.get(name, default)
+    if type(value) is not int or value <= 0:
+        raise ValueError(f"{name} must be a whole number above zero")
+    return value
 
 
 def _to_strings(values: list[Path]) -> list[str]:

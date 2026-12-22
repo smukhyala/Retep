@@ -12,6 +12,8 @@ from rich.table import Table
 from rich.text import Text
 
 DAY = 86400
+# Invisible, but emoji and some scripts are written wrongly without them.
+JOINERS = "\u200c\u200d"
 
 
 def render_status(view: dict, now: float) -> RenderableType:
@@ -40,8 +42,8 @@ def render_status(view: dict, now: float) -> RenderableType:
 
 
 def render_explanation(result: dict, view: dict) -> RenderableType:
-    """Lay out a POST /explain answer as a separate Inferred section, beside its status view."""
-    parts = [Text("Inferred", style="bold")]
+    """Lay out a POST /explain answer as a separate Inferred section, below its status view."""
+    parts = [Text(""), Text("Inferred", style="bold")]
     if result["error"]:
         parts.append(Text("  No summary: " + clean(result["error"])))
     elif not result["statements"]:
@@ -50,7 +52,11 @@ def render_explanation(result: dict, view: dict) -> RenderableType:
     for statement in result["statements"]:
         cited = []
         for fact_id in statement["fact_ids"]:
-            cited.append(labels.get(fact_id, clean(fact_id)))
+            label = labels.get(fact_id)
+            if label is None:
+                label = _label_from_id(fact_id, view["project_names"])
+            if label not in cited:
+                cited.append(label)
         parts.append(Text("  " + clean(statement["text"])))
         parts.append(Text("    based on: " + ", ".join(cited), style="dim"))
     return Group(*parts)
@@ -63,7 +69,7 @@ def clean(value: object) -> str:
         category = unicodedata.category(character)
         if character in "\t\r\n" or category in ("Zl", "Zp"):
             kept.append(" ")
-        elif not category.startswith("C"):
+        elif character in JOINERS or not category.startswith("C"):
             kept.append(character)
     return "".join(kept)
 
@@ -166,6 +172,7 @@ def _project_lines(project: dict, now: float) -> list[str]:
     changed = None
     output = None
     limit = None
+    changed_worktrees = 0
     sessions = {}
     for fact in project["facts"]:
         kind = fact["kind"]
@@ -174,6 +181,8 @@ def _project_lines(project: dict, now: float) -> list[str]:
             head = value
         elif kind == "git.commit":
             commit = _newer(commit, value)
+        elif kind == "git.worktree" and value["dirty"]:
+            changed_worktrees += 1
         elif kind == "docs.task" and task is None:
             task = value
         elif kind == "files.recent":
@@ -190,8 +199,12 @@ def _project_lines(project: dict, now: float) -> list[str]:
         summary.extend(_head_parts(head))
     if commit is not None:
         summary.append("last commit " + _age(commit["at"], now))
-    if head is not None and head["worktrees"] > 1:
-        summary.append(f"{head['worktrees']} worktrees, {head['active_worktrees']} active")
+    # The main folder is not counted as a worktree, and "clean" speaks only for it.
+    if head is not None and head["worktrees"] > 0:
+        worktrees = f"{_count(head['worktrees'], 'worktree')}, {head['active_worktrees']} active"
+        if changed_worktrees:
+            worktrees = f"{worktrees}, {changed_worktrees} with changes"
+        summary.append(worktrees)
     if not summary:
         summary.append("last activity " + _age(project["last_active"], now))
 
@@ -238,3 +251,12 @@ def _fact_labels(view: dict) -> dict[str, str]:
         owner = _project_name(fact["project_id"], view["project_names"])
         labels[fact["id"]] = f"{owner} {clean(fact['kind'])}"
     return labels
+
+
+def _label_from_id(fact_id: str, names: dict) -> str:
+    """Name a fact that is not in the view, from its "<kind>:<project id>:<n>" ID."""
+    kind, _, rest = fact_id.partition(":")
+    owner = rest.rpartition(":")[0]
+    if owner in names:
+        return f"{clean(names[owner])} {clean(kind)}"
+    return clean(fact_id)

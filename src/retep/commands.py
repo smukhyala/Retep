@@ -15,6 +15,8 @@ from rich.text import Text
 
 from retep import client, codex_cli, config, launchd, paths, render
 
+# Adding a project waits for a refresh, like status --refresh.
+REFRESH_TIMEOUT = 600
 NO_DAEMON = "Retep's daemon is not answering. Start it with: retep daemon run"
 
 
@@ -52,7 +54,7 @@ def dispatch(name: str, args: list[str]) -> int:
     except client.DaemonUnavailable:
         _complain(NO_DAEMON)
         return 3
-    except client.RequestFailed as error:
+    except (client.RequestFailed, config.ConfigError) as error:
         _complain(str(error))
         return 1
 
@@ -64,7 +66,7 @@ def run_status(args: list[str], as_json: bool) -> int:
             raise UsageError("status [--refresh] [--explain] [--json]")
     daemon_client = client.Client()
     if "--refresh" in args:
-        view = daemon_client.post("/refresh", timeout=600)
+        view = daemon_client.post("/refresh", timeout=REFRESH_TIMEOUT)
     else:
         view = daemon_client.get("/status")
     explain = "--explain" in args
@@ -114,7 +116,7 @@ def run_init(args: list[str], as_json: bool) -> int:
         exclude.append(str(folder))
     # With --json, stdout carries only the JSON answer.
     out = sys.stderr if as_json else sys.stdout
-    target = paths.home() / "config.toml"
+    target = config.file()
     print("Retep will look for projects in:", file=out)
     for root in roots:
         print(f"  {_one_line(root)}", file=out)
@@ -141,7 +143,7 @@ def run_projects(args: list[str], as_json: bool) -> int:
         answer = client.Client().get("/projects")
     elif args[0] == "add" and len(args) == 2:
         body = {"path": _absolute(args[1])}
-        answer = client.Client().post("/projects", body)
+        answer = client.Client().post("/projects", body, timeout=REFRESH_TIMEOUT)
     elif args[0] == "relink" and len(args) == 3:
         body = {"name": args[1], "path": _absolute(args[2])}
         answer = client.Client().post("/projects/relink", body)
@@ -173,8 +175,8 @@ def run_doctor(args: list[str], as_json: bool) -> int:
 
     try:
         loaded = config.load()
-    except (OSError, ValueError) as error:
-        checks.append(_check("config", False, f"cannot be read: {error}"))
+    except config.ConfigError as error:
+        checks.append(_check("config", False, str(error)))
     else:
         if loaded is None:
             checks.append(_check("config", False, "not set up; run: retep init"))
@@ -182,6 +184,9 @@ def run_doctor(args: list[str], as_json: bool) -> int:
             checks.append(_check("config", True, f"{len(loaded.roots)} approved folders"))
 
     try:
+        if not paths.location().is_dir():
+            # Without the folder there is no socket, and the client would create the folder.
+            raise client.DaemonUnavailable
         health = client.Client().get("/health")
     except client.DaemonUnavailable:
         checks.append(_check("daemon", False, "not answering; run: retep daemon run"))
@@ -191,7 +196,7 @@ def run_doctor(args: list[str], as_json: bool) -> int:
         checks.append(_check("daemon", True, f"running, pid {health['pid']}"))
 
     # Only the file is looked at: the database belongs to the daemon.
-    database = paths.db_path()
+    database = paths.location() / "retep.db"
     if database.is_file():
         checks.append(_check("database", True, str(database)))
     else:
@@ -234,18 +239,25 @@ def run_daemon(args: list[str], as_json: bool) -> int:
                 daemon.serve()
             except KeyboardInterrupt:
                 pass
+            except SystemExit as error:
+                # serve refuses to start this way. It must not close the prompt.
+                if error.code:
+                    _complain(str(error.code))
+                    return 1
         elif action == "install":
             out = sys.stderr if as_json else sys.stdout
-            print(launchd.plist().decode("utf-8"), file=out)
-            if not _confirm("Install this service and start it now?", out):
+
+            def agree(definition: str) -> bool:
+                print(definition, file=out)
+                return _confirm("Install this service and start it now?", out)
+
+            installed = launchd.install(agree)
+            if installed:
+                print("Installed.", file=out)
+            else:
                 print("Nothing was installed.", file=out)
-                if as_json:
-                    _print_json({"installed": False})
-                return 0
-            launchd.install()
-            print("Installed.", file=out)
             if as_json:
-                _print_json({"installed": True})
+                _print_json({"installed": installed})
         else:
             launchd.uninstall()
             if as_json:
