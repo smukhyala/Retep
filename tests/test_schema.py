@@ -84,26 +84,43 @@ def test_newer_database_is_refused_with_one_line(retep_home):
         assert "\n" not in str(caught.value)
 
 
-def test_opening_from_many_threads_creates_one_schema(retep_home):
+@pytest.mark.parametrize("count", [2, 6])
+def test_opening_from_many_threads_creates_one_schema(tmp_path, count):
     failures = []
-    barrier = threading.Barrier(6)
 
-    def work():
+    def work(path, barrier):
         barrier.wait()
         try:
-            schema.connect(paths.db_path()).close()
+            schema.connect(path).close()
         except Exception as error:
             failures.append(error)
 
-    threads = []
-    for _ in range(6):
-        thread = threading.Thread(target=work)
-        thread.start()
-        threads.append(thread)
-    for thread in threads:
-        thread.join()
+    # Several new files, because the threads do not collide every time.
+    for number in range(20):
+        path = tmp_path / f"{number}.db"
+        barrier = threading.Barrier(count)
+        threads = []
+        for _ in range(count):
+            thread = threading.Thread(target=work, args=(path, barrier))
+            thread.start()
+            threads.append(thread)
+        for thread in threads:
+            thread.join()
+        connection = schema.connect(path)
+        assert connection.execute("SELECT count(*) FROM jobs").fetchone()[0] == 0
+        connection.close()
     assert failures == []
-    assert "jobs" in tables()
+
+
+def test_waiting_for_a_locked_database_ends(tmp_path, monkeypatch):
+    monkeypatch.setattr(schema, "LOCK_WAIT", 0.2)
+    path = tmp_path / "locked.db"
+    holder = sqlite3.connect(path)
+    holder.execute("CREATE TABLE other (value TEXT)")
+    holder.execute("BEGIN EXCLUSIVE")
+    with pytest.raises(sqlite3.OperationalError, match="locked"):
+        schema.connect(path)
+    holder.close()
 
 
 def test_real_project_can_be_stored_after_migration(retep_home, tmp_path):

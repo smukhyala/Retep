@@ -37,8 +37,8 @@ class Store:
     ) -> list[Project]:
         """Record what discovery found and return those projects.
 
-        Known projects keep their ID. One whose key changed loses the permission to run
-        agents, because it may be another repository now. Projects not found stay in
+        Known projects keep their ID. One that may be another project now loses the
+        permission to run agents: see _is_unchanged. Projects not found stay in
         projects() and are left out of the returned list. They are marked missing when their
         folder is gone or now belongs to another project, and hidden otherwise. Those under a
         folder in unreadable are left as they were.
@@ -65,7 +65,7 @@ class Store:
                 if project_id is None:
                     project_id = secrets.token_hex(6)
                     self._connection.execute(
-                        "INSERT INTO projects VALUES (?, ?, '', ?, ?, ?, 0)",
+                        "INSERT INTO projects VALUES (?, ?, '', ?, ?, ?, 0, NULL)",
                         (project_id, item.local_key, item.kind, str(item.path), item.remote_hint),
                     )
                 self._update_project(project_id, item)
@@ -317,14 +317,16 @@ class Store:
 
     def _update_project(self, project_id: str, item: FoundProject) -> None:
         row = self._connection.execute(
-            "SELECT local_key FROM projects WHERE id = ?", (project_id,)
+            "SELECT local_key, kind, remote_hint, identity FROM projects WHERE id = ?",
+            (project_id,),
         ).fetchone()
-        if not _is_place(Path(row["local_key"]), Path(item.local_key)):
+        identity = _identity(Path(item.local_key))
+        if not _is_unchanged(row, item, identity):
             drop_permission(self._connection, project_id)
         self._connection.execute(
-            "UPDATE projects SET local_key = ?, kind = ?, path = ?, remote_hint = ?, missing = 0"
-            " WHERE id = ?",
-            (item.local_key, item.kind, str(item.path), item.remote_hint, project_id),
+            "UPDATE projects SET local_key = ?, kind = ?, path = ?, remote_hint = ?, missing = 0,"
+            " identity = ? WHERE id = ?",
+            (item.local_key, item.kind, str(item.path), item.remote_hint, identity, project_id),
         )
         self._connection.execute("DELETE FROM checkouts WHERE project_id = ?", (project_id,))
         for checkout in item.checkouts:
@@ -376,6 +378,27 @@ class Store:
         self._connection.execute(
             "DELETE FROM errors WHERE project_id NOT IN (SELECT id FROM projects WHERE missing = 0)"
         )
+
+
+def _is_unchanged(row: sqlite3.Row, item: FoundProject, identity: str | None) -> bool:
+    """Say whether a found project is surely the stored one, not another put in its place."""
+    if row["kind"] != item.kind or row["remote_hint"] != item.remote_hint:
+        return False
+    if row["identity"] != identity:
+        return False
+    return _is_place(Path(row["local_key"]), Path(item.local_key))
+
+
+def _identity(folder: Path) -> str | None:
+    """Return what tells a folder from a later one at its path, or None if it is not there.
+
+    The device number is left out, because macOS may give a disk another one at each start.
+    """
+    try:
+        status = folder.stat()
+    except OSError:
+        return None
+    return f"{status.st_ino}:{status.st_birthtime}"
 
 
 def _is_place(known: Path, found: Path) -> bool:

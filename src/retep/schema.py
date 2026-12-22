@@ -1,7 +1,11 @@
 """The database's versions, and how one becomes the next."""
 
 import sqlite3
+import time
 from pathlib import Path
+
+# Seconds to wait for a database that another connection has locked.
+LOCK_WAIT = 5.0
 
 # MIGRATIONS[n] turns version n into version n + 1. Never change an entry that has been
 # released: databases that have passed it will not run it again.
@@ -106,6 +110,8 @@ MIGRATIONS = [
         """,
         # A row means that agents may run in the project.
         "CREATE TABLE permissions (project_id TEXT PRIMARY KEY, setup_command TEXT)",
+        # Tells a folder from a later one at the same path. See store._identity.
+        "ALTER TABLE projects ADD COLUMN identity TEXT",
     ],
 ]
 
@@ -115,15 +121,34 @@ def connect(path: Path) -> sqlite3.Connection:
 
     Raises RuntimeError, with one line to show, when a newer Retep wrote it.
     """
-    connection = sqlite3.connect(path, check_same_thread=False)
+    connection = sqlite3.connect(path, timeout=LOCK_WAIT, check_same_thread=False)
     try:
         connection.row_factory = sqlite3.Row
-        connection.execute("PRAGMA journal_mode = WAL")
+        _use_wal(connection)
         _migrate(connection, path)
     except BaseException:
         connection.close()
         raise
     return connection
+
+
+def _use_wal(connection: sqlite3.Connection) -> None:
+    """Switch to write-ahead logging, waiting while another connection is in the way.
+
+    SQLite does not always wait by itself here: two connections that switch a new database
+    at once would wait for each other, so it fails one of them immediately.
+    """
+    deadline = time.monotonic() + LOCK_WAIT
+    while True:
+        try:
+            connection.execute("PRAGMA journal_mode = WAL")
+            return
+        except sqlite3.OperationalError as error:
+            # The low byte is the kind of error, and the rest is detail.
+            is_busy = error.sqlite_errorcode & 0xFF == sqlite3.SQLITE_BUSY
+            if not is_busy or time.monotonic() >= deadline:
+                raise
+        time.sleep(0.01)
 
 
 def _migrate(connection: sqlite3.Connection, path: Path) -> None:

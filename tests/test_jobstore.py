@@ -1,10 +1,11 @@
 import re
+import shutil
 import threading
 from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from conftest import make_project, make_repo
+from conftest import git, make_project, make_repo
 
 from retep import paths
 from retep.config import Config
@@ -371,3 +372,91 @@ def test_case_rename_keeps_the_permission(store, jobs, tmp_path):
 
     assert renamed.id == project.id and renamed.path == base / "app"
     assert jobs.permission(project.id) == (True, "uv sync")
+
+
+def sync(store, root):
+    return store.sync_projects(discover(Config(roots=[root], exclude=[]), []))
+
+
+@pytest.mark.parametrize("remote", ["https://e.com/stranger.git", "https://e.com/mine.git", None])
+@pytest.mark.parametrize("seen_missing", [True, False])
+def test_other_repository_with_the_same_key_gets_no_permission(
+    store, jobs, tmp_path, remote, seen_missing
+):
+    root = tmp_path.resolve() / "projects"
+    app = make_repo(root / "app")
+    if remote is not None:
+        git(app, "remote", "add", "origin", "https://e.com/mine.git")
+    project = sync(store, root)[0]
+    jobs.allow(project.id, "npm ci")
+    assert sync(store, root)[0].id == project.id
+    assert jobs.permission(project.id) == (True, "npm ci")
+
+    shutil.rmtree(app)
+    if seen_missing:
+        sync(store, root)
+    make_repo(app)
+    if remote is not None:
+        git(app, "remote", "add", "origin", remote)
+    replaced = sync(store, root)
+    assert len(replaced) == 1
+    assert jobs.permission(replaced[0].id) == (False, None)
+
+
+def test_changed_remote_drops_the_permission(store, jobs):
+    project = store.sync_projects([found("/p/app", remote="https://e.com/mine.git")])[0]
+    jobs.allow(project.id, "npm ci")
+    store.sync_projects([found("/p/app", remote="https://e.com/stranger.git")])
+    assert jobs.permission(project.id) == (False, None)
+
+
+def test_folder_that_becomes_a_bare_repository_loses_the_permission(store, jobs, tmp_path):
+    root = tmp_path.resolve() / "projects"
+    app = root / "app"
+    app.mkdir(parents=True)
+    (app / "README.md").write_text("# app\n")
+    project = sync(store, root)[0]
+    assert project.kind == "folder"
+    jobs.allow(project.id, None)
+
+    # In place, so that only the kind tells the two apart.
+    (app / "README.md").unlink()
+    git(app, "init", "--quiet", "--bare")
+    (app / ".git").write_text("gitdir: .\n")
+    source = make_repo(tmp_path / "source")
+    git(source, "push", "--quiet", str(app), "main")
+    git(app, "worktree", "add", "--quiet", str(root / "tree"), "main")
+    replaced = sync(store, root)
+    assert len(replaced) == 1
+    assert (replaced[0].id, replaced[0].kind) == (project.id, "git")
+    assert jobs.permission(project.id) == (False, None)
+
+
+def test_work_in_a_repository_keeps_the_permission(store, jobs, tmp_path):
+    root = tmp_path.resolve() / "projects"
+    app = make_repo(root / "app")
+    project = sync(store, root)[0]
+    jobs.allow(project.id, "npm ci")
+    git(app, "commit", "--quiet", "--allow-empty", "-m", "More")
+    git(app, "worktree", "add", "--quiet", str(tmp_path / "tree"))
+    git(app, "gc", "--quiet")
+    sync(store, root)
+    assert jobs.permission(project.id) == (True, "npm ci")
+
+
+def test_other_folder_at_the_same_path_gets_no_permission(store, jobs, tmp_path):
+    root = tmp_path.resolve() / "projects"
+    app = root / "app"
+    app.mkdir(parents=True)
+    (app / "README.md").write_text("# app\n")
+    project = sync(store, root)[0]
+    jobs.allow(project.id, None)
+    (app / "notes.txt").write_text("more\n")
+    sync(store, root)
+    assert jobs.permission(project.id) == (True, None)
+
+    shutil.rmtree(app)
+    app.mkdir()
+    (app / "README.md").write_text("# other\n")
+    replaced = sync(store, root)
+    assert jobs.permission(replaced[0].id) == (False, None)
