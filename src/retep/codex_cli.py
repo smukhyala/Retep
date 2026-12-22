@@ -32,8 +32,8 @@ def build_command(
     """
     if access not in WORKSPACE_ACCESS:
         raise ValueError(f'Access must be "read" or "write", not {access}.')
-    if resume_id is not None and resume_id.startswith("-"):
-        raise ValueError(f"{resume_id} is not a session ID.")
+    if resume_id is not None and (resume_id == "" or resume_id.startswith("-")):
+        raise ValueError(f'"{resume_id}" is not a session ID.')
 
     # The ~/.local/bin link does not work under the permission profile.
     program = codex.resolve()

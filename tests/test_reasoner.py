@@ -20,6 +20,12 @@ import time
 
 record = os.environ["FAKE_CODEX_RECORD"]
 mode = os.environ["FAKE_CODEX_MODE"]
+if mode == "orphan":
+    # Exit without reading the prompt, leaving a child that holds stdin open.
+    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    with open(record + ".child", "w") as handle:
+        handle.write(str(child.pid))
+    sys.exit(0)
 seen = {
     "argv": sys.argv,
     "cwd": os.getcwd(),
@@ -286,6 +292,40 @@ def test_timeout_kills_the_whole_process_group(fake, monkeypatch):
     assert time.monotonic() - started < 20
     child = int(Path(str(fake.record) + ".child").read_text())
     assert _is_gone(child)
+
+
+def test_timeout_kills_children_after_codex_itself_has_exited(fake, monkeypatch):
+    fake.mode("orphan")
+    monkeypatch.setattr(codex, "TIMEOUT_SECONDS", 2)
+    large = fact(0, value={"subject": "x" * 1_000_000, "at": 1.0})
+    with pytest.raises(ReasonerError, match="within 2 seconds"):
+        explain([large])
+    child = int(Path(str(fake.record) + ".child").read_text())
+    assert _is_gone(child)
+
+
+def test_a_group_that_cannot_be_signalled_keeps_the_timeout_message(fake, monkeypatch):
+    fake.mode("hang")
+    monkeypatch.setattr(codex, "TIMEOUT_SECONDS", 1)
+    real_killpg = os.killpg
+
+    def refused(group, number):
+        real_killpg(group, number)
+        raise PermissionError("not permitted")
+
+    monkeypatch.setattr(os, "killpg", refused)
+    with pytest.raises(ReasonerError, match="within 1 seconds"):
+        explain([fact(0)])
+
+
+def test_unusable_temporary_folder_is_a_reasoner_error(fake, monkeypatch):
+    def full(*args, **kwargs):
+        raise OSError("No space left on device")
+
+    monkeypatch.setattr(codex.tempfile, "TemporaryDirectory", full)
+    with pytest.raises(ReasonerError) as failure:
+        explain([fact(0)])
+    assert "\n" not in str(failure.value)
 
 
 def _is_gone(pid):

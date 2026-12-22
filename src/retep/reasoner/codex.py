@@ -63,7 +63,11 @@ class CodexReasoner(Reasoner):
         program = codex_cli.find_codex()
         if program is None:
             raise ReasonerError("Codex is not installed.")
-        output = _run(program, _prompt(selected, project_names))
+        prompt = _prompt(selected, project_names)
+        try:
+            output = _run(program, prompt)
+        except OSError as error:
+            raise ReasonerError("Retep could not use a temporary folder for Codex.") from error
         statements = keep_cited(_parse(output), selected)
         return statements[:MAX_STATEMENTS]
 
@@ -146,6 +150,8 @@ def _run(program: Path, prompt: str) -> str:
             try:
                 process.communicate(prompt.encode("utf-8"), timeout=TIMEOUT_SECONDS)
             except subprocess.TimeoutExpired as error:
+                # Codex itself may have exited and left a child behind.
+                _kill_group(process)
                 message = f"Codex did not answer within {TIMEOUT_SECONDS} seconds."
                 raise ReasonerError(message) from error
             finally:
@@ -160,7 +166,8 @@ def _kill_group(process: subprocess.Popen) -> None:
     """Kill Codex and everything it started. It leads its own process group."""
     try:
         os.killpg(process.pid, signal.SIGKILL)
-    except ProcessLookupError:
+    except (ProcessLookupError, PermissionError):
+        # Nothing is left to kill. macOS refuses when only zombies remain.
         pass
     process.wait()
 

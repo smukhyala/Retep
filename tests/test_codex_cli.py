@@ -95,9 +95,10 @@ def test_ephemeral_and_resume(codex):
     assert 'default_permissions="retep"' in command[: command.index("resume")]
 
 
-def test_resume_id_cannot_be_read_as_an_option(codex):
+@pytest.mark.parametrize("resume_id", ["--last", ""])
+def test_resume_id_must_look_like_an_id(codex, resume_id):
     with pytest.raises(ValueError):
-        build_command(codex, "read", False, SCHEMA, resume_id="--last")
+        build_command(codex, "read", False, SCHEMA, resume_id=resume_id)
 
 
 def test_command_uses_resolved_path(codex, tmp_path):
