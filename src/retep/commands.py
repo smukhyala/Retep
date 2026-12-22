@@ -13,7 +13,17 @@ from rich.console import Console
 from rich.table import Table
 from rich.text import Text
 
-from retep import client, codex_cli, config, jobcommands, launchd, paths, phonecommands, render
+from retep import (
+    claude_cli,
+    client,
+    codex_cli,
+    config,
+    jobcommands,
+    launchd,
+    paths,
+    phonecommands,
+    render,
+)
 
 # Adding or relinking a project waits for a refresh, like status --refresh.
 REFRESH_TIMEOUT = 600
@@ -223,6 +233,12 @@ def run_doctor(args: list[str], as_json: bool) -> int:
         checks.append(_check("codex", False, "not found; status --explain will not work"))
     else:
         checks.append(_check("codex", True, str(codex)))
+    claude = claude_cli.find_claude()
+    if claude is None:
+        checks.append(_check("claude", False, "not found; needed only for jobs with claude"))
+    else:
+        problem = claude_cli.version_problem(claude)
+        checks.append(_check("claude", problem is None, problem or str(claude)))
 
     for name, ok, detail in phone_checks:
         checks.append(_check(name, ok, detail))
