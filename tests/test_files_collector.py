@@ -3,11 +3,12 @@ import time
 from pathlib import Path
 
 import pytest
-from conftest import make_context, make_project
+from conftest import make_context, make_project, make_repo
 
 from retep.collectors import files
 from retep.collectors.files import FilesCollector
 from retep.config import Config
+from retep.discovery import discover
 from retep.models import Checkout
 
 NOW = time.time()
@@ -248,3 +249,18 @@ def test_files_dated_in_the_future_are_ignored(tmp_path):
     facts = collect(make_project(tmp_path))
     assert paths_of(facts, "files.recent") == ["real.log"]
     assert paths_of(facts, "files.output") == ["real.log"]
+
+
+def test_ignored_nested_repository_is_skipped(tmp_path):
+    root = tmp_path.resolve()
+    outer = make_repo(root / "outer")
+    write(outer / ".gitignore", text="vendor/\n")
+    write(make_repo(outer / "vendor" / "lib") / "a.log")
+    config = Config(roots=[root], exclude=[])
+    found = discover(config, [])
+    assert len(found) == 1
+
+    facts = collect(make_project(found[0].path), config=config)
+
+    assert sorted(paths_of(facts, "files.recent")) == [".gitignore", "README.md"]
+    assert of_kind(facts, "files.output") == []

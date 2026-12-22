@@ -348,6 +348,37 @@ def test_unreadable_root_is_a_problem_and_hides_nothing(store, tmp_path, monkeyp
     assert store.errors() == []
 
 
+@pytest.mark.parametrize("mode", [0, 0o100])
+def test_project_in_an_unreadable_folder_keeps_its_state_and_is_a_problem(
+    store, tmp_path, monkeypatch, mode
+):
+    monkeypatch.setattr(psutil, "process_iter", lambda: iter([]))
+    root = tmp_path.resolve() / "projects"
+    make_repo(root / "group" / "app")
+    make_repo(root / "group" / "old")
+    make_repo(root / "other")
+    config = Config(roots=[root], exclude=[root / "group" / "old"])
+    refresh(config, store, [])
+    before = store.projects()
+
+    (root / "group").chmod(mode)
+    try:
+        refresh(config, store, [])
+    finally:
+        (root / "group").chmod(0o700)
+    assert store.projects() == before
+    messages = []
+    for error in store.errors():
+        messages.append((error.collector, error.project_id, error.message))
+    assert messages == [("discovery", None, f"cannot read {root / 'group'}")]
+
+    # One that can be looked at but is no longer discovered is only hidden.
+    config.exclude.append(root / "group" / "app")
+    refresh(config, store, [])
+    assert store.errors() == []
+    assert store.projects()[0].hidden is True
+
+
 def test_closed_store_ends_the_refresh_without_running_the_rest(
     tmp_path, monkeypatch, empty_registry, retep_home
 ):

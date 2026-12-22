@@ -254,3 +254,32 @@ def test_future_times_are_shown_as_dates():
     facts = [fact("git.commit", {"subject": "Later", "at": NOW + 400 * DAY})]
     text = show(render_status(status_view(active=[project("meshcam", facts)]), NOW))
     assert "last commit 25 Jan 2028" in text
+
+
+def test_same_named_processes_of_a_project_share_a_row():
+    running = []
+    for number, (name, agent, minutes, owner) in enumerate(
+        [
+            ("node", None, 10, "p1"),
+            ("codex", "codex", 5, "p1"),
+            ("node", None, 182, "p1"),
+            ("node", None, 20, "p2"),
+            ("2.1.354", "claude", 7, "p1"),
+            ("2.1.355", "claude", 9, "p1"),
+        ]
+    ):
+        value = {"name": name, "started_at": NOW - minutes * 60, "agent": agent}
+        running.append(fact("process.running", value, project_id=owner, number=number))
+
+    text = show(render_status(status_view(running=running), NOW))
+
+    rows = []
+    for line in text.split("RUNNING")[1].splitlines():
+        if line.strip():
+            rows.append(line.split())
+    assert rows == [
+        ["meshcam", "node", "×2", "·", "3", "hours"],
+        ["meshcam", "codex", "·", "3", "min"],
+        ["Baleen", "node", "·", "18", "min"],
+        ["meshcam", "claude", "×2", "·", "7", "min"],
+    ]

@@ -29,10 +29,10 @@ def render_status(view: dict, now: float) -> RenderableType:
     parts = [Text(_header(view, now), style="bold")]
     if view["running"]:
         rows = []
-        for fact in view["running"]:
+        for fact, count in _running_groups(view["running"]):
             stale = now - fact["observed_at"] > STALE_SECONDS
             stale = stale or (fact["collector"], None) in failed
-            rows.append(_running_row(fact, names, stale, now))
+            rows.append(_running_row(fact, count, names, stale, now))
         _add_section(parts, "RUNNING", _grid(rows))
     if view["active"]:
         rows = []
@@ -203,11 +203,31 @@ def _project_name(project_id: str | None, names: dict) -> str:
     return clean(names.get(project_id, project_id))
 
 
-def _running_row(fact: dict, names: dict, stale: bool, now: float) -> tuple[str, str]:
+def _running_label(fact: dict) -> str:
+    return clean(fact["value"].get("agent") or fact["value"]["name"])
+
+
+def _running_groups(facts: list[dict]) -> list[tuple[dict, int]]:
+    """Return, for each project and process name, the oldest process and how many there are."""
+    groups = {}
+    for fact in facts:
+        key = (fact["project_id"], _running_label(fact))
+        oldest, count = groups.get(key, (fact, 0))
+        if fact["value"]["started_at"] < oldest["value"]["started_at"]:
+            oldest = fact
+        groups[key] = (oldest, count + 1)
+    return list(groups.values())
+
+
+def _running_row(
+    fact: dict, count: int, names: dict, stale: bool, now: float
+) -> tuple[str, str]:
     value = fact["value"]
-    label = value.get("agent") or value["name"]
+    label = _running_label(fact)
+    if count > 1:
+        label = f"{label} ×{count}"
     # It is only known to have run until it was last seen.
-    details = f"{clean(label)} · {_duration(value['started_at'], fact['observed_at'])}"
+    details = f"{label} · {_duration(value['started_at'], fact['observed_at'])}"
     if stale:
         details = f"{details} (as of {_age(fact['observed_at'], now)})"
     return _project_name(fact["project_id"], names), details

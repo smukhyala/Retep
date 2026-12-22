@@ -15,6 +15,8 @@ LONG_RUNNING_SECONDS = 60
 STORED_NAME_LENGTH = 15
 AGENT_NAMES = frozenset(["codex", "claude"])
 SHELL_NAMES = frozenset(["sh", "bash", "zsh", "fish", "dash", "csh", "tcsh", "ksh", "login"])
+# They only wait, for something else that is shown itself.
+WAITING_NAMES = frozenset(["caffeinate", "sleep"])
 
 # Claude Code's native build runs from a file named after its version, such as
 # "2.1.354", so that is the process name the system reports.
@@ -98,8 +100,8 @@ def _agent_for(name: str) -> str | None:
 
 
 def _is_excluded(name: str) -> bool:
-    """Shells, editors' helper processes and other Retep processes are not work."""
-    if name.removeprefix("-") in SHELL_NAMES:
+    """Shells, waiting and helper processes, and other Retep processes are not work."""
+    if name.removeprefix("-") in SHELL_NAMES or name in WAITING_NAMES:
         return True
     if "helper" in name.lower():
         return True

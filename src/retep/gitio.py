@@ -28,6 +28,26 @@ def run_git(path: Path, args: list[str], timeout: float = 10) -> str:
     return result.stdout
 
 
+def ignored(path: Path, names: list[str], timeout: float = 10) -> set[str]:
+    """Return which of names, relative to the checkout at path, its repository ignores."""
+    lines = []
+    for name in names:
+        # Without "./", git would read a name that starts with ":" as a pattern.
+        lines.append(f"./{name}\0")
+    # A damaged repository must not make git ask the one around it.
+    settings = {"GIT_CEILING_DIRECTORIES": str(path.parent)}
+    args = ["check-ignore", "--stdin", "-z"]
+    result = _run(path, args, timeout, settings, "surrogateescape", "".join(lines))
+    # Exit code 1 means that nothing is ignored.
+    if result.returncode not in (0, 1):
+        raise _failure("check-ignore", result)
+    found = set()
+    for line in result.stdout.split("\0"):
+        if line:
+            found.add(line.removeprefix("./"))
+    return found
+
+
 def _without_filters(path: Path, timeout: float) -> dict[str, str]:
     """Return environment variables that switch off every filter the repository can use.
 
@@ -59,7 +79,12 @@ def _without_filters(path: Path, timeout: float) -> dict[str, str]:
 
 
 def _run(
-    path: Path, args: list[str], timeout: float, settings: dict[str, str], errors: str
+    path: Path,
+    args: list[str],
+    timeout: float,
+    settings: dict[str, str],
+    errors: str,
+    given: str = "",
 ) -> subprocess.CompletedProcess:
     # A repository's own configuration can name a program for git to run as fsmonitor.
     command = ["git", "-c", "core.fsmonitor=false", "-C", str(path)]
@@ -77,7 +102,7 @@ def _run(
         return subprocess.run(
             command,
             env=environment,
-            stdin=subprocess.DEVNULL,
+            input=given,
             capture_output=True,
             encoding="utf-8",
             errors=errors,

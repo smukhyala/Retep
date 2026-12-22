@@ -357,6 +357,15 @@ def test_daemon_run_failure_is_one_line(monkeypatch, capsys, kind):
     assert result.output.strip() == "Retep is already running."
 
 
+def test_interrupting_the_daemon_returns_to_the_prompt(monkeypatch, capsys):
+    def interrupted():
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(daemon, "serve", interrupted)
+    assert prompt("/daemon run", "/help") == 0
+    assert "/doctor" in capsys.readouterr().out
+
+
 def test_doctor_reports_everything_and_changes_nothing(fake, monkeypatch):
     monkeypatch.setattr(codex_cli, "find_codex", lambda: paths.Path("/x/codex"))
     monkeypatch.setattr(shutil, "which", lambda name: "/usr/bin/git")

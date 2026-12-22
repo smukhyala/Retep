@@ -6,7 +6,7 @@ import pytest
 
 from conftest import git, make_project, make_repo
 from retep.config import Config
-from retep.discovery import SKIP_DIRS, discover, project_for, unreadable_roots
+from retep.discovery import SKIP_DIRS, discover, project_for, unreadable_folder, unreadable_roots
 from retep.models import Checkout
 
 
@@ -510,3 +510,174 @@ def test_unreadable_roots_are_reported(root, locked):
     config = Config(roots=[root, locked, root / "gone"], exclude=[])
 
     assert unreadable_roots(config) == [root / "gone", locked]
+
+
+@pytest.mark.parametrize("mode", [0, 0o100])
+def test_unreadable_folder_above_a_project_is_named(root, mode):
+    app = make_repo(root / "group" / "deep" / "app")
+    config = Config(roots=[root], exclude=[root / "old"])
+    assert unreadable_folder(app, config) is None
+    (root / "group").chmod(mode)
+    try:
+        assert unreadable_folder(app, config) == root / "group"
+        # Retep has no business in a folder that is no longer approved.
+        assert unreadable_folder(app, Config(roots=[], exclude=[])) is None
+        assert unreadable_folder(app, Config(roots=[root], exclude=[app])) is None
+        named = Config(roots=[], exclude=[], extra=[app])
+        assert unreadable_folder(app, named) == (app if mode == 0 else None)
+    finally:
+        (root / "group").chmod(0o700)
+    assert unreadable_folder(root / "group" / "gone", config) is None
+
+
+def move_worktree(old: Path, new: Path) -> Path:
+    """Move a worktree as Finder does, without telling git."""
+    new.parent.mkdir(parents=True, exist_ok=True)
+    return old.rename(new)
+
+
+@pytest.mark.parametrize("name", ["a-moved", "z-moved"])
+def test_moved_worktree_stays_with_its_repository(root, name):
+    # The walk meets one of the two names before the repository, whatever its order.
+    repo = make_repo(root / "m-app")
+    tree = add_worktree(repo, root / "tree")
+    moved = move_worktree(tree, root / name)
+
+    for result in [scan(root), scan(root, extra=[moved]), scan(root, [moved])]:
+        assert paths_of(result) == [repo]
+        assert len(result[0].checkouts) == 2
+        assert result[0].checkouts[1].path == moved
+
+
+def test_moved_worktree_is_a_folder_when_its_old_place_is_taken(root):
+    repo = make_repo(root / "app")
+    tree = add_worktree(repo, root / "tree")
+    moved = move_worktree(tree, root / "moved")
+    tree.mkdir()
+
+    result = scan(root)
+
+    assert paths_of(result) == [repo, moved]
+    assert result[1].kind == "folder"
+
+
+@pytest.mark.parametrize("place", ["outside", "excluded"])
+def test_moved_worktree_needs_its_repository_under_the_roots(root, place):
+    repo = make_repo(root.parent / "outside" / "app")
+    if place == "excluded":
+        repo = make_repo(root / "old" / "app")
+    tree = add_worktree(repo, root / "tree")
+    # A worktree that is still registered leads to the repository, but does not find it.
+    settled = add_worktree(repo, root / "settled")
+    moved = move_worktree(tree, root / "moved")
+    nested = make_repo(moved / "nested")
+
+    result = scan(root, exclude=[root / "old"])
+
+    expected = [moved, nested]
+    if place == "outside":
+        expected.append(repo)
+    assert paths_of(result) == sorted(expected)
+    for project in result:
+        for checkout in project.checkouts:
+            assert checkout.path in expected + [settled]
+        if project.path == moved:
+            assert project.kind == "folder"
+
+
+def test_git_file_cannot_vouch_for_an_outside_repository(root):
+    repo = make_repo(root.parent / "outside" / "app")
+    moved = move_worktree(add_worktree(repo, root / "tree"), root / "moved")
+    claim = write(root / "claim" / ".git", f"gitdir: {repo / '.git'}\n").parent
+
+    result = scan(root)
+
+    assert paths_of(result) == [claim, moved]
+    assert result[1].kind == "folder"
+
+
+def test_moved_worktree_of_the_home_repository_is_not_accepted(home_root):
+    home = make_repo(Path.home().resolve())
+    tree = add_worktree(home, home_root / "tree")
+    moved = move_worktree(tree, home_root / "moved")
+
+    result = scan(home_root)
+
+    assert paths_of(result) == [moved]
+    assert result[0].kind == "folder"
+
+
+def ignore(repo: Path, *patterns: str) -> None:
+    write(repo / ".gitignore", "\n".join(patterns) + "\n")
+
+
+def test_ignored_nested_repository_is_a_download(root):
+    outer = make_repo(root / "outer")
+    ignore(outer, "vendor/", "/:odd name")
+    make_repo(outer / "vendor" / "lib")
+    make_repo(outer / "vendor" / "lib" / "deeper")
+    make_repo(outer / ":odd name")
+    kept = make_repo(outer / "tools" / "own")
+
+    assert paths_of(scan(root)) == [outer, kept]
+    assert paths_of(scan(root, [outer / "vendor" / "lib"])) == [outer, kept]
+    named = outer / "vendor" / "lib"
+    assert paths_of(scan(root, extra=[named])) == sorted([outer, kept, named, named / "deeper"])
+
+
+def test_ignored_repository_in_a_linked_worktree_is_a_download(root):
+    outer = make_repo(root / "outer")
+    tree = add_worktree(outer, root / "tree")
+    ignore(tree, "vendor/")
+    inner = make_repo(tree / "vendor" / "lib")
+    own = make_repo(tree / "own")
+
+    assert paths_of(scan(root, [inner, own])) == [outer, own]
+
+
+def test_ignored_linked_worktrees_stay_with_their_repository(root):
+    outer = make_repo(root / "outer")
+    ignore(outer, ".worktrees/", ".claude/")
+    add_worktree(outer, outer / ".worktrees" / "one")
+    add_worktree(outer, outer / ".claude" / "worktrees" / "two")
+    app = make_repo(root / "app")
+    add_worktree(app, outer / ".worktrees" / "of-app")
+
+    result = scan(root)
+
+    assert paths_of(result) == [app, outer]
+    assert len(result[0].checkouts) == 2
+    assert len(result[1].checkouts) == 3
+
+
+def test_ignored_repositories_take_one_git_call_per_outer_repository(root, monkeypatch):
+    kept = []
+    for name in ["one", "two"]:
+        outer = make_repo(root / name)
+        ignore(outer, "vendor/")
+        kept.append(outer)
+        for number in range(3):
+            make_repo(outer / "vendor" / str(number), commit=False)
+        kept.append(make_repo(outer / "own", commit=False))
+    kept.append(make_repo(root / "without"))
+    calls = []
+    real = subprocess.run
+
+    def counted(command, **settings):
+        calls.append(command)
+        return real(command, **settings)
+
+    monkeypatch.setattr(subprocess, "run", counted)
+    result = scan(root)
+
+    assert paths_of(result) == sorted(kept)
+    assert len(calls) == 2
+
+
+def test_nested_repositories_are_kept_when_the_check_fails(root, monkeypatch):
+    outer = make_repo(root / "outer")
+    ignore(outer, "vendor/")
+    inner = make_repo(outer / "vendor" / "lib")
+    monkeypatch.setenv("PATH", str(root))
+
+    assert paths_of(scan(root)) == [outer, inner]

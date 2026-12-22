@@ -106,6 +106,7 @@ def test_claude_named_after_its_version_is_an_agent(tmp_path, monkeypatch):
 def test_shells_helpers_and_retep_are_excluded(tmp_path, monkeypatch):
     fakes = []
     excluded = ["zsh", "-bash", "fish", "login", "Code Helper (Plugin)", "Cursor Helper", "retep"]
+    excluded.extend(["caffeinate", "sleep"])
     for number, name in enumerate(excluded):
         fakes.append(FakeProcess(100 + number, name, 0.0, tmp_path))
     fakes.append(FakeProcess(os.getpid(), "python3.13", 0.0, tmp_path))

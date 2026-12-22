@@ -62,6 +62,10 @@ print(json.dumps({"type": "item.completed", "item": item}))
 """
 
 
+def accept_interrupts() -> None:
+    signal.signal(signal.SIGINT, signal.SIG_DFL)
+
+
 class Machine:
     """A temporary user with projects, a fake Codex and a daemon to start and stop."""
 
@@ -130,6 +134,8 @@ class Machine:
                 stdin=subprocess.DEVNULL,
                 stdout=log,
                 stderr=log,
+                # A test run in the background ignores Ctrl-C, and would pass that on.
+                preexec_fn=accept_interrupts,
             )
         deadline = time.monotonic() + START_SECONDS
         while self.cli("projects").returncode != 0:
@@ -139,8 +145,8 @@ class Machine:
         # Without the guard the daemon would look at this Mac's own processes.
         assert "sitecustomize" not in self.log.read_text()
 
-    def stop_daemon(self) -> None:
-        self.daemon.send_signal(signal.SIGTERM)
+    def stop_daemon(self, number: int = signal.SIGTERM) -> None:
+        self.daemon.send_signal(number)
         self.daemon.wait(STOP_SECONDS)
 
     def start_agent(self, folder: Path) -> None:
@@ -361,7 +367,8 @@ def test_stopped_daemon_gives_one_line_and_exit_code_3(running):
         assert project["id"] == identities[project["name"]]
 
 
-def test_daemon_stops_promptly_during_a_refresh(machine):
+@pytest.mark.parametrize("stop_signal", [signal.SIGTERM, signal.SIGINT])
+def test_daemon_stops_promptly_during_a_refresh(machine, stop_signal):
     # More repositories than collector threads, so that work is still queued.
     for number in range(20):
         make_repo(machine.root / f"extra-{number}", commit=False)
@@ -371,13 +378,16 @@ def test_daemon_stops_promptly_during_a_refresh(machine):
     assert machine.json("status")["refreshing"] is True
 
     started = time.monotonic()
-    machine.stop_daemon()
+    machine.stop_daemon(stop_signal)
 
     assert time.monotonic() - started < 10
+    assert machine.daemon.returncode == -stop_signal
+    assert "Traceback" not in machine.log.read_text()
     assert not (machine.retep_home / "retep.sock").exists()
 
 
-def test_daemon_stops_promptly_while_a_client_waits(machine):
+@pytest.mark.parametrize("stop_signal", [signal.SIGTERM, signal.SIGINT])
+def test_daemon_stops_promptly_while_a_client_waits(machine, stop_signal):
     # Slow enough to outlast the daemon's patience, in one repository after another.
     slow = machine.base / "bin" / "git"
     slow.write_text("#!/bin/sh\nexec /bin/sleep 30\n")
@@ -396,7 +406,7 @@ def test_daemon_stops_promptly_while_a_client_waits(machine):
     try:
         assert waiting.poll() is None
         started = time.monotonic()
-        machine.stop_daemon()
+        machine.stop_daemon(stop_signal)
         # launchd would kill it after 20 seconds.
         assert time.monotonic() - started < 17
         assert not (machine.retep_home / "retep.sock").exists()

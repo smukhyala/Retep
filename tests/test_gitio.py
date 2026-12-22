@@ -3,7 +3,7 @@ import time
 import pytest
 from conftest import git, make_repo
 
-from retep.gitio import GitError, run_git
+from retep.gitio import GitError, ignored, run_git
 
 
 def fake_git(tmp_path, monkeypatch, script):
@@ -78,3 +78,20 @@ def test_filter_with_an_undecodable_name_is_not_run(tmp_path):
 def test_undecodable_output_is_tolerated(tmp_path, monkeypatch):
     fake_git(tmp_path, monkeypatch, "printf 'a\\377b'")
     assert run_git(tmp_path, ["log"]) == "a\ufffdb"
+
+
+def test_ignored_names_the_ignored_paths(tmp_path):
+    repo = make_repo(tmp_path / "app")
+    (repo / ".gitignore").write_text("vendor/\n")
+    (repo / "vendor" / "a\nb").mkdir(parents=True)
+    (repo / "own").mkdir()
+    assert ignored(repo, ["vendor/a\nb", "own"]) == {"vendor/a\nb"}
+    assert ignored(repo, ["own"]) == set()
+
+
+def test_ignored_does_not_ask_an_outer_repository(tmp_path):
+    outer = make_repo(tmp_path / "outer")
+    (outer / ".gitignore").write_text("*\n")
+    (outer / "plain" / "x").mkdir(parents=True)
+    with pytest.raises(GitError, match="not a git repository"):
+        ignored(outer / "plain", ["x"])

@@ -8,6 +8,7 @@ import threading
 import time
 from pathlib import Path
 
+from retep.discovery import is_same
 from retep.models import Checkout, CollectorError, Fact, FoundProject, Project
 
 SCHEMA_VERSION = 1
@@ -88,7 +89,7 @@ class Store:
 
         Known projects keep their ID. Projects not found stay in projects() and are left
         out of the returned list. They are marked missing when their folder is gone, and
-        hidden when it is not. Those under a root in unreadable are left as they were.
+        hidden when it is not. Those under a folder in unreadable are left as they were.
         """
         with self._lock, self._connection:
             found_keys = set()
@@ -286,14 +287,19 @@ class Store:
         for row in rows:
             if row["local_key"] not in found_keys:
                 return row["id"]
+        # A Mac's disk ignores letter case, so after such a rename the old path still works.
+        rows = self._connection.execute("SELECT id, local_key, path FROM projects").fetchall()
+        for row in rows:
+            if row["local_key"] not in found_keys and is_same(Path(row["path"]), item.path):
+                return row["id"]
         return None
 
     def _mark_not_found(self, found_ids: set[str], unreadable: list[Path]) -> None:
         for row in self._connection.execute("SELECT id, path FROM projects").fetchall():
             path = Path(row["path"])
             unknown = False
-            for root in unreadable:
-                if path.is_relative_to(root):
+            for folder in unreadable:
+                if path.is_relative_to(folder):
                     unknown = True
             if row["id"] in found_ids or unknown:
                 continue

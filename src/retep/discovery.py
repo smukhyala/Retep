@@ -1,6 +1,7 @@
 """Finds projects and their checkouts.
 
-Repositories are recognised by reading git's own files, so no git process is started.
+Repositories are recognised by reading git's own files. Git itself is started only to ask
+a repository whether it ignores the repositories inside its checkouts.
 """
 
 import configparser
@@ -9,6 +10,7 @@ from dataclasses import dataclass, field
 from fnmatch import fnmatchcase
 from pathlib import Path
 
+from retep import gitio
 from retep.config import Config
 from retep.models import Checkout, FoundProject, Project
 from retep.redact import redact
@@ -44,7 +46,8 @@ def discover(config: Config, session_dirs: list[Path]) -> list[FoundProject]:
     """Return every project under the roots, plus config.extra paths and session folders."""
     search = _Search(config)
     for root in sorted(search.roots):
-        search.walk(root)
+        search.walk(root, 0, False)
+    search.walk_moved()
     for path in sorted(search.extra):
         search.add_extra(path)
     resolved = []
@@ -64,6 +67,34 @@ def unreadable_roots(config: Config) -> list[Path]:
     for root in sorted(_resolve_all(config.roots)):
         if _entries(root) is None:
             result.append(root)
+    return result
+
+
+def unreadable_folder(path: Path, config: Config) -> Path | None:
+    """Return the topmost folder that keeps discovery from looking at a project's path.
+
+    None means that nothing does, that the path is gone, or that it is no longer approved.
+    """
+    if _is_absent(path):
+        return None
+    top = None
+    for root in _resolve_all(config.roots):
+        if path.is_relative_to(root):
+            if top is None or root.is_relative_to(top):
+                top = root
+    for excluded in _resolve_all(config.exclude):
+        if path.is_relative_to(excluded):
+            top = None
+    if top is None:
+        if path not in _resolve_all(config.extra):
+            return None
+        top = path
+    result = None
+    for folder in [path, *path.parents]:
+        if _entries(folder) is None:
+            result = folder
+        if folder == top:
+            break
     return result
 
 
@@ -103,6 +134,7 @@ class _GitDirs:
     common: Path  # shared by every checkout of the repository
     is_linked: bool
     is_bare: bool = False  # a bare repository's folder holds worktrees but is not one
+    is_moved: bool = False  # the repository has it on record at a place that is gone
 
 
 @dataclass
@@ -111,6 +143,14 @@ class _Repository:
 
     main: Path | None = None
     worktrees: dict[Path, Path] = field(default_factory=dict)  # folder to its git directory
+
+    def location(self, common: Path) -> Path:
+        """Return the main checkout, or else the folder that holds the git data."""
+        if self.main is not None:
+            return self.main
+        if common.name == ".git":
+            return common.parent
+        return common
 
     def has_checkout(self) -> bool:
         """A bare repository without worktrees has none."""
@@ -126,6 +166,10 @@ class _Search:
         self.repositories: dict[Path, _Repository] = {}
         self.folders: set[Path] = set()
         self.visited: set[Path] = set()
+        self.walked: set[Path] = set()  # approved common directories the walk came to
+        # Moved worktrees whose repository the walk has not come to, as arguments of walk.
+        self.moved: list[tuple[Path, int, bool]] = []
+        self.settled: set[Path] = set()  # moved worktrees that need not wait any longer
 
     def is_excluded(self, path: Path) -> bool:
         for excluded in self.excluded:
@@ -133,10 +177,17 @@ class _Search:
                 return True
         return False
 
-    def walk(self, root: Path) -> None:
-        """Find the repositories and marked folders under one root."""
+    def is_approved(self, path: Path) -> bool:
+        """Say whether path is under a root and not excluded."""
+        for root in self.roots:
+            if path.is_relative_to(root):
+                return not self.is_excluded(path)
+        return False
+
+    def walk(self, start: Path, start_depth: int, start_inside: bool) -> None:
+        """Find the repositories and marked folders in a folder."""
         # Each entry is a folder, its depth below a root, and whether a project contains it.
-        waiting = [(root, 0, False)]
+        waiting = [(start, start_depth, start_inside)]
         while waiting:
             folder, depth, inside = waiting.pop()
             if folder in self.roots:
@@ -151,11 +202,18 @@ class _Search:
             is_project = folder in self.extra and folder not in self.roots
             # A root is never a project, so its own .git and markers are not looked at.
             if folder not in self.roots:
-                git_dirs = self.git_dirs(folder)
+                git_dirs = self.read_git_dirs(folder)
+                if git_dirs is not None and not self.is_accepted(git_dirs):
+                    if folder not in self.settled:
+                        self.moved.append((folder, depth, inside))
+                        continue
+                    git_dirs = None
                 if git_dirs is not None:
                     self.add_repository(folder, git_dirs)
                     if git_dirs.is_linked:
                         continue
+                    if self.is_approved(git_dirs.common):
+                        self.walked.add(git_dirs.common)
                     is_project = not git_dirs.is_bare
                 elif not inside and _has_marker(entries):
                     self.folders.add(folder)
@@ -167,8 +225,29 @@ class _Search:
                 if entry.name not in SKIP_DIRS and entry.is_dir(follow_symlinks=False):
                     waiting.append((Path(entry.path), depth + 1, inside or is_project))
 
+    def walk_moved(self) -> None:
+        """Settle the moved worktrees, now that every repository under the roots is known."""
+        while self.moved:
+            waiting = self.moved
+            self.moved = []
+            for folder, depth, inside in waiting:
+                self.settled.add(folder)
+                self.visited.discard(folder)
+                self.walk(folder, depth, inside)
+
+    def is_accepted(self, git_dirs: _GitDirs) -> bool:
+        """A moved worktree has only its own word, so its repository must be approved too."""
+        return not git_dirs.is_moved or git_dirs.common in self.walked
+
     def git_dirs(self, folder: Path) -> _GitDirs | None:
         """Read folder/.git. None means folder is not the top of a usable repository."""
+        git_dirs = self.read_git_dirs(folder)
+        if git_dirs is None or not self.is_accepted(git_dirs):
+            return None
+        return git_dirs
+
+    def read_git_dirs(self, folder: Path) -> _GitDirs | None:
+        """Like git_dirs, but also return a moved worktree that is not accepted."""
         if folder == self.user_home:
             return None
         dot_git = folder / ".git"
@@ -185,17 +264,23 @@ class _Search:
             if not (own / "HEAD").is_file():
                 return None
             common = own
+            is_moved = False
             is_linked = os.path.lexists(own / "commondir")
             if is_linked:
                 common = (own / (own / "commondir").read_text(encoding="utf-8").strip()).resolve()
-                if not _is_registered(folder, own, common):
+                recorded = _recorded_folder(own, common)
+                if recorded is None:
                     return None
+                if not is_same(recorded, folder):
+                    if not _is_absent(recorded):
+                        return None
+                    is_moved = True
         except (OSError, ValueError):
             return None
         # The home folder's repository does not make the folders under it repositories.
-        if _is_same(common, self.user_home / ".git"):
+        if is_same(common, self.user_home / ".git"):
             return None
-        return _GitDirs(own, common, is_linked, not is_linked and _is_bare(common))
+        return _GitDirs(own, common, is_linked, not is_linked and _is_bare(common), is_moved)
 
     def add_repository(self, folder: Path, git_dirs: _GitDirs) -> None:
         repository = self.repositories.setdefault(git_dirs.common, _Repository())
@@ -268,19 +353,21 @@ class _Search:
                 return
         self.folders.add(folder)
 
+    def is_named(self, common: Path, repository: _Repository) -> bool:
+        """Say whether the user added this repository by name."""
+        if repository.location(common) in self.extra:
+            return True
+        return not self.extra.isdisjoint(repository.worktrees)
+
     def kept_repositories(self) -> dict[Path, _Repository]:
-        """Return the repositories that count as projects."""
+        """Return the repositories that may be projects, including downloads."""
         kept = {}
         for common, repository in self.repositories.items():
             if not repository.has_checkout():
                 continue
-            named = repository.main in self.extra
-            for worktree in repository.worktrees:
-                if worktree in self.extra:
-                    named = True
             main = repository.main
             # The main checkout can lie outside the walk: excluded, or itself a root.
-            if main is not None and not named:
+            if main is not None and not self.is_named(common, repository):
                 if main in self.roots or self.is_excluded(main):
                     continue
             kept[common] = repository
@@ -295,9 +382,56 @@ class _Search:
             result.extend(repository.worktrees)
         return result
 
+    def without_downloads(
+        self, repositories: dict[Path, _Repository]
+    ) -> dict[Path, _Repository]:
+        """Leave out each repository that lies in another one's checkout and is ignored there."""
+        owners = {}  # checkout folder to the repository it belongs to
+        for common, repository in repositories.items():
+            if repository.main is not None:
+                owners[repository.main] = common
+            for folder in repository.worktrees:
+                owners[folder] = common
+
+        outer = {}  # nested repository to the one around it
+        nested = {}  # checkout folder to the repositories in it, by relative path
+        for common, repository in repositories.items():
+            if self.is_named(common, repository):
+                continue
+            location = repository.location(common)
+            for parent in location.parents:
+                if owners.get(parent, common) != common:
+                    outer[common] = owners[parent]
+                    name = str(location.relative_to(parent))
+                    nested.setdefault(parent, {})[name] = common
+                    break
+
+        downloads = set()
+        for folder, names in nested.items():
+            try:
+                for name in gitio.ignored(folder, list(names)):
+                    if name in names:
+                        downloads.add(names[name])
+            except gitio.GitError:
+                # Showing a download is better than hiding a project.
+                continue
+        # What lies in a download came with it.
+        before = -1
+        while len(downloads) != before:
+            before = len(downloads)
+            for common, around in outer.items():
+                if around in downloads:
+                    downloads.add(common)
+
+        kept = {}
+        for common, repository in repositories.items():
+            if common not in downloads:
+                kept[common] = repository
+        return kept
+
     def results(self) -> list[FoundProject]:
         projects = []
-        for common, repository in self.kept_repositories().items():
+        for common, repository in self.without_downloads(self.kept_repositories()).items():
             checkouts = []
             if repository.main is not None:
                 checkouts.append(_git_checkout(repository.main, True, common))
@@ -360,7 +494,7 @@ def _has_marker(entries: list[os.DirEntry]) -> bool:
     return False
 
 
-def _is_same(first: Path, second: Path) -> bool:
+def is_same(first: Path, second: Path) -> bool:
     """Say whether two paths lead to one place, whatever links or letter case they use."""
     try:
         return os.path.samefile(first, second)
@@ -368,17 +502,30 @@ def _is_same(first: Path, second: Path) -> bool:
         return False
 
 
-def _is_registered(folder: Path, own: Path, common: Path) -> bool:
-    """Say whether the repository at common has folder as a linked worktree.
+def _is_absent(path: Path) -> bool:
+    """Say whether nothing is at path. One that may not be looked at is not absent."""
+    try:
+        path.lstat()
+    except (FileNotFoundError, NotADirectoryError):
+        return True
+    except (OSError, ValueError):
+        return False
+    return False
+
+
+def _recorded_folder(own: Path, common: Path) -> Path | None:
+    """Return where the repository at common has the linked worktree of own on record.
 
     A .git file can name any place, so the repository's own record must agree with it.
     """
     if not (common / "HEAD").is_file() or not (common / "objects").is_dir():
-        return False
-    if not _is_same(own.parent, common / "worktrees"):
-        return False
+        return None
+    if not is_same(own.parent, common / "worktrees"):
+        return None
     recorded = own / (own / "gitdir").read_text(encoding="utf-8").strip()
-    return recorded.name == ".git" and _is_same(recorded.parent, folder)
+    if recorded.name != ".git":
+        return None
+    return recorded.parent
 
 
 def _git_config(file: Path) -> configparser.ConfigParser:

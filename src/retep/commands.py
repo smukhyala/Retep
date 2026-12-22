@@ -226,7 +226,10 @@ def run_doctor(args: list[str], as_json: bool) -> int:
 
 
 def run_daemon(args: list[str], as_json: bool) -> int:
-    """Run the daemon, or install or remove its login service."""
+    """Run the daemon, or install or remove its login service.
+
+    Ctrl-C while the daemon runs raises KeyboardInterrupt, once the daemon has cleaned up.
+    """
     if len(args) != 1 or args[0] not in ("run", "install", "uninstall"):
         raise UsageError("daemon run|install|uninstall [--json]")
     action = args[0]
@@ -237,8 +240,6 @@ def run_daemon(args: list[str], as_json: bool) -> int:
 
             try:
                 daemon.serve()
-            except KeyboardInterrupt:
-                pass
             except SystemExit as error:
                 # serve refuses to start this way. It must not close the prompt.
                 if error.code:

@@ -264,3 +264,27 @@ def test_unknown_schema_version_is_refused(retep_home):
     connection.close()
     with pytest.raises(RuntimeError, match="unknown schema version 99"):
         Store(paths.db_path())
+
+
+@pytest.mark.parametrize("kind", ["git", "folder"])
+def test_folder_renamed_only_by_letter_case_keeps_its_id(store, tmp_path, kind):
+    old = tmp_path / "group" / "app"
+    old.mkdir(parents=True)
+    if not (tmp_path / "group" / "APP").exists():
+        pytest.skip("this disk tells letter case apart")
+    other = tmp_path / "group" / "other"
+    other.mkdir()
+    ids = {}
+    for project in store.sync_projects([found(str(old), kind), found(str(other), kind)]):
+        ids[project.name] = project.id
+    new = old.rename(tmp_path / "group" / "App")
+
+    store.sync_projects([found(str(new), kind), found(str(other), kind)])
+
+    after = {}
+    for project in store.projects():
+        after[project.name] = (project.id, project.path, project.hidden, project.missing)
+    assert after == {
+        "App": (ids["app"], new, False, False),
+        "other": (ids["other"], other, False, False),
+    }

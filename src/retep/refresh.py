@@ -14,8 +14,8 @@ from retep.collectors.base import (
     project_collectors,
 )
 from retep.config import Config
-from retep.discovery import discover, unreadable_roots
-from retep.models import Fact, Project
+from retep.discovery import discover, unreadable_folder, unreadable_roots
+from retep.models import Fact, FoundProject, Project
 from retep.redact import redact, redact_value
 from retep.store import Store
 
@@ -28,7 +28,7 @@ HEAVY_THREADS = 2
 def refresh(config: Config, store: Store, session_dirs: list[Path]) -> None:
     """Bring the store up to date. One failing collector does not stop the others."""
     found = discover(config, session_dirs)
-    unreadable = _unreadable_roots(config, store)
+    unreadable = _unreadable_folders(config, store, found)
     projects = store.sync_projects(found, unreadable)
     _record_unreadable(store, unreadable)
     context = Context(config=config, projects=projects, now=time.time())
@@ -56,10 +56,12 @@ def refresh(config: Config, store: Store, session_dirs: list[Path]) -> None:
     store.set_refreshed(time.time())
 
 
-def _unreadable_roots(config: Config, store: Store) -> list[Path]:
-    """Return the roots that cannot be read.
+def _unreadable_folders(
+    config: Config, store: Store, found: list[FoundProject]
+) -> list[Path]:
+    """Return the roots that cannot be read, and the folders that keep a project from view.
 
-    One that does not exist counts only if projects were found under it before, as on a
+    A root that does not exist counts only if projects were found under it before, as on a
     disk that is not connected. Otherwise it is a suggested folder the user never made.
     """
     known = store.projects()
@@ -71,15 +73,29 @@ def _unreadable_roots(config: Config, store: Store) -> list[Path]:
                 relevant = True
         if relevant:
             result.append(root)
+
+    found_paths = set()
+    for item in found:
+        found_paths.add(item.path)
+    for project in known:
+        # A hidden project was already out of view.
+        reported = project.hidden or project.path in found_paths
+        for folder in result:
+            if project.path.is_relative_to(folder):
+                reported = True
+        if not reported:
+            folder = unreadable_folder(project.path, config)
+            if folder is not None:
+                result.append(folder)
     return result
 
 
-def _record_unreadable(store: Store, roots: list[Path]) -> None:
+def _record_unreadable(store: Store, folders: list[Path]) -> None:
     message = None
-    if roots:
+    if folders:
         names = []
-        for root in roots:
-            names.append(str(root))
+        for folder in folders:
+            names.append(str(folder))
         message = _encodable(redact("cannot read " + ", ".join(names)))
     store.replace_facts("discovery", None, [], message)
 
