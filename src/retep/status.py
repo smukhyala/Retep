@@ -1,16 +1,19 @@
 """Turns stored facts into the view that `retep status` shows."""
 
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from operator import attrgetter
 
 from retep.config import Config
-from retep.models import CollectorError, Fact, Project
+from retep.jobstore import PATH_FIELDS, JobStore
+from retep.models import CollectorError, Fact, Job, Project
 from retep.store import Store
 
 # Fact kinds whose "at" value shows that work happened. A running process is not one.
 EVIDENCE_KINDS = {"git.commit", "files.recent", "files.output", "session.recent"}
 SECONDS_PER_DAY = 86400
 FUTURE_SECONDS = 300  # a time further ahead than this is wrong, and no evidence
+# The jobs status shows, in the order it shows them.
+JOB_STATES = ["needs_approval", "interrupted", "running", "queued"]
 
 
 @dataclass
@@ -28,7 +31,8 @@ class ProjectView:
 class StatusView:
     """Everything `retep status` shows. quiet and missing hold project names.
 
-    moved gives, for a missing project's name, the path where it may be now.
+    moved gives, for a missing project's name, the path where it may be now. jobs holds
+    those in JOB_STATES, and job_attempts the agent and start of each running one, by ID.
     """
 
     generated_at: float
@@ -41,9 +45,17 @@ class StatusView:
     running: list[Fact]
     errors: list[CollectorError]
     project_names: dict[str, str]  # every project's name by ID, for running and errors
+    jobs: list[Job] = field(default_factory=list)
+    job_attempts: dict[str, dict] = field(default_factory=dict)
 
 
-def build_status(store: Store, config: Config, now: float, refreshing: bool) -> StatusView:
+def build_status(
+    store: Store,
+    config: Config,
+    now: float,
+    refreshing: bool,
+    job_store: JobStore | None = None,
+) -> StatusView:
     """Build the view from what is stored, without collecting anything."""
     # Read first: if a refresh finishes meanwhile, the age shown is too old, never too new.
     refreshed_at = store.refreshed_at()
@@ -90,6 +102,8 @@ def build_status(store: Store, config: Config, now: float, refreshing: bool) -> 
         else:
             quiet.append(view.name)
 
+    jobs = _jobs(job_store)
+
     return StatusView(
         generated_at=now,
         refreshed_at=refreshed_at,
@@ -101,7 +115,36 @@ def build_status(store: Store, config: Config, now: float, refreshing: bool) -> 
         running=running,
         errors=store.errors(),
         project_names=project_names,
+        jobs=jobs,
+        job_attempts=_job_attempts(job_store, jobs),
     )
+
+
+def _jobs(job_store: JobStore | None) -> list[Job]:
+    """Return the jobs to show, by state in the order of JOB_STATES, then oldest first."""
+    if job_store is None:
+        return []
+    # One query, so a job that changes state meanwhile is neither lost nor listed twice.
+    found = job_store.jobs_in(JOB_STATES)
+    found.sort(key=_state_order)
+    return found
+
+
+def _state_order(job: Job) -> int:
+    return JOB_STATES.index(job.state)
+
+
+def _job_attempts(job_store: JobStore | None, jobs: list[Job]) -> dict[str, dict]:
+    """Return the latest attempt's agent and start for each running job."""
+    result = {}
+    for job in jobs:
+        if job.state != "running":
+            continue
+        attempts = job_store.attempts(job.id)
+        if attempts:
+            latest = attempts[-1]
+            result[job.id] = {"agent": latest.agent, "started_at": latest.started_at}
+    return result
 
 
 def _new_path(missing: Project, projects: list[Project]) -> str | None:
@@ -140,4 +183,9 @@ def _last_active(project: Project, facts: list[Fact], now: float) -> float:
 
 def to_dict(view: StatusView) -> dict:
     """Return the view as plain values, ready for JSON. Field names are the keys."""
-    return asdict(view)
+    result = asdict(view)
+    for job in result["jobs"]:
+        for name in PATH_FIELDS:
+            if job[name] is not None:
+                job[name] = str(job[name])
+    return result

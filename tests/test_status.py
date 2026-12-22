@@ -1,8 +1,10 @@
 import json
 from pathlib import Path
 
+from conftest import make_job, make_project
+
 from retep.config import Config
-from retep.models import Checkout, CollectorError, Fact, FoundProject
+from retep.models import Checkout, CollectorError, Fact, FoundProject, JobRequest
 from retep.status import ProjectView, StatusView, build_status, to_dict
 
 NOW = 1_800_000_000.0
@@ -215,3 +217,46 @@ def test_hidden_project_is_not_listed(store, tmp_path):
     view = build(store)
 
     assert view.active == [] and view.quiet == [] and view.missing == []
+
+
+def submit(jobs, now: float):
+    project = make_project(Path("/p/app"))
+    job, _ = jobs.submit(JobRequest("app", "Fix it"), project, "fake", now)
+    return job
+
+
+def test_status_holds_the_jobs_that_wait_or_run(store, jobs):
+    queued = submit(jobs, NOW - 500)
+    running = submit(jobs, NOW - 400)
+    jobs.add_attempt(running.id, "other", "edit", "Fix it", NOW - 60)
+    interrupted = submit(jobs, NOW - 300)
+    jobs.move(interrupted.id, ["queued"], "interrupted")
+    done = submit(jobs, NOW - 200)
+    jobs.move(done.id, ["queued"], "succeeded")
+    asking = submit(jobs, NOW - 100)
+    jobs.move(asking.id, ["queued"], "needs_approval")
+
+    view = build_status(store, Config(roots=[], exclude=[]), NOW, False, jobs)
+
+    ids = []
+    for job in view.jobs:
+        ids.append(job.id)
+    assert ids == [asking.id, interrupted.id, running.id, queued.id]
+    assert view.job_attempts == {running.id: {"agent": "other", "started_at": NOW - 60}}
+
+
+def test_status_without_a_job_store_has_no_jobs(store):
+    view = build(store)
+
+    assert view.jobs == [] and view.job_attempts == {}
+
+
+def test_jobs_are_json_ready(store):
+    view = build(store)
+    view.jobs = [make_job(worktree=Path("/r/w"), common_dir=Path("/r/c"))]
+
+    data = json.loads(json.dumps(to_dict(view)))
+
+    assert data["jobs"][0]["worktree"] == "/r/w"
+    assert data["jobs"][0]["common_dir"] == "/r/c"
+    assert data["jobs"][0]["git_dir"] is None
