@@ -22,6 +22,7 @@ import threading
 import time
 from collections.abc import Iterator
 from contextlib import asynccontextmanager, contextmanager
+from dataclasses import replace
 from pathlib import Path
 
 import uvicorn
@@ -305,7 +306,8 @@ def _add_extra(config: Config, folder: Path) -> None:
     """Add a folder to the settings on disk, keeping edits the user made by hand."""
     latest = settings.load()
     if latest is None:
-        latest = config
+        # A copy, so a failed save leaves the running settings as they were.
+        latest = replace(config)
     known = False
     for existing in latest.extra:
         if existing.resolve() == folder:
