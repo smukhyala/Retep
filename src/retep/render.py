@@ -4,6 +4,7 @@ Collected text is untrusted. It is only ever placed in Text objects, which Rich
 never reads as markup, after clean() has removed control characters.
 """
 
+import shlex
 import time
 import unicodedata
 
@@ -12,6 +13,9 @@ from rich.table import Table
 from rich.text import Text
 
 DAY = 86400
+FUTURE_SECONDS = 300  # clocks may differ a little; further ahead, a time is wrong
+# Facts this much older than expected are shown with their age.
+STALE_SECONDS = 900
 # Invisible, but emoji and some scripts are written wrongly without them.
 JOINERS = "\u200c\u200d"
 
@@ -19,19 +23,28 @@ JOINERS = "\u200c\u200d"
 def render_status(view: dict, now: float) -> RenderableType:
     """Lay out a GET /status answer."""
     names = view["project_names"]
+    failed = set()
+    for error in view["errors"]:
+        failed.add((error["collector"], error["project_id"]))
     parts = [Text(_header(view, now), style="bold")]
     if view["running"]:
         rows = []
         for fact in view["running"]:
-            rows.append(_running_row(fact, names, now))
+            stale = now - fact["observed_at"] > STALE_SECONDS
+            stale = stale or (fact["collector"], None) in failed
+            rows.append(_running_row(fact, names, stale, now))
         _add_section(parts, "RUNNING", _grid(rows))
     if view["active"]:
         rows = []
         for project in view["active"]:
-            rows.append((clean(project["name"]), "\n".join(_project_lines(project, now))))
+            notes = _stale_notes(project, view["refreshed_at"], failed, now)
+            lines = _project_lines(project, notes, now)
+            rows.append((clean(project["name"]), "\n".join(lines)))
         _add_section(parts, "ACTIVE PROJECTS", _grid(rows))
     _add_names(parts, "QUIET", view["quiet"])
     _add_names(parts, "MISSING", view["missing"])
+    if view["missing"]:
+        parts.append(Text("\n".join(_relink_lines(view))))
     if view["errors"]:
         lines = []
         for error in view["errors"]:
@@ -42,11 +55,9 @@ def render_status(view: dict, now: float) -> RenderableType:
 
 
 def render_explanation(result: dict, view: dict) -> RenderableType:
-    """Lay out a POST /explain answer as a separate Inferred section, below its status view."""
+    """Lay out a POST /explain answer without an error, as a separate Inferred section."""
     parts = [Text(""), Text("Inferred", style="bold")]
-    if result["error"]:
-        parts.append(Text("  No summary: " + clean(result["error"])))
-    elif not result["statements"]:
+    if not result["statements"]:
         parts.append(Text("  Nothing to add."))
     labels = _fact_labels(view)
     for statement in result["statements"]:
@@ -74,6 +85,35 @@ def clean(value: object) -> str:
     return "".join(kept)
 
 
+def _relink_lines(view: dict) -> list[str]:
+    """Offer to reconnect projects that may have moved."""
+    lines = []
+    for name in view["missing"]:
+        path = view["moved"].get(name)
+        if path is not None:
+            command = f"retep projects relink {shlex.quote(clean(name))} {shlex.quote(clean(path))}"
+            lines.append(f"  {clean(name)} may now be {clean(path)}. If so, run:")
+            lines.append("    " + command)
+    if not lines:
+        lines.append("  If one moved: retep projects relink <name> <new path>")
+    return lines
+
+
+def _stale_notes(
+    project: dict, refreshed_at: float | None, failed: set, now: float
+) -> dict[str, str]:
+    """Return, by collector, a note giving the age of facts the last refresh did not renew."""
+    notes = {}
+    for fact in project["facts"]:
+        collector = fact["collector"]
+        stale = (collector, fact["project_id"]) in failed or (collector, None) in failed
+        if refreshed_at is not None and refreshed_at - fact["observed_at"] > STALE_SECONDS:
+            stale = True
+        if stale:
+            notes[collector] = f" (as of {_age(fact['observed_at'], now)})"
+    return notes
+
+
 def _header(view: dict, now: float) -> str:
     refreshed_at = view["refreshed_at"]
     if refreshed_at is None:
@@ -88,8 +128,10 @@ def _header(view: dict, now: float) -> str:
 
 
 def _age(at: float, now: float) -> str:
-    """Say how long ago a time was; after two weeks, give the date."""
-    seconds = max(0, now - at)
+    """Say how long ago a time was; after two weeks, or for a future time, give the date."""
+    seconds = now - at
+    if seconds < -FUTURE_SECONDS:
+        return _date(at, now)
     if seconds < 60:
         return "just now"
     if seconds < 3600:
@@ -98,6 +140,10 @@ def _age(at: float, now: float) -> str:
         return _count(int(seconds // 3600), "hour") + " ago"
     if seconds < 14 * DAY:
         return _count(int(seconds // DAY), "day") + " ago"
+    return _date(at, now)
+
+
+def _date(at: float, now: float) -> str:
     then = time.localtime(at)
     date = f"{then.tm_mday} {time.strftime('%b', then)}"
     if then.tm_year != time.localtime(now).tm_year:
@@ -157,14 +203,17 @@ def _project_name(project_id: str | None, names: dict) -> str:
     return clean(names.get(project_id, project_id))
 
 
-def _running_row(fact: dict, names: dict, now: float) -> tuple[str, str]:
+def _running_row(fact: dict, names: dict, stale: bool, now: float) -> tuple[str, str]:
     value = fact["value"]
     label = value.get("agent") or value["name"]
-    details = f"{clean(label)} · {_duration(value['started_at'], now)}"
+    # It is only known to have run until it was last seen.
+    details = f"{clean(label)} · {_duration(value['started_at'], fact['observed_at'])}"
+    if stale:
+        details = f"{details} (as of {_age(fact['observed_at'], now)})"
     return _project_name(fact["project_id"], names), details
 
 
-def _project_lines(project: dict, now: float) -> list[str]:
+def _project_lines(project: dict, notes: dict[str, str], now: float) -> list[str]:
     """Describe one active project: a summary line, then one line per other finding."""
     head = None
     commit = None
@@ -173,6 +222,7 @@ def _project_lines(project: dict, now: float) -> list[str]:
     output = None
     limit = None
     changed_worktrees = 0
+    unknown_worktrees = 0
     sessions = {}
     for fact in project["facts"]:
         kind = fact["kind"]
@@ -181,8 +231,11 @@ def _project_lines(project: dict, now: float) -> list[str]:
             head = value
         elif kind == "git.commit":
             commit = _newer(commit, value)
-        elif kind == "git.worktree" and value["dirty"]:
-            changed_worktrees += 1
+        elif kind == "git.worktree":
+            if value["dirty"] is None:
+                unknown_worktrees += 1
+            elif value["dirty"] > 0:
+                changed_worktrees += 1
         elif kind == "docs.task" and task is None:
             task = value
         elif kind == "files.recent":
@@ -204,28 +257,33 @@ def _project_lines(project: dict, now: float) -> list[str]:
         worktrees = f"{_count(head['worktrees'], 'worktree')}, {head['active_worktrees']} active"
         if changed_worktrees:
             worktrees = f"{worktrees}, {changed_worktrees} with changes"
+        if unknown_worktrees:
+            worktrees = f"{worktrees}, {unknown_worktrees} could not be checked"
         summary.append(worktrees)
     if not summary:
         summary.append("last activity " + _age(project["last_active"], now))
 
-    lines = [clean(" · ".join(summary))]
+    docs_note = notes.get("docs", "")
+    files_note = notes.get("files", "")
+    sessions_note = notes.get("sessions", "")
+    lines = [clean(" · ".join(summary)) + notes.get("git", "")]
     if commit is not None:
         lines.append(f'latest commit: "{clean(commit["subject"])}"')
     if task is not None:
-        lines.append(f'next in {clean(task["file"])}: "{clean(task["text"])}"')
+        lines.append(f'next in {clean(task["file"])}: "{clean(task["text"])}"{docs_note}')
     for agent in sorted(sessions):
-        lines.append(f"{clean(agent)} session {_age(sessions[agent]['at'], now)}")
+        lines.append(f"{clean(agent)} session {_age(sessions[agent]['at'], now)}{sessions_note}")
     if changed is not None:
-        lines.append(f"latest change: {clean(changed['path'])}, {_age(changed['at'], now)}")
+        lines.append(f"latest change: {clean(changed['path'])}, {_age(changed['at'], now)}{files_note}")
     if output is not None:
-        lines.append(f"latest output: {clean(output['path'])}, {_age(output['at'], now)}")
+        lines.append(f"latest output: {clean(output['path'])}, {_age(output['at'], now)}{files_note}")
     if limit is not None:
         lines.append(f"file scan stopped at {clean(limit)} entries, so file facts may be incomplete")
     return lines
 
 
 def _head_parts(head: dict) -> list[str]:
-    parts = [head["branch"] or "detached"]
+    parts = [head["branch"]]
     if head["dirty"] == 0:
         parts.append("clean")
     else:

@@ -24,6 +24,13 @@ class _Session:
     file: Path
 
 
+def homes() -> tuple[Path, Path]:
+    """Return the Codex and Claude folders: from the environment, or the defaults."""
+    codex_home = os.environ.get("CODEX_HOME") or Path.home() / ".codex"
+    claude_home = os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude"
+    return Path(codex_home), Path(claude_home)
+
+
 def session_dirs(codex_home: Path, claude_home: Path, since: float) -> list[Path]:
     """Return the existing folders of sessions active since a time, without duplicates."""
     folders = []
@@ -31,7 +38,7 @@ def session_dirs(codex_home: Path, claude_home: Path, since: float) -> list[Path
     for session in _sessions(codex_home, claude_home, since):
         if session.folder not in seen:
             seen.add(session.folder)
-            if _is_dir(session.folder):
+            if discovery.is_dir(session.folder):
                 folders.append(session.folder)
     return folders
 
@@ -51,12 +58,11 @@ class SessionsCollector(MachineCollector):
 
         The folder may have been deleted since. The session still counts for its project.
         """
-        codex_home = self.codex_home
-        if codex_home is None:
-            codex_home = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
-        claude_home = self.claude_home
-        if claude_home is None:
-            claude_home = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
+        codex_home, claude_home = homes()
+        if self.codex_home is not None:
+            codex_home = self.codex_home
+        if self.claude_home is not None:
+            claude_home = self.claude_home
         since = context.now - context.config.active_days * SECONDS_PER_DAY
 
         facts = []
@@ -122,6 +128,8 @@ def _folder(file: Path, line_limit: int, read_cwd) -> Path | None:
                 break
             try:
                 folder = Path(read_cwd(json.loads(line)))
+                # A name that is not valid text raises here, as a ValueError.
+                str(folder).encode("utf-8")
                 if folder.is_absolute():
                     return folder.resolve()
             except (AttributeError, KeyError, TypeError, ValueError, RecursionError):
@@ -137,14 +145,6 @@ def _codex_cwd(record: dict) -> str:
 
 def _claude_cwd(record: dict) -> str:
     return record["cwd"]
-
-
-def _is_dir(folder: Path) -> bool:
-    """Like Path.is_dir, but a path that may not be looked at is not a folder."""
-    try:
-        return folder.is_dir()
-    except OSError:
-        return False
 
 
 register(SessionsCollector())

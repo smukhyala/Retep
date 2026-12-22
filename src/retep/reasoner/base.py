@@ -27,6 +27,9 @@ class Reasoner(ABC):
     def explain(self, facts: list[Fact], project_names: dict[str, str]) -> list[Statement]:
         """Return cited statements, or raise ReasonerError. project_names maps ID to name."""
 
+    def stop(self) -> None:
+        """End any work in progress, because Retep is stopping."""
+
 
 def keep_cited(statements: list[Statement], facts: list[Fact]) -> list[Statement]:
     """Return the statements that cite real facts, keeping only their real citations."""

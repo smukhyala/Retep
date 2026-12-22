@@ -375,3 +375,65 @@ def test_daemon_stops_promptly_during_a_refresh(machine):
 
     assert time.monotonic() - started < 10
     assert not (machine.retep_home / "retep.sock").exists()
+
+
+def test_daemon_stops_promptly_while_a_client_waits(machine):
+    # Slow enough to outlast the daemon's patience, in one repository after another.
+    slow = machine.base / "bin" / "git"
+    slow.write_text("#!/bin/sh\nexec /bin/sleep 30\n")
+    for number in range(20):
+        make_repo(machine.root / f"extra-{number}", commit=False)
+    machine.start_daemon()
+    waiting = subprocess.Popen(
+        [str(RETEP), "status", "--refresh"],
+        env=machine.environment,
+        cwd=machine.base,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    time.sleep(1)
+    try:
+        assert waiting.poll() is None
+        started = time.monotonic()
+        machine.stop_daemon()
+        # launchd would kill it after 20 seconds.
+        assert time.monotonic() - started < 17
+        assert not (machine.retep_home / "retep.sock").exists()
+        assert waiting.wait(5) != 0
+    finally:
+        waiting.kill()
+        waiting.wait()
+
+
+def test_relink_shows_the_facts_of_the_new_place(running):
+    running.cli("status", "--refresh")
+    old = running.root / "engine"
+    git(old, "remote", "add", "origin", "https://example.com/me/engine.git")
+    running.cli("status", "--refresh")
+    identity = ids_by_name(running)["engine"]
+    for name in ["engine-side", "engine-third"]:
+        git(old, "worktree", "remove", "--force", str(running.root / name))
+    new = old.rename(running.root / "motor")
+    git(new, "checkout", "--quiet", "-b", "newbranch")
+    git(new, "commit", "--quiet", "--allow-empty", "-m", "Second")
+
+    running.environment["COLUMNS"] = "1000"  # so that the long path is not wrapped
+    offered = running.cli("status", "--refresh").stdout
+    assert f"retep projects relink engine {new}" in offered
+    assert running.cli("projects", "relink", "engine", str(new)).returncode == 0
+
+    view = running.json("status")
+    assert view["missing"] == []
+    motor = project_named(view, "motor")
+    assert values_of(motor, "git.head")[0]["branch"] == "newbranch"
+    assert values_of(motor, "git.commit")[0]["subject"] == "Second"
+    assert ids_by_name(running)["motor"] == identity
+
+
+def ids_by_name(machine) -> dict:
+    """Return each project's ID by its name."""
+    result = {}
+    for project in machine.json("projects")["projects"]:
+        result[project["name"]] = project["id"]
+    return result

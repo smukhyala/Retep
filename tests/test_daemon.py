@@ -1,6 +1,8 @@
+import fcntl
 import stat
 import threading
 import time
+from dataclasses import asdict
 
 import httpx
 import pytest
@@ -53,6 +55,7 @@ class Fakes:
             active=self.active,
             quiet=[],
             missing=[],
+            moved={},
             running=self.running,
             errors=[],
             project_names=self.names,
@@ -284,6 +287,55 @@ def test_projects_and_relink(store, tmp_path):
     assert answer.json()["detail"] == "There is no project named nope."
 
 
+def test_relink_refreshes_before_it_answers(store, fakes, tmp_path):
+    for name in ["old", "new"]:
+        checkout = Checkout(path=tmp_path / name, is_main=True, last_active=1.0)
+        store.sync_projects([FoundProject(name, "git", tmp_path / name, None, [checkout])])
+    client = make_client(store)
+    body = {"name": "old", "path": str(tmp_path / "new")}
+    answer = client.post("/projects/relink", json=body)
+    assert answer.status_code == 200
+    assert fakes.calls == 1
+    store.sync_projects([])
+    store.sync_projects([FoundProject("next", "git", tmp_path / "next", None, [])])
+    fakes.error = RuntimeError("disk full")
+    answer = client.post("/projects/relink", json={"name": "new", "path": str(tmp_path / "next")})
+    assert answer.status_code == 400
+    assert answer.json()["detail"] == (
+        "The project was relinked, but the refresh failed: disk full"
+    )
+
+
+def test_hidden_projects_are_not_listed(store, tmp_path):
+    store.sync_projects([FoundProject("key", "folder", tmp_path, None, [])])
+    store.sync_projects([])
+    assert make_client(store).get("/projects").json() == {"projects": []}
+
+
+def test_session_folders_come_from_the_agents_own_homes(store, tmp_path, monkeypatch):
+    asked = []
+
+    def session_dirs(codex, claude, since):
+        asked.append((codex, claude, since))
+        return []
+
+    monkeypatch.setattr(sessions, "session_dirs", session_dirs)
+    monkeypatch.setenv("CODEX_HOME", str(tmp_path / "codex"))
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude"))
+    make_client(store).post("/refresh")
+    assert asked == [(tmp_path / "codex", tmp_path / "claude", 0.0)]
+
+
+def test_shutdown_stops_the_reasoner(store, monkeypatch):
+    stopped = []
+    reasoner = FakeReasoner()
+    reasoner.stop = lambda: stopped.append(True)
+    use_reasoner(monkeypatch, reasoner)
+    with make_client(store):
+        assert stopped == []
+    assert stopped == [True]
+
+
 def test_explain_sends_only_15_projects_and_keeps_cited(store, fakes, monkeypatch):
     add_projects(fakes, 17)
     running = make_fact(9, "id0")
@@ -298,6 +350,7 @@ def test_explain_sends_only_15_projects_and_keeps_cited(store, fakes, monkeypatc
     answer = make_client(store).post("/explain").json()
     assert answer == {
         "statements": [{"text": "cited", "fact_ids": ["git.commit:id0:0"]}],
+        "facts": [asdict(make_fact(0, "id0"))],
         "error": None,
     }
     assert len(reasoner.project_names) == 15
@@ -334,7 +387,7 @@ def test_reasoner_failure_is_a_message_not_a_500(store, fakes, monkeypatch, erro
     use_reasoner(monkeypatch, FakeReasoner(error=error))
     answer = make_client(store).post("/explain")
     assert answer.status_code == 200
-    assert answer.json() == {"statements": [], "error": message}
+    assert answer.json() == {"statements": [], "facts": [], "error": message}
 
 
 def start_serving(monkeypatch):
@@ -389,6 +442,19 @@ def test_stale_socket_is_replaced_but_live_daemon_is_not(short_home, monkeypatch
     finally:
         server.should_exit = True
         thread.join(10)
+
+
+def test_daemon_that_is_still_starting_keeps_others_out(short_home, monkeypatch):
+    def started(app):
+        raise AssertionError("a second daemon started")
+
+    monkeypatch.setattr(daemon, "_make_server", started)
+    settings.save(Config(roots=[], exclude=[]))
+    with open(short_home / "daemon.lock", "a") as handle:
+        fcntl.flock(handle, fcntl.LOCK_EX)
+        with pytest.raises(SystemExit, match="already running"):
+            daemon.serve()
+    assert not paths.socket_path().exists()
 
 
 def test_serve_without_config_says_to_run_init(short_home):

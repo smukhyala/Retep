@@ -1,6 +1,7 @@
 """Runs discovery and collectors, and stores the results."""
 
 import json
+import os
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -13,29 +14,74 @@ from retep.collectors.base import (
     project_collectors,
 )
 from retep.config import Config
-from retep.discovery import discover
+from retep.discovery import discover, unreadable_roots
 from retep.models import Fact, Project
-from retep.redact import redact
+from retep.redact import redact, redact_value
 from retep.store import Store
 
 THREADS = 8
+# Collectors that walk files keep the interpreter busy. More at once would make the
+# daemon slow to answer while it refreshes.
+HEAVY_THREADS = 2
 
 
 def refresh(config: Config, store: Store, session_dirs: list[Path]) -> None:
     """Bring the store up to date. One failing collector does not stop the others."""
     found = discover(config, session_dirs)
-    projects = store.sync_projects(found)
+    unreadable = _unreadable_roots(config, store)
+    projects = store.sync_projects(found, unreadable)
+    _record_unreadable(store, unreadable)
     context = Context(config=config, projects=projects, now=time.time())
-    with ThreadPoolExecutor(max_workers=THREADS) as pool:
+    with (
+        ThreadPoolExecutor(max_workers=THREADS) as pool,
+        ThreadPoolExecutor(max_workers=HEAVY_THREADS) as heavy_pool,
+    ):
         runs = []
         for collector in machine_collectors():
             runs.append(pool.submit(_run, store, collector, None, context))
         for collector in project_collectors():
+            chosen = pool
+            if collector.heavy:
+                chosen = heavy_pool
             for project in projects:
-                runs.append(pool.submit(_run, store, collector, project, context))
-        for run in runs:
-            run.result()
+                runs.append(chosen.submit(_run, store, collector, project, context))
+        try:
+            for run in runs:
+                run.result()
+        except Exception:
+            # The store cannot be written, as when Retep is stopping. The rest is no use.
+            for run in runs:
+                run.cancel()
+            raise
     store.set_refreshed(time.time())
+
+
+def _unreadable_roots(config: Config, store: Store) -> list[Path]:
+    """Return the roots that cannot be read.
+
+    One that does not exist counts only if projects were found under it before, as on a
+    disk that is not connected. Otherwise it is a suggested folder the user never made.
+    """
+    known = store.projects()
+    result = []
+    for root in unreadable_roots(config):
+        relevant = os.path.lexists(root)
+        for project in known:
+            if project.path.is_relative_to(root):
+                relevant = True
+        if relevant:
+            result.append(root)
+    return result
+
+
+def _record_unreadable(store: Store, roots: list[Path]) -> None:
+    message = None
+    if roots:
+        names = []
+        for root in roots:
+            names.append(str(root))
+        message = _encodable(redact("cannot read " + ", ".join(names)))
+    store.replace_facts("discovery", None, [], message)
 
 
 def _run(
@@ -62,30 +108,20 @@ def _run(
 
 def _message(error: Exception) -> str:
     """Return the first line of an error, redacted, or its type when it has no text."""
-    lines = redact(str(error)).strip().splitlines()
+    lines = _encodable(redact(str(error))).strip().splitlines()
     if lines:
         return lines[0]
     return type(error).__name__
 
 
 def _redact_fact(fact: Fact) -> None:
-    fact.source = redact(fact.source)
+    fact.source = _encodable(redact(fact.source))
     # The round trip leaves only plain JSON types, so no string can escape redaction.
-    fact.value = _redacted(json.loads(json.dumps(fact.value)))
+    plain = json.loads(json.dumps(fact.value))
+    text = json.dumps(redact_value(plain), ensure_ascii=False)
+    fact.value = json.loads(_encodable(text))
 
 
-def _redacted(value):
-    """Return a copy of a JSON value with every string redacted. Keys are left alone."""
-    if type(value) is str:
-        return redact(value)
-    if type(value) is dict:
-        result = {}
-        for key, item in value.items():
-            result[key] = _redacted(item)
-        return result
-    if type(value) is list:
-        result = []
-        for item in value:
-            result.append(_redacted(item))
-        return result
-    return value
+def _encodable(text: str) -> str:
+    """Replace what UTF-8 cannot hold. One such character would break every answer."""
+    return text.encode("utf-8", errors="replace").decode("utf-8")

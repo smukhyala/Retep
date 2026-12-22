@@ -5,6 +5,7 @@ import os
 import signal
 import subprocess
 import tempfile
+import threading
 from pathlib import Path
 
 from retep import codex_cli
@@ -16,10 +17,9 @@ from retep.reasoner.base import (
     keep_cited,
     register,
 )
-from retep.redact import redact
+from retep.redact import redact, redact_value
 
 TIMEOUT_SECONDS = 90
-MAX_PROJECTS = 15
 MAX_STATEMENTS = 6
 
 SCHEMA = {
@@ -55,41 +55,70 @@ class CodexReasoner(Reasoner):
 
     name = "codex"
 
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._running: list[subprocess.Popen] = []
+
     def explain(self, facts: list[Fact], project_names: dict[str, str]) -> list[Statement]:
         """Return Codex's cited statements about the facts."""
-        selected = _recent_project_facts(facts)
-        if not selected:
+        if not facts:
             return []
         program = codex_cli.find_codex()
         if program is None:
             raise ReasonerError("Codex is not installed.")
-        prompt = _prompt(selected, project_names)
+        prompt = _prompt(facts, project_names)
         try:
-            output = _run(program, prompt)
+            output = self._run(program, prompt)
         except OSError as error:
             raise ReasonerError("Retep could not use a temporary folder for Codex.") from error
-        statements = keep_cited(_parse(output), selected)
+        statements = keep_cited(_parse(output), facts)
         return statements[:MAX_STATEMENTS]
 
+    def stop(self) -> None:
+        """Kill Codex if it is running. It has its own session, so it would outlive Retep."""
+        with self._lock:
+            for process in self._running:
+                _kill_group(process)
 
-def _recent_project_facts(facts: list[Fact]) -> list[Fact]:
-    """Return the facts of the most recently active projects. Machine facts are left out."""
-    newest = {}
-    for fact in facts:
-        if fact.project_id is None:
-            continue
-        if fact.kind == "process.running":
-            # It was running when observed, however long ago it started.
-            active_at = fact.observed_at
-        else:
-            active_at = fact.value.get("at") or 0
-        newest[fact.project_id] = max(active_at, newest.get(fact.project_id, 0))
-    chosen = set(sorted(newest, key=newest.get, reverse=True)[:MAX_PROJECTS])
-    selected = []
-    for fact in facts:
-        if fact.project_id in chosen:
-            selected.append(fact)
-    return selected
+    def _run(self, program: Path, prompt: str) -> str:
+        """Run Codex once and return its event stream. The prompt goes through stdin."""
+        with tempfile.TemporaryDirectory(prefix="retep-explain-") as folder:
+            schema = Path(folder) / "schema.json"
+            schema.write_text(json.dumps(SCHEMA), encoding="utf-8")
+            work = Path(folder) / "work"
+            work.mkdir()
+            output = Path(folder) / "events.jsonl"
+            command = codex_cli.build_command(program, "read", False, schema, ephemeral=True)
+            # Output goes to a file, so a leftover grandchild cannot hold a pipe open.
+            with output.open("wb") as events:
+                try:
+                    process = subprocess.Popen(
+                        command,
+                        cwd=work,
+                        stdin=subprocess.PIPE,
+                        stdout=events,
+                        stderr=subprocess.DEVNULL,
+                        start_new_session=True,
+                    )
+                except OSError as error:
+                    raise ReasonerError("Codex could not be started.") from error
+                with self._lock:
+                    self._running.append(process)
+                try:
+                    process.communicate(prompt.encode("utf-8"), timeout=TIMEOUT_SECONDS)
+                except subprocess.TimeoutExpired as error:
+                    # Codex itself may have exited and left a child behind.
+                    _kill_group(process)
+                    message = f"Codex did not answer within {TIMEOUT_SECONDS} seconds."
+                    raise ReasonerError(message) from error
+                finally:
+                    with self._lock:
+                        self._running.remove(process)
+                    if process.poll() is None:
+                        _kill_group(process)
+            if process.returncode != 0:
+                raise ReasonerError(f"Codex exited with code {process.returncode}.")
+            return output.read_text(encoding="utf-8", errors="replace")
 
 
 def _prompt(facts: list[Fact], project_names: dict[str, str]) -> str:
@@ -99,67 +128,13 @@ def _prompt(facts: list[Fact], project_names: dict[str, str]) -> str:
             "id": fact.id,
             "project": redact(project_names.get(fact.project_id, fact.project_id)),
             "kind": fact.kind,
-            "value": _redacted(fact.value),
+            "value": redact_value(fact.value),
             "source": redact(fact.source),
         }
         entries.append(entry)
     # Escaping "<" stops collected text from closing the data block.
     data = json.dumps(entries).replace("<", "\\u003c")
     return INSTRUCTIONS + "\n<facts>\n" + data + "\n</facts>\n"
-
-
-def _redacted(value: object) -> object:
-    """Return a copy of a JSON value with every string redacted."""
-    if type(value) is str:
-        return redact(value)
-    if type(value) is list:
-        items = []
-        for item in value:
-            items.append(_redacted(item))
-        return items
-    if type(value) is dict:
-        result = {}
-        for key, item in value.items():
-            result[key] = _redacted(item)
-        return result
-    return value
-
-
-def _run(program: Path, prompt: str) -> str:
-    """Run Codex once and return its event stream. The prompt goes through stdin."""
-    with tempfile.TemporaryDirectory(prefix="retep-explain-") as folder:
-        schema = Path(folder) / "schema.json"
-        schema.write_text(json.dumps(SCHEMA), encoding="utf-8")
-        work = Path(folder) / "work"
-        work.mkdir()
-        output = Path(folder) / "events.jsonl"
-        command = codex_cli.build_command(program, "read", False, schema, ephemeral=True)
-        # Output goes to a file, so a leftover grandchild cannot hold a pipe open.
-        with output.open("wb") as events:
-            try:
-                process = subprocess.Popen(
-                    command,
-                    cwd=work,
-                    stdin=subprocess.PIPE,
-                    stdout=events,
-                    stderr=subprocess.DEVNULL,
-                    start_new_session=True,
-                )
-            except OSError as error:
-                raise ReasonerError("Codex could not be started.") from error
-            try:
-                process.communicate(prompt.encode("utf-8"), timeout=TIMEOUT_SECONDS)
-            except subprocess.TimeoutExpired as error:
-                # Codex itself may have exited and left a child behind.
-                _kill_group(process)
-                message = f"Codex did not answer within {TIMEOUT_SECONDS} seconds."
-                raise ReasonerError(message) from error
-            finally:
-                if process.poll() is None:
-                    _kill_group(process)
-        if process.returncode != 0:
-            raise ReasonerError(f"Codex exited with code {process.returncode}.")
-        return output.read_text(encoding="utf-8", errors="replace")
 
 
 def _kill_group(process: subprocess.Popen) -> None:

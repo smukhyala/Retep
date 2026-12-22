@@ -1,6 +1,6 @@
 import time
 
-from retep.redact import is_secret_name, redact
+from retep.redact import is_secret_name, redact, redact_value
 
 
 def test_redact_common_keys():
@@ -23,6 +23,13 @@ def test_redact_other_formats():
         ("Authorization: Bearer abcdefghijklmnop.qrst", "abcdefghijklmnop"),
         ("-----BEGIN RSA PRIVATE KEY-----\nMIIabc\n-----END RSA PRIVATE KEY-----", "MIIabc"),
         ("-----BEGIN PRIVATE KEY-----\nMIIabc", "MIIabc"),
+        ("rotate sk_" + "live_" + "a1B2" * 6, "a1B2a1B2"),
+        ("glpat-" + "d4E5" * 5, "d4E5"),
+        ("hf_" + "f6G7" * 9, "f6G7"),
+        ("npm_" + "h8J9" * 9, "h8J9"),
+        ("Authorization: Basic dXNlcjpodW50ZXIy", "dXNlcjpodW50ZXIy"),
+        ("https://hooks.slack.com/services/T0AB/B0CD/k1L2m3", "k1L2m3"),
+        ("postgres://u:pa@ss@h/db", "ss"),
     ]
     for text, secret in cases:
         assert secret not in redact(text), text
@@ -34,6 +41,9 @@ def test_redact_leaves_ordinary_text():
         "feat(token): refresh before expiry",
         "Add task-risk-assessment page",
         "https://example.com:8080/path",
+        "Read npm_config_registry_from_environment first",
+        "Basic internationalization support",
+        "Merge https://example.com:8080/a and mail me@example.com",
     ]
     for text in cases:
         assert redact(text) == text
@@ -60,3 +70,14 @@ def test_secret_names():
         assert is_secret_name(name), name
     for name in ["README.md", "environment.py", "keyboard.py", "valid_id.txt"]:
         assert not is_secret_name(name), name
+
+
+def test_every_string_in_a_value_is_redacted():
+    secret = "ghp_" + "a" * 36
+    value = {"list": [secret, {"deep": secret}], "tuple": (secret,), "number": 3, "none": None}
+    assert redact_value(value) == {
+        "list": ["[redacted]", {"deep": "[redacted]"}],
+        "tuple": ["[redacted]"],
+        "number": 3,
+        "none": None,
+    }

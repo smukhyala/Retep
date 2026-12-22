@@ -1,4 +1,5 @@
 import shutil
+import subprocess
 import time
 
 import pytest
@@ -6,6 +7,8 @@ import pytest
 from conftest import git, make_context, make_project, make_repo
 from retep.collectors import git as git_collector
 from retep.collectors.git import GitCollector
+from retep.config import Config
+from retep.discovery import discover
 from retep.gitio import GitError
 from retep.models import Checkout
 
@@ -67,6 +70,115 @@ def test_dirty_counts_files_including_renames_and_untracked_folders(tmp_path):
     (repo / "folder" / "a").write_text("a")
     (repo / "folder" / "b").write_text("b")
     assert collect(make_project(repo))[0].value["dirty"] == 3
+
+
+def test_dirty_counts_edited_staged_deleted_and_conflicted_files(tmp_path):
+    repo = make_repo(tmp_path / "repo")
+    for name in ["edited", "staged", "deleted", "conflict"]:
+        (repo / name).write_text("one\n")
+    git(repo, "add", ".")
+    git(repo, "commit", "--quiet", "-m", "Files")
+    git(repo, "checkout", "--quiet", "-b", "other")
+    (repo / "conflict").write_text("theirs\n")
+    git(repo, "commit", "--quiet", "-am", "Theirs")
+    git(repo, "checkout", "--quiet", "main")
+    (repo / "conflict").write_text("ours\n")
+    git(repo, "commit", "--quiet", "-am", "Ours")
+    with pytest.raises(subprocess.CalledProcessError):
+        git(repo, "merge", "other")
+    assert collect(make_project(repo))[0].value["dirty"] == 1
+    (repo / "edited").write_text("two\n")
+    assert collect(make_project(repo))[0].value["dirty"] == 2
+    (repo / "staged").write_text("two\n")
+    git(repo, "add", "staged")
+    (repo / "deleted").unlink()
+    assert collect(make_project(repo))[0].value["dirty"] == 4
+
+
+def add_filter(repo, name, marker):
+    """Configure a clean filter that leaves a marker, and make git want to run it."""
+    git(repo, "config", f"filter.{name}.clean", f"touch '{marker}'; cat")
+    git(repo, "config", f"filter.{name}.required", "true")
+    (repo / ".gitattributes").write_text(f"README.md filter={name}\n")
+    text = (repo / "README.md").read_text()
+    (repo / "README.md").write_text(text.replace("#", "="))  # same size, so git must compare
+
+
+@pytest.mark.parametrize("name", ["x", "a=b", "a.b", "Upper"])
+def test_filters_of_the_repository_are_never_run(tmp_path, name):
+    marker = tmp_path / "ran"
+    repo = make_repo(tmp_path / "repo")
+    add_filter(repo, name, marker)
+    assert collect(make_project(repo))[0].value["dirty"] == 2
+    assert not marker.exists()
+    git(repo, "status")
+    assert marker.exists()  # The filter does run without Retep's protection.
+
+
+def test_filters_of_a_submodule_are_never_run(tmp_path):
+    marker = tmp_path / "ran"
+    source = make_repo(tmp_path / "source")
+    repo = make_repo(tmp_path / "repo")
+    allow = "protocol.file.allow=always"
+    git(repo, "-c", allow, "submodule", "--quiet", "add", str(source), "sub")
+    git(repo, "commit", "--quiet", "-m", "Add sub")
+    add_filter(repo / "sub", "x", marker)
+    collect(make_project(repo))
+    assert not marker.exists()
+    git(repo, "status")
+    assert marker.exists()
+
+
+def test_partial_clone_is_not_completed(tmp_path):
+    source = make_repo(tmp_path / "source")
+    lines = []
+    for number in range(100):
+        lines.append(f"line {number}\n")
+    (source / "long.txt").write_text("".join(lines))
+    git(source, "add", ".")
+    git(source, "commit", "--quiet", "-m", "Long")
+    git(source, "config", "uploadpack.allowFilter", "true")
+    git(source, "config", "uploadpack.allowAnySHA1InWant", "true")
+    clone = tmp_path / "clone"
+    git(tmp_path, "clone", "--quiet", "--filter=blob:none", source.as_uri(), str(clone))
+    git(clone, "mv", "long.txt", "moved.txt")
+    with (clone / "moved.txt").open("a") as handle:
+        handle.write("more\n")
+    git(clone, "add", "moved.txt")
+    before = sorted((clone / ".git" / "objects").rglob("*"))
+    assert collect(make_project(clone))[0].value["dirty"] == 2
+    assert sorted((clone / ".git" / "objects").rglob("*")) == before
+
+
+def test_slow_worktrees_share_one_time_budget(tmp_path, monkeypatch):
+    project = project_with_worktrees(tmp_path, [1, 2, 3, 4])
+    monkeypatch.setattr(git_collector, "WORKTREES_SECONDS", 0.5)
+    real = git_collector.run_git
+
+    def slow(path, args, timeout=10):
+        if path != project.path:
+            time.sleep(min(timeout, 0.3))
+            if timeout < 0.3:
+                raise GitError("git status timed out")
+        return real(path, args)
+
+    monkeypatch.setattr(git_collector, "run_git", slow)
+    changes = []
+    for fact in of_kind(collect(project), "git.worktree"):
+        changes.append(fact.value["dirty"])
+    assert changes == [1, None, None, None]
+
+
+def test_bare_repository_beside_its_worktree_has_git_facts(tmp_path):
+    base = tmp_path.resolve()
+    seed = make_repo(base / "seed")
+    holder = base / "root" / "p"
+    git(base, "clone", "--quiet", "--bare", str(seed), str(holder / ".git"))
+    git(holder / ".git", "worktree", "add", "--quiet", "-b", "side", str(holder / "wt"))
+    found = discover(Config(roots=[base / "root"], exclude=[]), [])[0]
+    facts = collect(make_project(found.path, checkouts=found.checkouts))
+    assert of_kind(facts, "git.head")[0].value["branch"] == "side"
+    assert len(of_kind(facts, "git.commit")) == 1
 
 
 def test_unpushed_counts_commits_ahead_of_upstream(tmp_path):

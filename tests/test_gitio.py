@@ -47,8 +47,8 @@ def test_timeout_raises_git_error(tmp_path, monkeypatch):
 
 def test_environment_forbids_locks_and_prompts(tmp_path, monkeypatch):
     monkeypatch.setenv("GIT_DIR", "/somewhere/else")
-    fake_git(tmp_path, monkeypatch, 'echo "$GIT_OPTIONAL_LOCKS $GIT_TERMINAL_PROMPT [$GIT_DIR]"')
-    assert run_git(tmp_path, ["status"]) == "0 0 []\n"
+    fake_git(tmp_path, monkeypatch, 'echo "$GIT_OPTIONAL_LOCKS $GIT_TERMINAL_PROMPT $GIT_NO_LAZY_FETCH [$GIT_DIR]"')
+    assert run_git(tmp_path, ["status"]) == "0 0 1 []\n"
 
 
 def test_project_configuration_cannot_run_a_program(tmp_path):
@@ -60,6 +60,19 @@ def test_project_configuration_cannot_run_a_program(tmp_path):
     git(repo, "config", "core.fsmonitor", str(hook))
     run_git(repo, ["status", "--porcelain"])
     assert not marker.exists()
+
+
+def test_filter_with_an_undecodable_name_is_not_run(tmp_path):
+    repo = make_repo(tmp_path / "app")
+    marker = tmp_path / "ran"
+    with (repo / ".git" / "config").open("ab") as config:
+        config.write(b'[filter "a\xff"]\n\tclean = "touch \'' + bytes(marker) + b"'; cat\"\n")
+    (repo / ".gitattributes").write_bytes(b"README.md filter=a\xff\n")
+    (repo / "README.md").write_text("= app\n")
+    run_git(repo, ["status", "--porcelain"])
+    assert not marker.exists()
+    git(repo, "status")
+    assert marker.exists()
 
 
 def test_undecodable_output_is_tolerated(tmp_path, monkeypatch):

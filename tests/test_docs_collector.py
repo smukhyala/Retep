@@ -48,13 +48,20 @@ def texts(facts, kind):
     return found
 
 
+def values(facts):
+    found = []
+    for fact in facts:
+        found.append(fact.value)
+    return found
+
+
 def test_docs_returns_only_unchecked_items_with_line_numbers(tmp_path):
     project = make_project(tmp_path / "app")
     (project.path / "TASKS.md").write_text(
         "# Tasks\n\n- [x] done\n- [ ] write docs\n  - [ ] nested item\r\n- [X] also done\n- plain\n"
     )
     tasks = of_kind(collect(project), "docs.task")
-    assert [fact.value for fact in tasks] == [
+    assert values(tasks) == [
         {"text": "write docs", "file": "TASKS.md", "line": 4},
         {"text": "nested item", "file": "TASKS.md", "line": 5},
     ]
@@ -75,7 +82,7 @@ def test_docs_reads_only_known_files_in_project_and_docs_folder(tmp_path):
     (project.path / "NOTES.md").write_text("# no\n- [ ] no\n")
     (project.path / "src" / "README.md").write_text("# no\n")
     headings = of_kind(collect(project), "docs.heading")
-    assert [fact.value for fact in headings] == [
+    assert values(headings) == [
         {"text": "In AGENTS.md", "file": "AGENTS.md"},
         {"text": "In README.md", "file": "README.md"},
         {"text": "In STATUS.md", "file": "STATUS.md"},

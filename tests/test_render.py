@@ -38,6 +38,7 @@ def status_view(**changes):
         "active": [],
         "quiet": [],
         "missing": [],
+        "moved": {},
         "running": [],
         "errors": [],
         "project_names": {"p1": "meshcam", "p2": "Baleen"},
@@ -78,18 +79,18 @@ def test_render_matches_expected_sections():
     running = [
         fact(
             "process.running",
-            {"name": "codex", "pid": 41, "started_at": NOW - 360, "folder": "/x/Baleen", "agent": "codex"},
+            {"name": "codex", "pid": 41, "started_at": NOW - 480, "folder": "/x/Baleen", "agent": "codex"},
             project_id="p2",
         )
     ]
     view = status_view(active=[project("meshcam", facts)], quiet=["cortex", "mirn"], running=running)
 
-    text = show(render_status(view, NOW))
+    text = show(render_status(view, NOW), width=150)
 
     assert "Retep · 21 Dec 20:41 · facts from 2 min ago" in text
     assert text.index("RUNNING") < text.index("ACTIVE PROJECTS") < text.index("QUIET (2)")
     assert "Baleen" in text and "codex · 6 min" in text
-    assert "main · clean · last commit 2 days ago · 290 worktrees, 3 active, 1 with changes" in text
+    assert "main · clean · last commit 2 days ago · 290 worktrees, 3 active, 1 with changes, 1 could not be checked" in text
     assert '"Fix seams"' in text and "Older" not in text
     assert 'next in TASKS.md: "Write the report"' in text
     assert "cortex, mirn" in text
@@ -121,7 +122,7 @@ def test_state_of_the_facts_is_stated():
 
 def test_changes_folder_projects_and_old_dates():
     git_facts = [
-        head(dirty=2, unpushed=1, branch=None),
+        head(dirty=2, unpushed=1, branch="(detached)"),
         fact("git.commit", {"subject": "Start", "at": NOW - 20 * DAY}),
     ]
     folder_facts = [
@@ -130,11 +131,12 @@ def test_changes_folder_projects_and_old_dates():
         fact("files.output", {"path": "logs/run.log", "at": NOW - 7200, "size": 10}),
         fact("files.truncated", {"limit": 20000}),
     ]
-    view = status_view(active=[project("meshcam", git_facts), project("notes", folder_facts, kind="folder")])
+    view = status_view(active=[project("meshcam", git_facts), project("notes", folder_facts, kind="folder"), project("bare", [], kind="folder")])
 
     text = show(render_status(view, NOW))
 
-    assert "detached · 2 uncommitted · 1 unpushed · last commit 1 Dec" in text
+    assert "(detached) · 2 uncommitted · 1 unpushed · last commit 1 Dec" in text
+    assert "last activity 2 days ago" in text
     assert "claude session 1 hour ago" in text
     assert "latest change: a.py, just now" in text
     assert "latest output: logs/run.log, 2 hours ago" in text
@@ -172,9 +174,6 @@ def test_render_escapes_markup_and_control_characters():
         for bad in ["\x1b", "\x07", "\x9b", "‮", "\udcff"]:
             assert bad not in text
 
-    failed = show(render_explanation({"statements": [], "error": nasty}, view), width=300)
-    assert "[red]x[2J y[/]" in failed and "\x1b" not in failed
-
 
 def test_joined_characters_survive():
     family = "\U0001f468\u200d\U0001f469"
@@ -206,9 +205,52 @@ def test_inferred_section_is_separate_and_labelled():
     assert "ACTIVE PROJECTS" not in text
 
 
-def test_explanation_failure_and_empty_answer():
-    failed = show(render_explanation({"statements": [], "error": "codex timed out"}, status_view()))
+def test_empty_explanation():
     empty = show(render_explanation({"statements": [], "error": None}, status_view()))
 
-    assert "No summary: codex timed out" in failed
     assert "Nothing to add." in empty
+
+
+def test_missing_projects_come_with_an_offer_to_relink():
+    plain = show(render_status(status_view(missing=["legara"]), NOW), width=200)
+    view = status_view(missing=["old app"], moved={"old app": "/x/new app"})
+    matched = show(render_status(view, NOW), width=200)
+
+    assert "retep projects relink <name> <new path>" in plain
+    assert "old app may now be /x/new app" in matched
+    assert "retep projects relink 'old app' '/x/new app'" in matched
+
+
+def test_facts_that_were_not_renewed_show_their_age():
+    old = head(worktrees=0)
+    old["observed_at"] = NOW - 3 * DAY
+    task = fact("docs.task", {"text": "Write", "file": "TASKS.md", "line": 1})
+    error = {"collector": "git", "project_id": "p1", "message": "timed out", "at": NOW}
+
+    by_time = show(render_status(status_view(active=[project("meshcam", [old, task])]), NOW))
+    recent = head(worktrees=0)
+    recent["observed_at"] = NOW - 600
+    view = status_view(active=[project("meshcam", [recent, task])], errors=[error])
+    by_error = show(render_status(view, NOW))
+    fresh = show(render_status(status_view(active=[project("meshcam", [head(), task])]), NOW))
+
+    assert "main · clean (as of 3 days ago)" in by_time
+    assert "main · clean (as of 10 min ago)" in by_error
+    assert by_time.count("as of") == 1 and by_error.count("as of") == 1
+    assert "as of" not in fresh
+
+
+def test_running_time_ends_when_the_process_was_last_seen():
+    value = {"name": "codex", "started_at": NOW - 3 * DAY - 360, "agent": "codex"}
+    seen = fact("process.running", value)
+    seen["observed_at"] = NOW - 3 * DAY
+
+    text = show(render_status(status_view(running=[seen], refreshed_at=NOW - 3 * DAY), NOW))
+
+    assert "codex · 6 min (as of 3 days ago)" in text
+
+
+def test_future_times_are_shown_as_dates():
+    facts = [fact("git.commit", {"subject": "Later", "at": NOW + 400 * DAY})]
+    text = show(render_status(status_view(active=[project("meshcam", facts)]), NOW))
+    assert "last commit 25 Jan 2028" in text

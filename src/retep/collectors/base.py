@@ -21,6 +21,7 @@ class ProjectCollector(ABC):
 
     name: str
     scope = "project"
+    heavy = False  # True for one that mostly runs Python, so few run at the same time
 
     @abstractmethod
     def collect(self, project: Project, context: Context) -> list[Fact]:

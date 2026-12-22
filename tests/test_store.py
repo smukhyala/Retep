@@ -1,3 +1,4 @@
+import sqlite3
 import threading
 from pathlib import Path
 
@@ -69,15 +70,35 @@ def test_folder_that_becomes_a_repository_keeps_its_id(store):
     assert after[0].kind == "git"
 
 
+def project_at_new_place(store: Store):
+    for project in store.projects():
+        if project.path == Path("/q/app"):
+            return project
+    raise AssertionError("/q/app was not found")
+
+
 def test_relink_keeps_id_and_removes_the_new_duplicate(store):
     original = store.sync_projects([found("/p/app")])[0]
-    duplicate = store.sync_projects([found("/q/app")])[0]
+    others = [found("/a/first"), found("/z/last")]
+    ids = {}
+    for project in store.sync_projects([others[0], found("/q/app"), others[1]]):
+        ids[project.name] = project.id
+    duplicate = project_at_new_place(store)
     store.replace_facts("git", duplicate.id, [make_fact(duplicate.id)], None)
-    assert names(store) == {"p/app", "q/app"}
+    assert names(store) == {"p/app", "q/app", "first", "last"}
+    with pytest.raises(ValueError, match="No project has been found at /q/other"):
+        store.relink("p/app", Path("/q/other"))
 
     relinked = store.relink("p/app", Path("/q/app"))
 
-    assert store.projects() == [relinked]
+    after = {}
+    for project in store.projects():
+        after[project.name] = (project.id, project.path)
+    assert after == {
+        "app": (original.id, Path("/q/app")),
+        "first": (ids["first"], Path("/a/first")),
+        "last": (ids["last"], Path("/z/last")),
+    }
     assert relinked.id == original.id
     assert relinked.path == Path("/q/app")
     assert relinked.missing is False
@@ -203,3 +224,43 @@ def test_store_works_from_many_threads(store):
         thread.join()
     assert failures == []
     assert len(store.facts()) == 8
+
+
+def test_project_whose_folder_remains_is_hidden_not_missing(store, tmp_path):
+    first = store.sync_projects([found(str(tmp_path), kind="folder")])[0]
+    assert store.sync_projects([]) == []
+    hidden = store.projects()[0]
+    assert hidden.hidden is True and hidden.missing is False
+    assert store.sync_projects([found(str(tmp_path), kind="folder")])[0].id == first.id
+    assert store.projects()[0].hidden is False
+
+
+def test_projects_under_an_unreadable_root_keep_their_state(store):
+    store.sync_projects([found("/p/gone"), found("/q/app")])
+    store.sync_projects([found("/p/app")])
+    assert store.sync_projects([], [Path("/p")]) == []
+    states = {}
+    for project in store.projects():
+        states[str(project.path)] = project.missing
+    assert states == {"/p/gone": True, "/p/app": False, "/q/app": True}
+
+
+def test_nothing_is_stored_for_a_removed_project(store):
+    pid = store.sync_projects([found("/p/app")])[0].id
+    store.replace_facts("git", "removed", [make_fact("removed")], None)
+    store.replace_facts("git", "removed", [], "timed out")
+    kept = make_fact(pid, kind="process.running")
+    lost = make_fact("removed", kind="process.running")
+    store.replace_facts("processes", None, [lost, kept], None)
+    facts = store.facts()
+    assert len(facts) == 1 and facts[0].id == kept.id
+    assert store.errors() == []
+
+
+def test_unknown_schema_version_is_refused(retep_home):
+    Store(paths.db_path()).close()
+    connection = sqlite3.connect(paths.db_path())
+    connection.execute("PRAGMA user_version = 99")
+    connection.close()
+    with pytest.raises(RuntimeError, match="unknown schema version 99"):
+        Store(paths.db_path())

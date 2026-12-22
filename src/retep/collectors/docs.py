@@ -24,6 +24,7 @@ class DocsCollector(ProjectCollector):
     """Collects unchecked tasks and headings from the five known files."""
 
     name = "docs"
+    heavy = True
 
     def collect(self, project: Project, context: Context) -> list[Fact]:
         """Return the project's docs.* facts. Raises only when no document can be read."""

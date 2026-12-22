@@ -1,4 +1,4 @@
-"""The background service: routes, private socket and refresh loop.
+"""The background service: routes and private socket.
 
 Routes, all JSON. This is the contract between daemon, client and commands:
 
@@ -8,8 +8,10 @@ Routes, all JSON. This is the contract between daemon, client and commands:
     GET  /projects          {"projects": [{"id", "name", "kind", "path", "missing", "checkouts"}]}
                             where checkouts is a count
     POST /projects          body {"path"}; saves it to Config.extra, refreshes, returns GET /projects
-    POST /projects/relink   body {"name", "path"}; returns GET /projects
-    POST /explain           {"statements": [{"text", "fact_ids"}], "error": str | null}
+    POST /projects/relink   body {"name", "path"}; refreshes, returns GET /projects
+    POST /explain           {"statements": [{"text", "fact_ids"}], "facts": [Fact], "error": str | null}
+                            where facts are the cited ones. A refresh can give their IDs to
+                            other facts, so look them up here and not in an earlier status
 
 A request that cannot be done answers 400 with {"detail": "<one line to show>"}.
 """
@@ -23,7 +25,7 @@ import threading
 import time
 from collections.abc import Iterator
 from contextlib import asynccontextmanager, contextmanager
-from dataclasses import replace
+from dataclasses import asdict, replace
 from pathlib import Path
 
 import uvicorn
@@ -34,16 +36,16 @@ from pydantic import BaseModel
 
 from retep import collectors  # noqa: F401  (registers the built-in collectors)
 from retep import config as settings
-from retep import paths, refresh, status
-from retep.collectors import sessions
+from retep import paths, status
 from retep.config import Config
-from retep.models import Fact
+from retep.explain import explain_input
 from retep.reasoner import base as reasoners
 from retep.redact import redact
+from retep.refresher import Refresher, refresh_loop
 from retep.store import Store
 
 REASONER = "codex"
-EXPLAINED_PROJECTS = 15
+# Allowed twice, for requests and for the refresh loop. launchd kills after 20 seconds.
 SHUTDOWN_WAIT = 5
 
 log = logging.getLogger(__name__)
@@ -62,63 +64,6 @@ class RelinkRequest(BaseModel):
     path: str
 
 
-class _Run:
-    """One refresh, which any number of callers may wait for."""
-
-    def __init__(self):
-        self.done = threading.Event()
-        self.error: Exception | None = None
-
-
-class Refresher:
-    """Runs refreshes one at a time and lets callers share them."""
-
-    def __init__(self, store: Store, config: Config):
-        self._store = store
-        self._config = config
-        self._lock = threading.Lock()
-        self._current: _Run | None = None
-
-    def running(self) -> bool:
-        """Say whether a refresh is in progress."""
-        with self._lock:
-            return self._current is not None
-
-    def run(self, after_now: bool = False) -> None:
-        """Refresh and wait, joining a run in progress.
-
-        With after_now, a run that had already started is waited out first, so the
-        result includes changes made before this call.
-        """
-        with self._lock:
-            earlier = self._current
-        if after_now and earlier is not None:
-            earlier.done.wait()
-        with self._lock:
-            current = self._current
-            owner = current is None
-            if owner:
-                current = _Run()
-                self._current = current
-        if owner:
-            self._perform(current)
-        else:
-            current.done.wait()
-        if current.error is not None:
-            raise current.error
-
-    def _perform(self, current: _Run) -> None:
-        try:
-            refresh.refresh(self._config, self._store, _session_dirs())
-        except Exception as error:
-            log.exception("refresh failed")
-            current.error = error
-        finally:
-            with self._lock:
-                self._current = None
-            current.done.set()
-
-
 def create_app(store: Store, config: Config) -> FastAPI:
     """Build the application around an open store."""
     refresher = Refresher(store, config)
@@ -128,13 +73,14 @@ def create_app(store: Store, config: Config) -> FastAPI:
     async def lifespan(app: FastAPI):
         stop = threading.Event()
         loop = threading.Thread(
-            target=_refresh_loop, args=(refresher, config, stop), daemon=True
+            target=refresh_loop, args=(refresher, config, stop), daemon=True
         )
         loop.start()
         try:
             yield
         finally:
             stop.set()
+            reasoners.get_reasoner(REASONER).stop()
             loop.join(SHUTDOWN_WAIT)
 
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
@@ -190,26 +136,37 @@ def create_app(store: Store, config: Config) -> FastAPI:
             store.relink(body.name, Path(body.path).expanduser())
         except ValueError as error:
             return _refusal(str(error))
+        # The original's facts are from its old place, and the duplicate's are deleted.
+        try:
+            refresher.run(after_now=True)
+        except Exception as error:
+            return _refusal(f"The project was relinked, but the refresh failed: {_one_line(error)}")
         return _project_list(store)
 
     @app.post("/explain")
     def explain() -> dict:
         try:
-            facts, names = _explain_input(current_view())
+            facts, names = explain_input(current_view())
             statements = []
             if facts:
                 reasoner = reasoners.get_reasoner(REASONER)
                 statements = reasoner.explain(facts, names)
                 statements = reasoners.keep_cited(statements, facts)
             answer = []
+            cited = set()
             for statement in statements:
+                cited.update(statement.fact_ids)
                 answer.append({"text": statement.text, "fact_ids": statement.fact_ids})
+            used = []
+            for fact in facts:
+                if fact.id in cited:
+                    used.append(asdict(fact))
         except reasoners.ReasonerError as error:
-            return {"statements": [], "error": _one_line(error)}
+            return {"statements": [], "facts": [], "error": _one_line(error)}
         except Exception as error:
             log.exception("explain failed")
-            return {"statements": [], "error": _one_line(error)}
-        return {"statements": answer, "error": None}
+            return {"statements": [], "facts": [], "error": _one_line(error)}
+        return {"statements": answer, "facts": used, "error": None}
 
     return app
 
@@ -310,24 +267,10 @@ def _clean_up_on_terminate() -> Iterator[None]:
 
 
 def _make_server(app: FastAPI) -> uvicorn.Server:
-    return uvicorn.Server(uvicorn.Config(app, log_level="warning"))
-
-
-def _refresh_loop(refresher: Refresher, config: Config, stop: threading.Event) -> None:
-    """Refresh now and then every refresh_seconds until told to stop."""
-    while not stop.is_set():
-        try:
-            refresher.run()
-        except Exception:
-            pass  # Already logged. The next round tries again.
-        stop.wait(config.refresh_seconds)
-
-
-def _session_dirs() -> list[Path]:
-    """Return every agent session folder. An old session still marks its folder a project."""
-    codex_home = os.environ.get("CODEX_HOME") or Path.home() / ".codex"
-    claude_home = os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude"
-    return sessions.session_dirs(Path(codex_home), Path(claude_home), 0.0)
+    settings = uvicorn.Config(
+        app, log_level="warning", timeout_graceful_shutdown=SHUTDOWN_WAIT
+    )
+    return uvicorn.Server(settings)
 
 
 def _add_extra(config: Config, folder: Path) -> None:
@@ -356,6 +299,8 @@ def _add_extra(config: Config, folder: Path) -> None:
 def _project_list(store: Store) -> dict:
     result = []
     for project in store.projects():
+        if project.hidden:
+            continue
         result.append(
             {
                 "id": project.id,
@@ -367,59 +312,6 @@ def _project_list(store: Store) -> dict:
             }
         )
     return {"projects": result}
-
-
-def _explain_input(view: status.StatusView) -> tuple[list[Fact], dict[str, str]]:
-    """Return redacted facts and names for the most recently active projects."""
-    ids_by_name = {}
-    for project_id, name in view.project_names.items():
-        ids_by_name[name] = project_id
-    chosen = set()
-    facts = []
-    seen = set()
-    for project in view.active[:EXPLAINED_PROJECTS]:
-        chosen.add(ids_by_name.get(project.name))
-        for fact in project.facts:
-            seen.add(fact.id)
-            facts.append(_redacted(fact))
-    chosen.discard(None)
-    for fact in view.running:
-        if fact.project_id in chosen and fact.id not in seen:
-            facts.append(_redacted(fact))
-    names = {}
-    for project_id in chosen:
-        names[project_id] = redact(view.project_names[project_id])
-    return facts, names
-
-
-def _redacted(fact: Fact) -> Fact:
-    return Fact(
-        id=fact.id,
-        project_id=fact.project_id,
-        collector=fact.collector,
-        kind=fact.kind,
-        value=_redacted_value(fact.value),
-        source=redact(fact.source),
-        observed_at=fact.observed_at,
-    )
-
-
-def _redacted_value(value):
-    """Redact every string in a JSON value."""
-    match value:
-        case str():
-            return redact(value)
-        case dict():
-            cleaned = {}
-            for key, item in value.items():
-                cleaned[key] = _redacted_value(item)
-            return cleaned
-        case list():
-            items = []
-            for item in value:
-                items.append(_redacted_value(item))
-            return items
-    return value
 
 
 def _refusal(detail: str) -> JSONResponse:

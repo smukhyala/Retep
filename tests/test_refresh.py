@@ -1,6 +1,7 @@
 import hashlib
 import json
 import os
+import sqlite3
 import threading
 import time
 from pathlib import Path
@@ -11,12 +12,15 @@ import pytest
 import retep.refresh
 from conftest import git, make_repo
 from retep.collectors import base as collectors_base
+from retep.collectors.docs import DocsCollector
+from retep.collectors.files import FilesCollector
 from retep.collectors.base import MachineCollector, ProjectCollector, register
 from retep.collectors.sessions import session_dirs
 from retep.config import Config
 from retep.gitio import GitError
 from retep.models import Checkout, Fact, FoundProject
 from retep.refresh import refresh
+from retep.store import Store
 
 
 class FakeProjectCollector(ProjectCollector):
@@ -298,3 +302,95 @@ def test_refresh_leaves_projects_untouched(store, tmp_path, monkeypatch):
     # A folder known only from a session is a project, and has no git facts.
     assert (ids["scratch"], "session.recent") in values
     assert (ids["scratch"], "git.head") not in values
+
+
+def test_characters_that_utf8_cannot_hold_are_replaced(
+    store, tmp_path, monkeypatch, empty_registry
+):
+    fake_discovery(monkeypatch, [tmp_path / "one"])
+
+    def fail(project):
+        raise RuntimeError("bad \udc80 name")
+
+    register(FakeProjectCollector("alpha", text="a\udc80b"))
+    register(FakeProjectCollector("beta", fail))
+    run(store)
+    assert store.facts()[0].value == {"text": "a?b"}
+    assert store.errors()[0].message == "bad ? name"
+
+
+def test_unreadable_root_is_a_problem_and_hides_nothing(store, tmp_path, monkeypatch):
+    monkeypatch.setattr(psutil, "process_iter", lambda: iter([]))
+    root = tmp_path.resolve() / "projects"
+    make_repo(root / "app")
+    away = root.with_name("disconnected")
+    config = Config(roots=[root, tmp_path / "never made"], exclude=[])
+    refresh(config, store, [])
+    assert store.errors() == []
+
+    root.chmod(0)
+    try:
+        refresh(config, store, [])
+    finally:
+        root.chmod(0o700)
+    for attempt in ["not permitted", "not connected"]:
+        assert store.projects()[0].missing is False and store.projects()[0].hidden is False
+        assert len(store.errors()) == 1
+        error = store.errors()[0]
+        assert (error.collector, error.project_id) == ("discovery", None)
+        assert error.message == f"cannot read {root}"
+        if attempt == "not permitted":
+            root.rename(away)
+            refresh(config, store, [])
+
+    away.rename(root)
+    refresh(config, store, [])
+    assert store.errors() == []
+
+
+def test_closed_store_ends_the_refresh_without_running_the_rest(
+    tmp_path, monkeypatch, empty_registry, retep_home
+):
+    folders = []
+    for number in range(100):
+        folders.append(tmp_path / str(number))
+    fake_discovery(monkeypatch, folders)
+    opened = Store(retep_home / "closing.db")
+    calls = []
+
+    def close(project):
+        calls.append(project.id)
+        opened.close()
+        time.sleep(0.02)
+
+    register(FakeProjectCollector("alpha", close))
+    with pytest.raises(sqlite3.ProgrammingError):
+        run(opened)
+    assert len(calls) < 50
+
+
+def test_heavy_collectors_run_two_at_a_time(store, tmp_path, monkeypatch, empty_registry):
+    paths = []
+    for number in range(8):
+        paths.append(tmp_path / str(number))
+    fake_discovery(monkeypatch, paths)
+    assert FilesCollector.heavy and DocsCollector.heavy
+    lock = threading.Lock()
+    running = []
+    most = []
+
+    def work(project):
+        with lock:
+            running.append(project.id)
+            most.append(len(running))
+        time.sleep(0.02)
+        with lock:
+            running.remove(project.id)
+
+    for name in ["files", "docs"]:
+        collector = FakeProjectCollector(name, work)
+        collector.heavy = True
+        register(collector)
+    run(store)
+    assert store.errors() == []
+    assert max(most) == 2

@@ -11,6 +11,9 @@ class Checkout:
     path: Path
     is_main: bool
     last_active: float
+    # When work last happened, if last_active is not proof of it: merely looking at a
+    # repository can change last_active. None means the same as last_active.
+    last_work: float | None = None
 
 
 @dataclass
@@ -35,6 +38,8 @@ class Project:
     remote_hint: str | None
     checkouts: list[Checkout]
     missing: bool
+    # No longer found, though its folder is still there, as when it was excluded.
+    hidden: bool = False
 
 
 @dataclass

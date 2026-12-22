@@ -3,6 +3,7 @@
 import json
 import secrets
 import sqlite3
+import stat
 import threading
 import time
 from pathlib import Path
@@ -11,9 +12,14 @@ from retep.models import Checkout, CollectorError, Fact, FoundProject, Project
 
 SCHEMA_VERSION = 1
 
+# Values of projects.missing. A hidden project was not found, but its folder is still there.
+PRESENT = 0
+MISSING = 1
+HIDDEN = 2
+
 # facts.scope is the project_id given to replace_facts. It differs from
 # facts.project_id for machine collectors, whose facts may name a project.
-SCHEMA = """
+SCHEMA = f"""
 BEGIN;
 CREATE TABLE projects (
     id TEXT PRIMARY KEY,
@@ -28,7 +34,8 @@ CREATE TABLE checkouts (
     project_id TEXT NOT NULL,
     path TEXT NOT NULL,
     is_main INTEGER NOT NULL,
-    last_active REAL NOT NULL
+    last_active REAL NOT NULL,
+    last_work REAL
 );
 CREATE INDEX checkouts_by_project ON checkouts (project_id);
 CREATE TABLE facts (
@@ -49,7 +56,7 @@ CREATE TABLE errors (
     at REAL NOT NULL
 );
 CREATE TABLE meta (key TEXT PRIMARY KEY, value REAL NOT NULL);
-PRAGMA user_version = 1;
+PRAGMA user_version = {SCHEMA_VERSION};
 COMMIT;
 """
 
@@ -74,17 +81,20 @@ class Store:
         with self._lock:
             self._connection.close()
 
-    def sync_projects(self, found: list[FoundProject]) -> list[Project]:
+    def sync_projects(
+        self, found: list[FoundProject], unreadable: list[Path] | None = None
+    ) -> list[Project]:
         """Record what discovery found and return those projects.
 
-        Known projects keep their ID. Projects not found are marked missing, stay in
-        projects(), and are left out of the returned list.
+        Known projects keep their ID. Projects not found stay in projects() and are left
+        out of the returned list. They are marked missing when their folder is gone, and
+        hidden when it is not. Those under a root in unreadable are left as they were.
         """
         with self._lock, self._connection:
             found_keys = set()
             for item in found:
                 found_keys.add(item.local_key)
-            self._connection.execute("UPDATE projects SET missing = 1")
+            found_ids = set()
             for item in found:
                 project_id = self._matching_id(item, found_keys)
                 if project_id is None:
@@ -94,20 +104,24 @@ class Store:
                         (project_id, item.local_key, item.kind, str(item.path), item.remote_hint),
                     )
                 self._update_project(project_id, item)
+                found_ids.add(project_id)
+            self._mark_not_found(found_ids, unreadable or [])
             self._assign_names()
             self._drop_orphans()
             present = []
             for project in self.projects():
-                if not project.missing:
+                if project.id in found_ids:
                     present.append(project)
             return present
 
     def projects(self) -> list[Project]:
-        """Return every known project, including missing ones, by name."""
+        """Return every known project, including missing and hidden ones, by name."""
         with self._lock:
             checkouts = {}
             for row in self._connection.execute("SELECT * FROM checkouts ORDER BY rowid"):
-                checkout = Checkout(Path(row["path"]), bool(row["is_main"]), row["last_active"])
+                checkout = Checkout(
+                    Path(row["path"]), bool(row["is_main"]), row["last_active"], row["last_work"]
+                )
                 checkouts.setdefault(row["project_id"], []).append(checkout)
             result = []
             for row in self._connection.execute("SELECT * FROM projects ORDER BY name, id"):
@@ -118,7 +132,8 @@ class Store:
                     path=Path(row["path"]),
                     remote_hint=row["remote_hint"],
                     checkouts=checkouts.get(row["id"], []),
-                    missing=bool(row["missing"]),
+                    missing=row["missing"] == MISSING,
+                    hidden=row["missing"] == HIDDEN,
                 )
                 result.append(project)
             return result
@@ -135,7 +150,9 @@ class Store:
             for project in self.projects():
                 if project.name == name:
                     original = project
-                if project.path.resolve() == new_path.resolve() and not project.missing:
+                if project.missing or project.hidden:
+                    continue
+                if project.path.resolve() == new_path.resolve():
                     duplicate = project
             if original is None:
                 raise ValueError(f"There is no project named {name}.")
@@ -170,8 +187,14 @@ class Store:
         project_id is the project the collector ran for, or None for a machine collector,
         whose facts may still name projects. On success the facts replace that run's
         previous ones and its error is cleared. With an error, old facts are kept.
+        Nothing is stored for a project that was removed while the collector ran.
         """
         with self._lock, self._connection:
+            known = {None}
+            for row in self._connection.execute("SELECT id FROM projects"):
+                known.add(row["id"])
+            if project_id not in known:
+                return
             self._connection.execute(
                 "DELETE FROM errors WHERE collector = ? AND project_id IS ?",
                 (collector, project_id),
@@ -186,6 +209,8 @@ class Store:
                 "DELETE FROM facts WHERE collector = ? AND scope IS ?", (collector, project_id)
             )
             for fact in facts:
+                if fact.project_id not in known:
+                    continue
                 self._connection.execute(
                     "INSERT INTO facts VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                     (
@@ -263,6 +288,22 @@ class Store:
                 return row["id"]
         return None
 
+    def _mark_not_found(self, found_ids: set[str], unreadable: list[Path]) -> None:
+        for row in self._connection.execute("SELECT id, path FROM projects").fetchall():
+            path = Path(row["path"])
+            unknown = False
+            for root in unreadable:
+                if path.is_relative_to(root):
+                    unknown = True
+            if row["id"] in found_ids or unknown:
+                continue
+            state = HIDDEN
+            if _is_gone(path):
+                state = MISSING
+            self._connection.execute(
+                "UPDATE projects SET missing = ? WHERE id = ?", (state, row["id"])
+            )
+
     def _update_project(self, project_id: str, item: FoundProject) -> None:
         self._connection.execute(
             "UPDATE projects SET local_key = ?, kind = ?, path = ?, remote_hint = ?, missing = 0"
@@ -272,8 +313,14 @@ class Store:
         self._connection.execute("DELETE FROM checkouts WHERE project_id = ?", (project_id,))
         for checkout in item.checkouts:
             self._connection.execute(
-                "INSERT INTO checkouts VALUES (?, ?, ?, ?)",
-                (project_id, str(checkout.path), int(checkout.is_main), checkout.last_active),
+                "INSERT INTO checkouts VALUES (?, ?, ?, ?, ?)",
+                (
+                    project_id,
+                    str(checkout.path),
+                    int(checkout.is_main),
+                    checkout.last_active,
+                    checkout.last_work,
+                ),
             )
 
     def _assign_names(self) -> None:
@@ -302,7 +349,7 @@ class Store:
             depth += 1
 
     def _drop_orphans(self) -> None:
-        """Remove rows of deleted projects, and errors of projects that are missing."""
+        """Remove rows of deleted projects, and errors of projects that were not found."""
         self._connection.execute(
             "DELETE FROM checkouts WHERE project_id NOT IN (SELECT id FROM projects)"
         )
@@ -313,3 +360,13 @@ class Store:
         self._connection.execute(
             "DELETE FROM errors WHERE project_id NOT IN (SELECT id FROM projects WHERE missing = 0)"
         )
+
+
+def _is_gone(folder: Path) -> bool:
+    """Say whether a folder is no longer there. One that may not be looked at is not gone."""
+    try:
+        return not stat.S_ISDIR(folder.stat().st_mode)
+    except (FileNotFoundError, NotADirectoryError):
+        return True
+    except OSError:
+        return False

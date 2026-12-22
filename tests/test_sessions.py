@@ -227,3 +227,9 @@ def test_registered_collector_follows_the_agents_own_variables(tmp_path, homes, 
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(homes[1]))
 
     assert len(SessionsCollector().collect(make_context([make_project(project)]))) == 2
+
+
+def test_folder_name_that_is_not_text_is_skipped(tmp_path, homes):
+    app = folder(tmp_path / "app")
+    codex_session(homes[0], "a.jsonl", str(app) + "/gone\udc80")
+    assert collect(homes, [make_project(app)]) == []

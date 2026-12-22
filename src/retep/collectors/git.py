@@ -1,5 +1,6 @@
 """Git facts."""
 
+import time
 from pathlib import Path
 
 from retep.collectors.base import Context, ProjectCollector, register
@@ -10,6 +11,9 @@ from retep.redact import redact
 ACTIVE_SECONDS = 7 * 86400
 WORKTREE_LIMIT = 10
 COMMIT_LIMIT = 5
+STATUS_SECONDS = 10
+# All worktrees of one repository together, so that slow ones cannot hold up a refresh.
+WORKTREES_SECONDS = 20
 
 
 class GitCollector(ProjectCollector):
@@ -46,8 +50,9 @@ class GitCollector(ProjectCollector):
                 facts.append(_fact("git.commit", project, number, commit, context))
                 number += 1
         number = 0
+        deadline = time.monotonic() + WORKTREES_SECONDS
         for checkout in active[:WORKTREE_LIMIT]:
-            value = _read_worktree(checkout.path)
+            value = _read_worktree(checkout.path, deadline)
             facts.append(_fact("git.worktree", project, number, value, context))
             number += 1
         return facts
@@ -61,11 +66,15 @@ def _is_top(path: Path) -> bool:
     return Path(top).resolve() == path.resolve()
 
 
-def _read_status(path: Path) -> dict:
-    """Read branch, commit, changed file count and unpushed count with one git call."""
+def _read_status(path: Path, timeout: float = STATUS_SECONDS) -> dict:
+    """Read branch, commit, changed file count and unpushed count."""
     args = ["status", "--porcelain=v2", "--branch", "--untracked-files=all", "-z"]
+    # Looking inside a submodule would run the filters its own configuration names.
+    args.append("--ignore-submodules=dirty")
+    # Only exact renames: comparing contents could need files a partial clone lacks.
+    args.append("--find-renames=100%")
     value = {"branch": None, "commit": None, "dirty": 0, "unpushed": None}
-    entries = iter(run_git(path, args).split("\0"))
+    entries = iter(run_git(path, args, timeout).split("\0"))
     worktrees = None
     for entry in entries:
         if entry.startswith("# branch.oid "):
@@ -114,11 +123,14 @@ def _read_commits(path: Path) -> list[dict]:
     return commits
 
 
-def _read_worktree(path: Path) -> dict:
-    """Describe one worktree. One that git cannot read has an unknown branch and count."""
+def _read_worktree(path: Path, deadline: float) -> dict:
+    """Describe one worktree. One not read in time or at all has an unknown branch and count."""
     value = {"path": redact(str(path)), "branch": None, "dirty": None}
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        return value
     try:
-        status = _read_status(path)
+        status = _read_status(path, min(STATUS_SECONDS, remaining))
     except GitError:
         return value
     value["branch"] = status["branch"]

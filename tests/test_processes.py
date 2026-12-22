@@ -13,12 +13,14 @@ from retep.config import Config
 class FakeProcess:
     """A process that offers only what the collector may read."""
 
-    def __init__(self, pid, name, created, folder, error=None):
+    def __init__(self, pid, name, created, folder, error=None, command=(), children=()):
         self.pid = pid
         self._name = name
         self._created = created
         self._folder = folder
         self._error = error
+        self._command = list(command)
+        self._children = list(children)
 
     def name(self):
         return self._name
@@ -30,6 +32,12 @@ class FakeProcess:
         if self._error is not None:
             raise self._error
         return str(self._folder)
+
+    def cmdline(self):
+        return self._command
+
+    def children(self):
+        return self._children
 
 
 def collect_from(monkeypatch, fakes, projects, now):
@@ -156,3 +164,41 @@ def test_process_in_an_excluded_folder_is_ignored(tmp_path, monkeypatch):
     config = Config(roots=[], exclude=[tmp_path / "old"])
     context = make_context([make_project(tmp_path)], now=1000.0, config=config)
     assert processes.ProcessesCollector().collect(context) == []
+
+
+def test_other_retep_processes_and_their_launcher_are_skipped(tmp_path, monkeypatch):
+    prompt = ["/x/.venv/bin/python3", "/x/.venv/bin/retep"]
+    other = ["/x/.venv/bin/python3", "train.py", "retep"]
+    retep = FakeProcess(11, "python3.13", 0.0, tmp_path, command=prompt)
+    training = FakeProcess(12, "python3.13", 0.0, tmp_path, command=other)
+    fakes = [
+        retep,
+        training,
+        FakeProcess(13, "uv", 0.0, tmp_path, children=[retep]),
+        FakeProcess(14, "uv", 0.0, tmp_path, children=[training]),
+    ]
+    facts = collect_from(monkeypatch, fakes, [make_project(tmp_path)], 1000.0)
+    pids = []
+    for fact in facts:
+        pids.append(fact.value["pid"])
+    assert pids == [12, 14]
+
+
+def test_a_real_retep_script_is_recognised(tmp_path, monkeypatch):
+    project = make_project(tmp_path.resolve())
+    script = tmp_path / "retep"
+    script.write_text("import time\nprint('ready', flush=True)\ntime.sleep(30)\n")
+    child = subprocess.Popen(
+        [sys.executable, str(script)], cwd=project.path, stdout=subprocess.PIPE, text=True
+    )
+    try:
+        assert child.stdout.readline() == "ready\n"
+        monkeypatch.setattr(processes, "_own_pids", lambda: set())
+        monkeypatch.setattr(psutil, "process_iter", lambda: iter([psutil.Process(child.pid)]))
+        context = make_context([project], now=psutil.Process(child.pid).create_time() + 120)
+        facts = processes.ProcessesCollector().collect(context)
+    finally:
+        child.kill()
+        child.wait()
+        child.stdout.close()
+    assert facts == []

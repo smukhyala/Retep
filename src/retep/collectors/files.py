@@ -12,6 +12,7 @@ from retep.redact import is_secret_name, redact
 
 MAX_ENTRIES = 20_000
 RECENT_SECONDS = 7 * 24 * 60 * 60
+FUTURE_SECONDS = 5 * 60  # a time further ahead than this is wrong
 MAX_RECENT = 20
 MAX_OUTPUTS = 10
 OUTPUT_SUFFIXES = (".log", ".csv")
@@ -24,6 +25,7 @@ class FilesCollector(ProjectCollector):
     """Collects names and times of recent files, never contents."""
 
     name = "files"
+    heavy = True
 
     def collect(self, project: Project, context: Context) -> list[Fact]:
         """Return the project's files.* facts."""
@@ -32,6 +34,8 @@ class FilesCollector(ProjectCollector):
         recent = []
         outputs = []
         for relative, at, size in found:
+            if at > context.now + FUTURE_SECONDS:
+                continue
             if at >= context.now - RECENT_SECONDS:
                 recent.append((relative, at, size))
             if _is_output(relative):

@@ -55,6 +55,8 @@ class ProcessesCollector(MachineCollector):
                 continue
             if discovery.is_excluded(Path(folder), project, context.config):
                 continue
+            if _is_retep(process, name):
+                continue
             counts[project.id] = counts.get(project.id, 0) + 1
             value = {
                 "name": name[:STORED_NAME_LENGTH],
@@ -102,6 +104,28 @@ def _is_excluded(name: str) -> bool:
     if "helper" in name.lower():
         return True
     return name == "retep"
+
+
+def _is_retep(process: psutil.Process, name: str) -> bool:
+    """Say whether a process is Retep, or the uv that launched it.
+
+    The system names a script after its interpreter, so the script's path is compared
+    here. It is not kept, and no other argument is looked at.
+    """
+    try:
+        if name == "uv":
+            for child in process.children():
+                if _runs_retep(child):
+                    return True
+            return False
+        return name.lower().startswith("python") and _runs_retep(process)
+    except (psutil.Error, OSError):
+        return False
+
+
+def _runs_retep(process: psutil.Process) -> bool:
+    script = process.cmdline()[1:2]
+    return bool(script) and os.path.basename(script[0]) == "retep"
 
 
 register(ProcessesCollector())

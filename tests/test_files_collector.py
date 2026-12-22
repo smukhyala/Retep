@@ -240,3 +240,11 @@ def test_shallow_files_come_first_when_the_scan_stops(tmp_path, monkeypatch):
 
     assert paths_of(facts, "files.recent") == ["z.py"]
     assert len(of_kind(facts, "files.truncated")) == 1
+
+
+def test_files_dated_in_the_future_are_ignored(tmp_path):
+    write(tmp_path / "future.log", age=-400 * 86400)
+    write(tmp_path / "real.log", age=60)
+    facts = collect(make_project(tmp_path))
+    assert paths_of(facts, "files.recent") == ["real.log"]
+    assert paths_of(facts, "files.output") == ["real.log"]

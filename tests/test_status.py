@@ -160,6 +160,7 @@ def test_to_dict_is_json_ready():
         active=[ProjectView("app", "git", "/p/app", 2.0, [head])],
         quiet=["old"],
         missing=["gone"],
+        moved={},
         running=[running],
         errors=[CollectorError("git", "p1", "timed out", 2.0)],
         project_names={"p1": "app"},
@@ -170,3 +171,47 @@ def test_to_dict_is_json_ready():
     assert data["running"][0]["project_id"] == "p1"
     assert data["errors"][0]["message"] == "timed out"
     assert data["project_names"] == {"p1": "app"}
+
+
+def test_looking_at_a_repository_does_not_make_it_active(store):
+    old = found("app", last_active=NOW)
+    old.checkouts[0].last_work = NOW - 100 * DAY
+    sync(store, old)
+
+    assert build(store).quiet == ["app"]
+
+
+def test_future_times_are_not_evidence(store):
+    ids = sync(store, found("odd", last_active=NOW + DAY), found("real", last_active=NOW - DAY))
+    add_fact(store, ids["odd"], "git.commit", {"subject": "x", "at": NOW + 900 * DAY})
+
+    view = build(store)
+
+    assert active_names(view) == ["real"]
+    assert view.quiet == ["odd"]
+
+
+def test_missing_project_names_its_likely_new_place(store):
+    old = found("app")
+    old.remote_hint = "git@example.com:me/app.git"
+    sync(store, old)
+    new = found("moved")
+    new.remote_hint = old.remote_hint
+    sync(store, new, found("other"))
+    assert build(store).moved == {"app": "/p/moved"}
+
+    # With two candidates Retep does not guess.
+    second = found("copy")
+    second.remote_hint = old.remote_hint
+    sync(store, new, second)
+    assert build(store).moved == {}
+
+
+def test_hidden_project_is_not_listed(store, tmp_path):
+    kept = FoundProject(str(tmp_path), "folder", tmp_path, None, [Checkout(tmp_path, True, NOW)])
+    sync(store, kept)
+    sync(store)
+
+    view = build(store)
+
+    assert view.active == [] and view.quiet == [] and view.missing == []

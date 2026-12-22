@@ -58,6 +58,15 @@ def discover(config: Config, session_dirs: list[Path]) -> list[FoundProject]:
     return search.results()
 
 
+def unreadable_roots(config: Config) -> list[Path]:
+    """Return the approved roots that cannot be listed, or are not there."""
+    result = []
+    for root in sorted(_resolve_all(config.roots)):
+        if _entries(root) is None:
+            result.append(root)
+    return result
+
+
 def project_for(path: Path, projects: list[Project]) -> Project | None:
     """Return the project whose checkout most closely contains path, or None."""
     path = path.resolve()
@@ -93,6 +102,7 @@ class _GitDirs:
     own: Path
     common: Path  # shared by every checkout of the repository
     is_linked: bool
+    is_bare: bool = False  # a bare repository's folder holds worktrees but is not one
 
 
 @dataclass
@@ -101,6 +111,10 @@ class _Repository:
 
     main: Path | None = None
     worktrees: dict[Path, Path] = field(default_factory=dict)  # folder to its git directory
+
+    def has_checkout(self) -> bool:
+        """A bare repository without worktrees has none."""
+        return self.main is not None or bool(self.worktrees)
 
 
 class _Search:
@@ -142,7 +156,7 @@ class _Search:
                     self.add_repository(folder, git_dirs)
                     if git_dirs.is_linked:
                         continue
-                    is_project = True
+                    is_project = not git_dirs.is_bare
                 elif not inside and _has_marker(entries):
                     self.folders.add(folder)
                     is_project = True
@@ -160,47 +174,70 @@ class _Search:
         dot_git = folder / ".git"
         try:
             if dot_git.is_dir():
-                if not (dot_git / "HEAD").is_file():
+                own = dot_git.resolve()
+            elif dot_git.is_file():
+                text = dot_git.read_text(encoding="utf-8").strip()
+                if not text.startswith("gitdir:"):
                     return None
-                return _GitDirs(dot_git.resolve(), dot_git.resolve(), False)
-            if not dot_git.is_file():
+                own = (folder / text.removeprefix("gitdir:").strip()).resolve()
+            else:
                 return None
-            text = dot_git.read_text(encoding="utf-8").strip()
-            if not text.startswith("gitdir:"):
-                return None
-            own = (folder / text.removeprefix("gitdir:").strip()).resolve()
             if not (own / "HEAD").is_file():
                 return None
-            if own.parent.name != "worktrees":
-                return _GitDirs(own, own, False)
-            common = own.parent.parent
-            if (own / "commondir").is_file():
+            common = own
+            is_linked = os.path.lexists(own / "commondir")
+            if is_linked:
                 common = (own / (own / "commondir").read_text(encoding="utf-8").strip()).resolve()
+                if not _is_registered(folder, own, common):
+                    return None
         except (OSError, ValueError):
             return None
         # The home folder's repository does not make the folders under it repositories.
-        if common == self.user_home / ".git":
+        if _is_same(common, self.user_home / ".git"):
             return None
-        return _GitDirs(own, common, True)
+        return _GitDirs(own, common, is_linked, not is_linked and _is_bare(common))
 
     def add_repository(self, folder: Path, git_dirs: _GitDirs) -> None:
         repository = self.repositories.setdefault(git_dirs.common, _Repository())
+        if git_dirs.is_bare:
+            return
         if not git_dirs.is_linked:
             repository.main = folder
             return
         repository.worktrees[folder] = git_dirs.own
         if repository.main is None:
-            repository.main = _main_checkout(git_dirs.common)
+            repository.main = self.main_checkout(git_dirs.common)
+
+    def main_checkout(self, common: Path) -> Path | None:
+        """Find the main checkout of a repository reached through one of its worktrees."""
+        if _is_bare(common):
+            return None
+        if common.name == ".git":
+            main = common.parent
+        else:
+            # A submodule records its working folder.
+            worktree = _git_config(common / "config").get("core", "worktree", fallback=None)
+            if not worktree:
+                return None
+            main = _resolve(common / worktree)
+        # The record may be wrong or made up, so the folder must name this repository too.
+        if main is None or self.user_home.is_relative_to(main):
+            return None
+        git_dirs = self.git_dirs(main)
+        if git_dirs is None or git_dirs.common != common:
+            return None
+        return main
 
     def add_extra(self, path: Path) -> None:
         """Add a path the user named. It is always a project."""
-        if not _is_dir(path):
+        if not is_dir(path):
             return
         git_dirs = self.git_dirs(path)
-        if git_dirs is None:
-            self.folders.add(path)
-        else:
+        if git_dirs is not None:
             self.add_repository(path, git_dirs)
+            if self.repositories[git_dirs.common].has_checkout():
+                return
+        self.folders.add(path)
 
     def add_session_folder(self, folder: Path) -> None:
         """Add the project an agent session ran in, when the walk did not find it."""
@@ -211,7 +248,7 @@ class _Search:
             if folder.is_relative_to(candidate):
                 if root is None or candidate.is_relative_to(root):
                     root = candidate
-        if root is None or self.is_excluded(folder) or not _is_dir(folder):
+        if root is None or self.is_excluded(folder) or not is_dir(folder):
             return
         if not SKIP_DIRS.isdisjoint(folder.relative_to(root).parts):
             return
@@ -235,6 +272,8 @@ class _Search:
         """Return the repositories that count as projects."""
         kept = {}
         for common, repository in self.repositories.items():
+            if not repository.has_checkout():
+                continue
             named = repository.main in self.extra
             for worktree in repository.worktrees:
                 if worktree in self.extra:
@@ -261,12 +300,10 @@ class _Search:
         for common, repository in self.kept_repositories().items():
             checkouts = []
             if repository.main is not None:
-                active = _git_activity(_main_git_dir(repository.main, common))
-                checkouts.append(Checkout(repository.main, True, active))
+                checkouts.append(_git_checkout(repository.main, True, common))
             for folder in sorted(repository.worktrees):
                 if folder != repository.main:
-                    active = _git_activity(repository.worktrees[folder])
-                    checkouts.append(Checkout(folder, False, active))
+                    checkouts.append(_git_checkout(folder, False, repository.worktrees[folder]))
             # A bare repository has no main checkout, so its first worktree stands for it.
             path = checkouts[0].path
             projects.append(
@@ -296,7 +333,7 @@ def _resolve(path: Path) -> Path | None:
         return None
 
 
-def _is_dir(path: Path) -> bool:
+def is_dir(path: Path) -> bool:
     """Like Path.is_dir, but a path that may not be looked at is not a folder."""
     try:
         return path.is_dir()
@@ -323,13 +360,34 @@ def _has_marker(entries: list[os.DirEntry]) -> bool:
     return False
 
 
-def _git_config(common: Path) -> configparser.ConfigParser:
-    """Read a repository's config file. An unreadable one counts as empty."""
+def _is_same(first: Path, second: Path) -> bool:
+    """Say whether two paths lead to one place, whatever links or letter case they use."""
+    try:
+        return os.path.samefile(first, second)
+    except (OSError, ValueError):
+        return False
+
+
+def _is_registered(folder: Path, own: Path, common: Path) -> bool:
+    """Say whether the repository at common has folder as a linked worktree.
+
+    A .git file can name any place, so the repository's own record must agree with it.
+    """
+    if not (common / "HEAD").is_file() or not (common / "objects").is_dir():
+        return False
+    if not _is_same(own.parent, common / "worktrees"):
+        return False
+    recorded = own / (own / "gitdir").read_text(encoding="utf-8").strip()
+    return recorded.name == ".git" and _is_same(recorded.parent, folder)
+
+
+def _git_config(file: Path) -> configparser.ConfigParser:
+    """Read a git configuration file. An unreadable one counts as empty."""
     parser = configparser.ConfigParser(
         strict=False, interpolation=None, allow_no_value=True, inline_comment_prefixes=("#", ";")
     )
     try:
-        lines = (common / "config").read_text(encoding="utf-8").splitlines()
+        lines = file.read_text(encoding="utf-8").splitlines()
         stripped = []
         for line in lines:
             # configparser would read git's indented lines as continuations.
@@ -340,30 +398,21 @@ def _git_config(common: Path) -> configparser.ConfigParser:
     return parser
 
 
-def _main_checkout(common: Path) -> Path | None:
-    """Find the main checkout of a repository reached through one of its worktrees."""
-    if common.name == ".git":
-        main = common.parent
-    else:
-        # A submodule records its working folder; a bare repository has none.
-        worktree = _git_config(common).get("core", "worktree", fallback=None)
-        if not worktree:
-            return None
-        main = _resolve(common / worktree)
-    if main is None or not _is_dir(main):
-        return None
-    return main
-
-
-def _main_git_dir(main: Path, common: Path) -> Path:
-    if _is_dir(main / ".git"):
-        return main / ".git"
-    return common
+def _is_bare(common: Path) -> bool:
+    # Git moves the setting to the second file when worktrees have settings of their own.
+    for name in ["config", "config.worktree"]:
+        parser = _git_config(common / name)
+        if parser.has_option("core", "bare"):
+            value = parser.get("core", "bare")
+            # A name without a value means true.
+            if value is None or value.lower() in ("true", "yes", "on", "1"):
+                return True
+    return False
 
 
 def _remote_hint(common: Path) -> str | None:
     """Return origin's address, or the first remote's, without any user name or password."""
-    parser = _git_config(common)
+    parser = _git_config(common / "config")
     url = parser.get('remote "origin"', "url", fallback=None)
     if not url:
         for section in parser.sections():
@@ -386,11 +435,13 @@ def _modified(path: Path) -> float:
         return 0.0
 
 
-def _git_activity(git_dir: Path) -> float:
-    newest = 0.0
-    for name in ["HEAD", "index", "logs/HEAD"]:
-        newest = max(newest, _modified(git_dir / name))
-    return newest
+def _git_checkout(folder: Path, is_main: bool, git_dir: Path) -> Checkout:
+    """Describe a checkout. Commits and branch changes are work.
+
+    A changed index is only activity, because git status alone can rewrite it.
+    """
+    work = max(_modified(git_dir / "HEAD"), _modified(git_dir / "logs" / "HEAD"))
+    return Checkout(folder, is_main, max(work, _modified(git_dir / "index")), work)
 
 
 def _folder_activity(folder: Path) -> float:

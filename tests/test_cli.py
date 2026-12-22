@@ -32,10 +32,18 @@ PROJECTS = {
             "path": "/p/app",
             "missing": False,
             "checkouts": 2,
-        }
+        },
+        {
+            "id": "2",
+            "name": "moved",
+            "kind": "folder",
+            "path": "/p/moved",
+            "missing": True,
+            "checkouts": 1,
+        },
     ]
 }
-SUMMARY = {"statements": [{"text": "All quiet", "fact_ids": ["a"]}], "error": None}
+SUMMARY = {"statements": [{"text": "All quiet", "fact_ids": ["a"]}], "facts": [], "error": None}
 
 
 class FakeDaemon:
@@ -43,6 +51,7 @@ class FakeDaemon:
 
     def __init__(self):
         self.requests = []
+        self.timeouts = {}
         self.before_answer = None
         self.answers = {
             "/status": VIEW,
@@ -57,6 +66,7 @@ class FakeDaemon:
         return self._answer("GET", path, None)
 
     def post(self, path, body=None, timeout=120):
+        self.timeouts[path] = timeout
         return self._answer("POST", path, body)
 
     def _answer(self, method, path, body):
@@ -189,12 +199,18 @@ def test_json_output_is_parseable(fake):
     fake.answers["/explain"] = client.RequestFailed("no codex")
     failed = shell("status", "--explain", "--json")
     assert failed.exit_code == 0
-    assert json.loads(failed.output)["explanation"] == {"statements": [], "error": "no codex"}
+    assert json.loads(failed.output)["explanation"] == {
+        "statements": [],
+        "facts": [],
+        "error": "no codex",
+    }
 
 
 def test_projects_are_listed_without_markup(fake):
     output = shell("projects").output
     assert "[red]app" in output and "/p/app" in output and "2" in output
+    for line in output.splitlines():
+        assert line.rstrip().endswith("(missing)") == ("/p/moved" in line)
 
 
 def test_projects_add_and_relink_send_absolute_paths(fake, tmp_path, monkeypatch):
@@ -206,6 +222,8 @@ def test_projects_add_and_relink_send_absolute_paths(fake, tmp_path, monkeypatch
         ("POST", "/projects", {"path": str(tmp_path.resolve() / "here")}),
         ("POST", "/projects/relink", {"name": "app", "path": str((home / "there").resolve())}),
     ]
+    # Both wait for a refresh.
+    assert fake.timeouts == {"/projects": 600, "/projects/relink": 600}
 
 
 @pytest.mark.parametrize(
@@ -282,7 +300,19 @@ def service_file():
     return paths.Path.home() / "Library" / "LaunchAgents" / "com.sanjay.retep.plist"
 
 
+def test_install_refuses_without_usable_settings(launchctl):
+    result = shell("daemon", "install", typed="y\n")
+    assert result.exit_code == 1
+    assert result.output.strip() == "Retep is not set up. Run `retep init` first."
+    paths.home()
+    config.file().write_text("roots = [")
+    result = shell("daemon", "install", typed="y\n")
+    assert result.exit_code == 1 and "config.toml cannot be read" in result.output
+    assert launchctl.verbs == [] and not service_file().exists()
+
+
 def test_install_prints_plist_and_needs_confirmation(launchctl):
+    config.save(config.suggested())
     for typed in ["n\n", ""]:
         result = shell("daemon", "install", typed=typed)
         assert result.exit_code == 0
@@ -297,6 +327,7 @@ def test_install_prints_plist_and_needs_confirmation(launchctl):
 
 
 def test_launchd_failure_is_one_line(launchctl):
+    config.save(config.suggested())
     launchctl.refuse = True
     result = shell("daemon", "install", typed="y\n")
     assert result.exit_code == 1
@@ -403,6 +434,7 @@ def test_shell_and_prompt_show_real_rendering(monkeypatch, capsys):
         active=[status.ProjectView("meshcam", "git", "/p/meshcam", now, [commit])],
         quiet=["cortex"],
         missing=[],
+        moved={},
         running=[],
         errors=[CollectorError("git", "p1", "timed out", now)],
         project_names={"p1": "meshcam", "p2": "cortex"},

@@ -1,6 +1,7 @@
 import json
 import os
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -201,47 +202,6 @@ def test_facts_and_names_are_redacted_again(fake):
     assert value["subject"] == "use " + key
 
 
-def test_only_the_fifteen_most_recently_active_projects_are_sent(fake):
-    facts = []
-    names = {}
-    for number in range(17):
-        project_id = f"p{number}"
-        names[project_id] = f"name{number}"
-        facts.append(fact(0, project_id, value={"subject": "s", "at": float(number)}))
-        facts.append(fact(0, project_id, kind="git.head", value={"branch": "main"}))
-    facts.append(fact(0, None, kind="session.recent", value={"at": 999.0}))
-    explain(facts, names)
-    sent = set()
-    for entry in sent_data(fake.seen()["stdin"]):
-        sent.add(entry["project"])
-    expected = set()
-    for number in range(2, 17):
-        expected.add(f"name{number}")
-    assert sent == expected
-
-
-def test_running_process_counts_as_current_activity(fake):
-    facts = []
-    for number in range(15):
-        facts.append(fact(0, f"p{number}", value={"subject": "s", "at": 500.0}))
-    running = Fact("process.running:busy:0", "busy", "processes", "process.running",
-                   {"name": "codex", "started_at": 1.0}, "ps", 1000.0)
-    facts.append(running)
-    explain(facts, {"busy": "busy"})
-    ids = []
-    for entry in sent_data(fake.seen()["stdin"]):
-        ids.append(entry["id"])
-    assert running.id in ids
-
-
-def test_citation_of_a_fact_that_was_not_sent_is_dropped(fake):
-    facts = []
-    for number in range(16):
-        facts.append(fact(0, f"p{number}", value={"subject": "s", "at": float(number)}))
-    fake.answer(report(("about the oldest", [facts[0].id])))
-    assert explain(facts, {}) == []
-
-
 def test_no_project_facts_means_no_model_call(fake):
     assert explain([]) == []
     assert not fake.record.exists()
@@ -336,3 +296,27 @@ def _is_gone(pid):
             return True
         time.sleep(0.05)
     return False
+
+
+def test_stop_kills_codex_and_its_children(fake):
+    fake.mode("hang")
+    reasoner = codex.CodexReasoner()
+    failures = []
+
+    def work():
+        try:
+            reasoner.explain([fact(0)], {"p1": "app"})
+        except ReasonerError as error:
+            failures.append(str(error))
+
+    thread = threading.Thread(target=work, daemon=True)
+    thread.start()
+    record = Path(str(fake.record) + ".child")
+    deadline = time.monotonic() + 10
+    while not (record.exists() and record.read_text()) and time.monotonic() < deadline:
+        time.sleep(0.02)
+    reasoner.stop()
+    thread.join(5)
+    assert not thread.is_alive()
+    assert failures == ["Codex exited with code -9."]
+    assert _is_gone(int(record.read_text()))

@@ -15,7 +15,7 @@ from rich.text import Text
 
 from retep import client, codex_cli, config, launchd, paths, render
 
-# Adding a project waits for a refresh, like status --refresh.
+# Adding or relinking a project waits for a refresh, like status --refresh.
 REFRESH_TIMEOUT = 600
 NO_DAEMON = "Retep's daemon is not answering. Start it with: retep daemon run"
 
@@ -97,7 +97,7 @@ def _explanation(daemon_client) -> dict:
         message = str(error) or "the daemon did not answer"
     except client.RequestFailed as error:
         message = str(error)
-    return {"statements": [], "error": message}
+    return {"statements": [], "facts": [], "error": message}
 
 
 def run_init(args: list[str], as_json: bool) -> int:
@@ -146,7 +146,7 @@ def run_projects(args: list[str], as_json: bool) -> int:
         answer = client.Client().post("/projects", body, timeout=REFRESH_TIMEOUT)
     elif args[0] == "relink" and len(args) == 3:
         body = {"name": args[1], "path": _absolute(args[2])}
-        answer = client.Client().post("/projects/relink", body)
+        answer = client.Client().post("/projects/relink", body, timeout=REFRESH_TIMEOUT)
     else:
         raise UsageError("projects [add <path> | relink <name> <path>] [--json]")
     if as_json:
@@ -245,6 +245,10 @@ def run_daemon(args: list[str], as_json: bool) -> int:
                     _complain(str(error.code))
                     return 1
         elif action == "install":
+            # Without settings the daemon exits, and launchd would start it again forever.
+            if config.load() is None:
+                _complain("Retep is not set up. Run `retep init` first.")
+                return 1
             out = sys.stderr if as_json else sys.stdout
 
             def agree(definition: str) -> bool:

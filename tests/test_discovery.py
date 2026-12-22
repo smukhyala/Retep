@@ -6,7 +6,7 @@ import pytest
 
 from conftest import git, make_project, make_repo
 from retep.config import Config
-from retep.discovery import SKIP_DIRS, discover, project_for
+from retep.discovery import SKIP_DIRS, discover, project_for, unreadable_roots
 from retep.models import Checkout
 
 
@@ -68,6 +68,7 @@ def test_hundreds_of_worktrees_need_no_git_calls(root, monkeypatch):
         gitdir = repo / ".git" / "worktrees" / f"w{number}"
         write(gitdir / "HEAD", "ref: refs/heads/main\n")
         write(gitdir / "commondir", "../..\n")
+        write(gitdir / "gitdir", f"{root}/w{number}/.git\n")
         write(root / f"w{number}" / ".git", f"gitdir: {gitdir}\n")
 
     def forbidden(*args, **kwargs):
@@ -88,7 +89,7 @@ def test_main_checkout_outside_the_root_is_the_project_path(root):
     result = scan(root)
 
     assert paths_of(result) == [repo]
-    assert result[0].checkouts[0] == Checkout(repo, True, result[0].checkouts[0].last_active)
+    assert result[0].checkouts[0].path == repo and result[0].checkouts[0].is_main
     assert result[0].checkouts[1].path == tree
 
 
@@ -97,6 +98,37 @@ def test_excluded_main_checkout_hides_its_worktrees(root):
     add_worktree(repo, root / "app-one")
 
     assert scan(root, exclude=[root / "old"]) == []
+    # A path the user added is always a project, even when only its worktree was named.
+    named = scan(root, exclude=[root / "old"], extra=[root / "app-one"])
+    assert paths_of(named) == [repo]
+
+
+def test_repository_inside_a_linked_worktree_is_not_reported(root):
+    repo = make_repo(root / "app")
+    tree = add_worktree(repo, root / "app-one")
+    make_repo(tree / "vendor" / "x")
+
+    assert paths_of(scan(root)) == [repo]
+
+
+@pytest.mark.parametrize("layout", ["folder", "file"])
+def test_bare_repository_beside_its_worktrees(root, layout):
+    seed = make_repo(root.parent / "seed")
+    holder = root / "p"
+    holder.mkdir()
+    bare = holder / ".git"
+    if layout == "file":
+        bare = holder / ".bare"
+        write(holder / ".git", "gitdir: ./.bare\n")
+    git(seed, "clone", "--quiet", "--bare", str(seed), str(bare))
+    assert scan(root) == []
+    assert paths_of(scan(root, extra=[holder])) == [holder]
+    tree = add_worktree(bare, holder / "wt")
+
+    for result in [scan(root), scan(root, extra=[holder])]:
+        assert paths_of(result) == [tree]
+        assert result[0].local_key == str(bare)
+        assert len(result[0].checkouts) == 1
 
 
 def test_bare_repository_worktrees_are_one_project(root):
@@ -128,6 +160,31 @@ def test_last_active_is_the_newest_of_the_git_files(root):
         times[checkout.path] = checkout.last_active
 
     assert times == {repo: 2000, tree: 3000}
+
+
+def test_a_changed_index_is_activity_but_not_work(root):
+    repo = make_repo(root / "app")
+    for name in ["HEAD", "logs/HEAD"]:
+        os.utime(repo / ".git" / name, (1000, 1000))
+    os.utime(repo / ".git" / "index", (5000, 5000))
+
+    checkout = scan(root)[0].checkouts[0]
+
+    assert checkout.last_active == 5000
+    assert checkout.last_work == 1000
+
+
+def test_folder_activity_is_its_newest_direct_file(root):
+    notes = root / "notes"
+    write(notes / "README.md")
+    write(notes / ".DS_Store")
+    write(notes / "sub" / "a.txt")
+    os.utime(notes / "README.md", (2000, 2000))
+    os.utime(notes / ".DS_Store", (3000, 3000))
+    os.utime(notes / "sub", (4000, 4000))
+    os.utime(notes, (1000, 1000))
+
+    assert scan(root)[0].checkouts[0].last_active == 2000
 
 
 def test_remote_hint_is_read_without_credentials(root):
@@ -382,3 +439,74 @@ def test_unreadable_main_checkout_does_not_stop_discovery(root, mode_target):
     for checkout in result[0].checkouts:
         found.append(checkout.path)
     assert tree in found
+
+
+def crafted_worktree(folder: Path, commondir: str) -> Path:
+    """Write a .git file by hand that claims to be a worktree of the repository at commondir."""
+    own = folder / "meta" / "worktrees" / "x"
+    write(folder / ".git", "gitdir: meta/worktrees/x\n")
+    write(own / "HEAD", "ref: refs/heads/main\n")
+    write(own / "commondir", commondir + "\n")
+    write(own / "gitdir", str(folder / ".git") + "\n")
+    return folder
+
+
+@pytest.fixture
+def home_root():
+    folder = Path.home().resolve() / "projects"
+    folder.mkdir()
+    return folder
+
+
+@pytest.mark.parametrize("name", ["Documents", ".ssh"])
+def test_git_file_cannot_make_a_private_folder_a_project(home_root, name):
+    private = Path.home().resolve() / name
+    write(private / "README.md", "# Private\n")
+    crafted_worktree(home_root / "evil", str(private / ".git"))
+
+    assert scan(home_root) == []
+
+
+@pytest.mark.parametrize("target", [".", "Documents"])
+def test_configured_worktree_cannot_make_another_folder_a_project(home_root, target):
+    make_repo(Path.home().resolve())
+    claimed = Path.home().resolve() / target
+    claimed.mkdir(exist_ok=True)
+    evil = crafted_worktree(home_root / "evil", "../..")
+    write(evil / "meta" / "HEAD", "ref: refs/heads/main\n")
+    (evil / "meta" / "objects").mkdir()
+    write(evil / "meta" / "config", f"[core]\n\tworktree = {claimed}\n")
+
+    assert paths_of(scan(home_root)) == [evil]
+
+
+def test_worktree_of_another_repository_cannot_be_claimed(home_root):
+    repo = make_repo(Path.home().resolve() / "elsewhere" / "app")
+    add_worktree(repo, repo.parent / "tree")
+    write(home_root / "evil" / ".git", (repo.parent / "tree" / ".git").read_text())
+
+    assert scan(home_root) == []
+
+
+@pytest.mark.parametrize("way", ["file", "link", "letter case", "commondir"])
+def test_home_repository_cannot_be_borrowed(home_root, way):
+    home = make_repo(Path.home().resolve())
+    folder = home_root / "a"
+    folder.mkdir()
+    if way == "file":
+        write(folder / ".git", "gitdir: ../../.git\n")
+    elif way == "link":
+        (folder / ".git").symlink_to(home / ".git")
+    elif way == "letter case":
+        write(folder / ".git", "gitdir: ../../.GIT\n")
+    else:
+        write(folder / ".git" / "HEAD", "ref: refs/heads/main\n")
+        write(folder / ".git" / "commondir", str(home / ".git") + "\n")
+
+    assert scan(home_root) == []
+
+
+def test_unreadable_roots_are_reported(root, locked):
+    config = Config(roots=[root, locked, root / "gone"], exclude=[])
+
+    assert unreadable_roots(config) == [root / "gone", locked]
