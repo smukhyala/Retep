@@ -19,6 +19,8 @@ and writes these:
     setup.log      all output of the setup command
     output.jsonl   the agent's stdout
     errors.log     the agent's stderr
+    descendants.json    [ProcessRecord]: the running program and what it started, brought up to
+                    date every CHECK_SECONDS, for processes.stop_leftovers
     result.json    {"stage": "setup" | "agent", "exit_code": int | null, "stopped": bool,
                     "error": str | null, "finished_at": float}    written once, in one step
 
@@ -27,7 +29,7 @@ running now, so in the setup stage it is the setup command. SIGTERM stops the at
 
 The supervisor may be killed at any moment. A program therefore records itself in process.json
 before it begins, so that whoever finds the supervisor dead can stop what it left behind.
-What a program leaves running in its group is ended with it.
+What a program leaves running, in its own session or another, is ended with it.
 """
 
 import json
@@ -44,6 +46,8 @@ from retep import processes
 # Shorter than the default of processes.stop_tree, which may be waiting for the supervisor.
 GRACE_SECONDS = 3
 SIGNALS = {signal.SIGTERM, signal.SIGCHLD}
+# How often to look through all processes and save which ones belong to the program.
+CHECK_SECONDS = 2
 
 
 @dataclass
@@ -62,8 +66,8 @@ def run(attempt_folder: Path) -> None:
 
     It needs a process of its own, because it changes how signals are handled.
     """
-    # Signals stay blocked for good and are collected in _wait, so that a stop at any
-    # moment is kept until then. Without a handler the system would drop SIGCHLD.
+    # Signals stay blocked for good, so that a stop at any moment stays pending until
+    # _stop_requested sees it.
     signal.signal(signal.SIGCHLD, _do_nothing)
     signal.pthread_sigmask(signal.SIG_BLOCK, SIGNALS)
 
@@ -103,10 +107,17 @@ def _run_program(attempt_folder: Path, launch: dict, result: Result) -> None:
         result.error = f"The {result.stage} command could not start: {error}"
         return
     record = processes.identify(process.pid)
+    family = processes.Family([record], tuple(SIGNALS))
     try:
-        result.stopped = _wait(process.pid)
+        try:
+            result.stopped = _wait(process.pid, family, attempt_folder)
+        finally:
+            is_gone = family.stop(GRACE_SECONDS)
+            _save(family, attempt_folder)
     finally:
-        processes.stop_tree(record, GRACE_SECONDS)
+        family.close()
+    if not is_gone:
+        result.error = f"Not everything the {result.stage} command started could be stopped."
     try:
         result.exit_code = process.wait(1)
     except subprocess.TimeoutExpired:
@@ -157,14 +168,26 @@ def _start(attempt_folder: Path, launch: dict, stage: str) -> subprocess.Popen:
         )
 
 
-def _wait(pid: int) -> bool:
+def _wait(pid: int, family: processes.Family, attempt_folder: Path) -> bool:
     """Wait until a program ends or a stop is requested. Return whether it was a stop."""
+    next_check = time.monotonic() + CHECK_SECONDS
     while True:
         # WNOWAIT keeps the ended program's ID reserved while its group is being stopped.
-        if os.waitid(os.P_PID, pid, os.WEXITED | os.WNOHANG | os.WNOWAIT) is not None:
+        has_ended = os.waitid(os.P_PID, pid, os.WEXITED | os.WNOHANG | os.WNOWAIT) is not None
+        if has_ended or _stop_requested():
             return _stop_requested()
-        if signal.sigwait(SIGNALS) == signal.SIGTERM:
-            return True
+        family.follow(max(0, next_check - time.monotonic()))
+        if time.monotonic() >= next_check:
+            family.refresh()
+            _save(family, attempt_folder)
+            next_check = time.monotonic() + CHECK_SECONDS
+
+
+def _save(family: processes.Family, attempt_folder: Path) -> None:
+    records = []
+    for record in family.known.values():
+        records.append(asdict(record))
+    processes.write_json(attempt_folder / processes.DESCENDANTS_FILE, records)
 
 
 def _stop_requested() -> bool:

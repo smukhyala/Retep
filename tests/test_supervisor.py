@@ -12,7 +12,13 @@ import pytest
 
 from retep import processes
 from retep.agents.base import LaunchRequest
-from retep.processes import ProcessRecord, is_alive, start_supervisor, stop_tree
+from retep.processes import (
+    ProcessRecord,
+    is_alive,
+    start_supervisor,
+    stop_leftovers,
+    stop_tree,
+)
 
 SECONDS = 20
 
@@ -202,6 +208,83 @@ def test_child_in_its_own_session_is_stopped_too(attempt):
     os.kill(supervisor.pid, signal.SIGTERM)
     assert attempt.result()["stopped"] is True
     assert not is_alive(child)
+
+
+# An agent whose shell command leaves a writer in the workspace and ends.
+WRITER = "(while :; do date >> written; sleep 0.1; done) > /dev/null 2>&1 & echo $!"
+LEAVES_WRITER = f"""
+import subprocess, sys, time
+command = ["/bin/sh", "-c", {WRITER!r}]
+if sys.argv[1] == "agent-group":
+    subprocess.run(command)
+if sys.argv[1] == "own-group":
+    subprocess.run(command, process_group=0)
+if sys.argv[1] == "own-session":
+    subprocess.run(command, start_new_session=True)
+if sys.argv[1] == "nested-session":
+    code = "import subprocess; subprocess.run(" + repr(command) + ", start_new_session=True)"
+    subprocess.run([sys.executable, "-c", code], start_new_session=True)
+if sys.argv[2] == "stay":
+    time.sleep(60)
+"""
+PLACES = ["agent-group", "own-group", "own-session", "nested-session"]
+
+
+def start_with_writer(attempt, place, then):
+    """Start an attempt whose agent leaves a writer. Return the supervisor and the writer's ID."""
+    attempt.prepare(command=[sys.executable, "-c", LEAVES_WRITER, place, then])
+    supervisor = attempt.start()
+    output = attempt.folder / "output.jsonl"
+    wait_until(lambda: output.exists() and output.read_text().endswith("\n"))
+    pid = int(output.read_text())
+    try:
+        attempt.records.append(processes.identify(pid))
+    except psutil.NoSuchProcess:
+        pass
+    return supervisor, pid
+
+
+def assert_nothing_writes(attempt, pid):
+    assert not psutil.pid_exists(pid)
+    written = attempt.workspace / "written"
+    size = written.stat().st_size if written.exists() else 0
+    time.sleep(0.4)
+    assert (written.stat().st_size if written.exists() else 0) == size
+
+
+@pytest.mark.parametrize("place", PLACES)
+def test_writer_left_by_an_ended_shell_is_stopped_with_the_agent(attempt, place):
+    supervisor, writer = start_with_writer(attempt, place, "stay")
+    wait_until((attempt.workspace / "written").exists)
+    stop_tree(supervisor)
+    result = json.loads((attempt.folder / "result.json").read_text())
+    assert (result["stopped"], result["error"]) == (True, None)
+    assert_nothing_writes(attempt, writer)
+
+
+@pytest.mark.parametrize("place", PLACES)
+def test_writer_left_by_an_ended_shell_is_gone_when_the_agent_ends(attempt, place):
+    _, writer = start_with_writer(attempt, place, "end")
+    result = attempt.result()
+    assert (result["exit_code"], result["stopped"], result["error"]) == (0, False, None)
+    assert_nothing_writes(attempt, writer)
+
+
+def test_killed_supervisor_leaves_a_record_of_a_writer_in_its_own_session(attempt):
+    supervisor, writer = start_with_writer(attempt, "own-session", "stay")
+    file = attempt.folder / processes.DESCENDANTS_FILE
+    record = processes.identify(writer)
+    wait_until(lambda: file.exists() and vars(record) in json.loads(file.read_text()))
+    os.kill(supervisor.pid, signal.SIGKILL)
+    wait_until(lambda: not is_alive(supervisor))
+    stop_tree(attempt.process()["agent"])
+    assert is_alive(record)
+    stop_leftovers(attempt.folder)
+    assert_nothing_writes(attempt, writer)
+
+
+def test_no_leftovers_without_a_record_of_them(attempt):
+    stop_leftovers(attempt.folder)
 
 
 def test_terminate_right_after_the_start_is_recorded(attempt):

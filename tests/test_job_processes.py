@@ -154,6 +154,43 @@ def test_stop_tree_ends_the_group_of_an_ended_process(start, child_of, tmp_path)
     assert not is_alive(child)
 
 
+@pytest.mark.parametrize("ending", ["stay", "end"])
+def test_stop_tree_ends_the_session_when_a_group_leader_is_gone(start, child_of, tmp_path, ending):
+    code = f"""
+import subprocess, sys, time
+command = [sys.executable, "-c", {PARENT!r}, sys.argv[1], "same-session", "end"]
+subprocess.run(command, process_group=0)
+if sys.argv[2] == "stay":
+    time.sleep({LIFETIME})
+"""
+    process = start(code, tmp_path / "child", ending)
+    record = identify(process.pid)
+    child = child_of()
+    if ending == "end":
+        process.wait(10)
+    else:
+        leader = os.getpgid(child.pid)
+        while psutil.pid_exists(leader):
+            time.sleep(0.02)
+    assert os.getpgid(child.pid) != process.pid
+    stop_tree(record)
+    assert not is_alive(child)
+    process.wait(10)
+
+
+def test_family_forgets_what_is_gone(start):
+    process = start(SLEEP)
+    family = processes.Family([identify(process.pid)])
+    try:
+        assert list(family.known) == [process.pid]
+        process.kill()
+        process.wait(10)
+        family.refresh()
+        assert family.known == {}
+    finally:
+        family.close()
+
+
 def test_stop_tree_spares_the_group_a_process_only_belongs_to(start):
     bystander = start(SLEEP)
     member = subprocess.Popen([sys.executable, "-c", SLEEP], process_group=0)
