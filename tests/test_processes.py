@@ -222,7 +222,8 @@ def test_a_real_retep_script_is_recognised(tmp_path, monkeypatch):
 def test_job_processes_are_not_listed_twice(tmp_path, monkeypatch):
     # A folder project's job runs in the project itself, under a supervisor that
     # is no longer a child of the daemon once the daemon has restarted.
-    command = ["/x/python3", "-m", "retep.supervisor", "/r/jobs/7f3a01/attempts/1"]
+    # The command is the one start_supervisor in retep.processes runs.
+    command = ["/x/python3", "-P", "-m", "retep.supervisor", "/r/jobs/7f3a01/attempts/1"]
     build = FakeProcess(23, "node", 0.0, tmp_path)
     agent = FakeProcess(22, "codex", 0.0, tmp_path, children=[build])
     supervisor = FakeProcess(21, "Python", 0.0, tmp_path, command=command, children=[agent])
@@ -256,3 +257,18 @@ def test_processes_in_a_job_worktree_are_not_listed(tmp_path, monkeypatch):
     facts = collect_from(monkeypatch, fakes, [project], 1000.0)
 
     assert pids_of(facts) == [12]
+
+
+def test_only_the_interpreter_running_the_supervisor_marks_a_job(tmp_path, monkeypatch):
+    plain = ["/x/python3", "-m", "retep.supervisor", "/r/attempts/1"]
+    script = ["/x/python3", "train.py", "-m", "retep.supervisor"]
+    other = ["/x/python3", "-P", "-m", "http.server"]
+    fakes = [
+        FakeProcess(31, "python3.13", 0.0, tmp_path, command=plain),
+        FakeProcess(32, "python3.13", 0.0, tmp_path, command=script),
+        FakeProcess(33, "python3.13", 0.0, tmp_path, command=other),
+    ]
+
+    facts = collect_from(monkeypatch, fakes, [make_project(tmp_path)], 1000.0)
+
+    assert pids_of(facts) == [32, 33]

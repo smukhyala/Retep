@@ -108,8 +108,7 @@ def _job_pids(running: list[psutil.Process]) -> set[int]:
         try:
             if not process.name().lower().startswith("python"):
                 continue
-            # Compared here and not kept.
-            if process.cmdline()[1:3] != ["-m", SUPERVISOR_MODULE]:
+            if not _runs_supervisor(process):
                 continue
             pids.add(process.pid)
             for child in process.children(recursive=True):
@@ -117,6 +116,22 @@ def _job_pids(running: list[psutil.Process]) -> set[int]:
         except (psutil.Error, OSError):
             continue
     return pids
+
+
+def _runs_supervisor(process: psutil.Process) -> bool:
+    """Say whether an interpreter was started with `-m` and the supervisor's module.
+
+    Flags may come first, as in `python -P -m retep.supervisor`. The arguments are
+    compared here and not kept.
+    """
+    command = process.cmdline()
+    for index in range(1, len(command) - 1):
+        if command[index] == "-m":
+            return command[index + 1] == SUPERVISOR_MODULE
+        # A script's name: what follows belongs to the script, not the interpreter.
+        if not command[index].startswith("-"):
+            return False
+    return False
 
 
 def _agent_for(name: str) -> str | None:
