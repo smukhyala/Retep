@@ -1,0 +1,67 @@
+import time
+
+import pytest
+from conftest import git, make_repo
+
+from retep.gitio import GitError, run_git
+
+
+def fake_git(tmp_path, monkeypatch, script):
+    folder = tmp_path / "bin"
+    folder.mkdir()
+    program = folder / "git"
+    program.write_text("#!/bin/sh\n" + script + "\n")
+    program.chmod(0o755)
+    monkeypatch.setenv("PATH", str(folder) + ":/usr/bin:/bin")
+
+
+def test_returns_output_unchanged(tmp_path):
+    repo = make_repo(tmp_path / "app")
+    (repo / "README.md").write_text("changed\n")
+    assert run_git(repo, ["status", "--porcelain"]) == " M README.md\n"
+
+
+def test_failure_raises_git_error(tmp_path):
+    with pytest.raises(GitError, match="not a git repository"):
+        run_git(tmp_path, ["status"])
+
+
+def test_missing_folder_raises_git_error(tmp_path):
+    with pytest.raises(GitError):
+        run_git(tmp_path / "gone", ["status"])
+
+
+def test_missing_git_raises_git_error(tmp_path, monkeypatch):
+    monkeypatch.setenv("PATH", str(tmp_path))
+    with pytest.raises(GitError):
+        run_git(tmp_path, ["status"])
+
+
+def test_timeout_raises_git_error(tmp_path, monkeypatch):
+    fake_git(tmp_path, monkeypatch, "exec sleep 30")
+    started = time.monotonic()
+    with pytest.raises(GitError, match="timed out"):
+        run_git(tmp_path, ["status"], timeout=0.3)
+    assert time.monotonic() - started < 5
+
+
+def test_environment_forbids_locks_and_prompts(tmp_path, monkeypatch):
+    monkeypatch.setenv("GIT_DIR", "/somewhere/else")
+    fake_git(tmp_path, monkeypatch, 'echo "$GIT_OPTIONAL_LOCKS $GIT_TERMINAL_PROMPT [$GIT_DIR]"')
+    assert run_git(tmp_path, ["status"]) == "0 0 []\n"
+
+
+def test_project_configuration_cannot_run_a_program(tmp_path):
+    repo = make_repo(tmp_path / "app")
+    marker = tmp_path / "ran"
+    hook = tmp_path / "hook"
+    hook.write_text("#!/bin/sh\ntouch " + str(marker) + "\n")
+    hook.chmod(0o755)
+    git(repo, "config", "core.fsmonitor", str(hook))
+    run_git(repo, ["status", "--porcelain"])
+    assert not marker.exists()
+
+
+def test_undecodable_output_is_tolerated(tmp_path, monkeypatch):
+    fake_git(tmp_path, monkeypatch, "printf 'a\\377b'")
+    assert run_git(tmp_path, ["log"]) == "a\ufffdb"

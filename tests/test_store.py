@@ -1,0 +1,205 @@
+import threading
+from pathlib import Path
+
+import pytest
+
+from retep import paths
+from retep.models import Checkout, Fact, FoundProject
+from retep.store import Store
+
+
+def found(path: str, kind: str = "git", remote: str | None = None) -> FoundProject:
+    local_key = path
+    if kind == "git":
+        local_key = path + "/.git"
+    checkout = Checkout(path=Path(path), is_main=True, last_active=5.0)
+    return FoundProject(local_key, kind, Path(path), remote, [checkout])
+
+
+def make_fact(
+    project_id: str | None, number: int = 0, kind: str = "git.head", collector: str = "git"
+) -> Fact:
+    fact_id = kind + ":" + str(project_id) + ":" + str(number)
+    return Fact(fact_id, project_id, collector, kind, {"branch": "main"}, "git status", 10.0)
+
+
+def names(store: Store) -> set[str]:
+    result = set()
+    for project in store.projects():
+        result.add(project.name)
+    return result
+
+
+def test_project_keeps_id_across_syncs(store):
+    first = store.sync_projects([found("/p/app")])[0]
+    again = store.sync_projects([found("/p/app")])[0]
+    assert first.id == again.id
+    assert len(first.id) == 12
+    int(first.id, 16)
+
+
+def test_sync_updates_details_and_checkouts(store):
+    store.sync_projects([found("/p/app")])
+    changed = found("/p/app", remote="git@example.com:me/app.git")
+    changed.checkouts.append(Checkout(Path("/w/app-1"), False, 9.0))
+    project = store.sync_projects([changed])[0]
+    assert project.remote_hint == "git@example.com:me/app.git"
+    assert project.checkouts == changed.checkouts
+
+
+def test_vanished_project_is_marked_missing_not_deleted(store):
+    store.sync_projects([found("/p/app")])
+    assert store.sync_projects([]) == []
+    assert store.projects()[0].missing is True
+
+
+def test_returned_project_is_no_longer_missing(store):
+    first = store.sync_projects([found("/p/app")])[0]
+    store.sync_projects([])
+    store.sync_projects([found("/p/app")])
+    assert store.projects()[0].missing is False
+    assert store.projects()[0].id == first.id
+
+
+def test_folder_that_becomes_a_repository_keeps_its_id(store):
+    first = store.sync_projects([found("/p/app", kind="folder")])[0]
+    after = store.sync_projects([found("/p/app")])
+    assert len(store.projects()) == 1
+    assert after[0].id == first.id
+    assert after[0].kind == "git"
+
+
+def test_relink_keeps_id_and_removes_the_new_duplicate(store):
+    original = store.sync_projects([found("/p/app")])[0]
+    duplicate = store.sync_projects([found("/q/app")])[0]
+    store.replace_facts("git", duplicate.id, [make_fact(duplicate.id)], None)
+    assert names(store) == {"p/app", "q/app"}
+
+    relinked = store.relink("p/app", Path("/q/app"))
+
+    assert store.projects() == [relinked]
+    assert relinked.id == original.id
+    assert relinked.path == Path("/q/app")
+    assert relinked.missing is False
+    assert relinked.name == "app"
+    assert store.facts() == []
+    assert store.sync_projects([found("/q/app")])[0].id == original.id
+
+
+def test_relink_refuses_unknown_names_and_places(store):
+    store.sync_projects([found("/p/app")])
+    store.sync_projects([])
+    with pytest.raises(ValueError):
+        store.relink("nope", Path("/q/app"))
+    with pytest.raises(ValueError):
+        store.relink("app", Path("/q/app"))
+
+
+def test_relink_refuses_to_merge_two_present_projects(store):
+    store.sync_projects([found("/p/app"), found("/q/app")])
+    with pytest.raises(ValueError):
+        store.relink("p/app", Path("/q/app"))
+    assert len(store.projects()) == 2
+
+
+def test_same_folder_names_get_distinct_names(store):
+    store.sync_projects([found("/x/one/app"), found("/x/two/app"), found("/x/solo")])
+    assert names(store) == {"one/app", "two/app", "solo"}
+
+
+def test_same_parent_names_use_more_of_the_path(store):
+    store.sync_projects([found("/x/src/app"), found("/y/src/app")])
+    assert names(store) == {"x/src/app", "y/src/app"}
+
+
+def test_two_clones_of_one_remote_stay_separate(store):
+    remote = "git@example.com:me/app.git"
+    synced = store.sync_projects([found("/a/app", remote=remote), found("/b/app", remote=remote)])
+    assert synced[0].id != synced[1].id
+
+
+def test_failed_collection_keeps_old_facts_and_records_error(store):
+    pid = store.sync_projects([found("/p/app")])[0].id
+    fact = make_fact(pid)
+    store.replace_facts("git", pid, [fact], None)
+    store.replace_facts("git", pid, [], "timed out")
+    assert store.facts() == [fact]
+    assert len(store.errors()) == 1
+    assert store.errors()[0].message == "timed out"
+    assert store.errors()[0].project_id == pid
+
+
+def test_later_success_replaces_facts_and_clears_error(store):
+    pid = store.sync_projects([found("/p/app")])[0].id
+    store.replace_facts("git", pid, [make_fact(pid, 0), make_fact(pid, 1)], None)
+    store.replace_facts("git", pid, [], "timed out")
+    store.replace_facts("git", pid, [make_fact(pid, 0)], None)
+    assert store.facts() == [make_fact(pid, 0)]
+    assert store.errors() == []
+
+
+def test_replacing_one_project_leaves_the_others(store):
+    synced = store.sync_projects([found("/p/a"), found("/p/b")])
+    for project in synced:
+        store.replace_facts("git", project.id, [make_fact(project.id)], None)
+    store.replace_facts("git", synced[0].id, [], None)
+    assert store.facts() == [make_fact(synced[1].id)]
+
+
+def test_machine_facts_about_a_project_are_replaced_as_one_set(store):
+    pid = store.sync_projects([found("/p/app")])[0].id
+    session = make_fact(pid, kind="session.recent", collector="sessions")
+    loose = make_fact(None, kind="session.recent", collector="sessions")
+    store.replace_facts("sessions", None, [session, loose], None)
+    assert store.facts() == [session, loose]
+    store.replace_facts("sessions", None, [loose], None)
+    assert store.facts() == [loose]
+
+
+def test_errors_of_missing_projects_are_dropped(store):
+    pid = store.sync_projects([found("/p/app")])[0].id
+    store.replace_facts("git", pid, [], "timed out")
+    store.sync_projects([])
+    assert store.errors() == []
+
+
+def test_refreshed_at(store):
+    assert store.refreshed_at() is None
+    store.set_refreshed(12.5)
+    store.set_refreshed(13.5)
+    assert store.refreshed_at() == 13.5
+
+
+def test_data_survives_reopening(retep_home):
+    first = Store(paths.db_path())
+    pid = first.sync_projects([found("/p/app")])[0].id
+    first.close()
+    second = Store(paths.db_path())
+    assert second.projects()[0].id == pid
+    second.close()
+
+
+def test_store_works_from_many_threads(store):
+    synced = []
+    for number in range(8):
+        synced.append(found("/p/app" + str(number)))
+    projects = store.sync_projects(synced)
+    failures = []
+
+    def work(project_id):
+        try:
+            for _ in range(20):
+                store.replace_facts("git", project_id, [make_fact(project_id)], None)
+                store.facts()
+        except Exception as error:
+            failures.append(error)
+
+    threads = []
+    for project in projects:
+        thread = threading.Thread(target=work, args=(project.id,))
+        thread.start()
+        threads.append(thread)
+    for thread in threads:
+        thread.join()
+    assert failures == []
+    assert len(store.facts()) == 8
