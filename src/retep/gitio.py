@@ -1,0 +1,122 @@
+"""The only place that runs git."""
+
+import os
+import subprocess
+import time
+from pathlib import Path
+
+from retep.redact import redact
+
+# These would make git look at a repository other than the one at the given path.
+REPOSITORY_VARIABLES = ["GIT_COMMON_DIR", "GIT_DIR", "GIT_INDEX_FILE", "GIT_WORK_TREE"]
+
+
+class GitError(Exception):
+    """A git command failed or timed out. The message is one line, fit to show."""
+
+
+def run_git(path: Path, args: list[str], timeout: float = 10) -> str:
+    """Run a read-only git command in path and return its output unchanged."""
+    deadline = time.monotonic() + timeout
+    settings = {}
+    if args[0] == "status":
+        settings = _without_filters(path, timeout)
+    remaining = max(0.01, deadline - time.monotonic())
+    result = _run(path, args, remaining, settings, "replace")
+    if result.returncode != 0:
+        raise _failure(args[0], result)
+    return result.stdout
+
+
+def ignored(path: Path, names: list[str], timeout: float = 10) -> set[str]:
+    """Return which of names, relative to the checkout at path, its repository ignores."""
+    lines = []
+    for name in names:
+        # Without "./", git would read a name that starts with ":" as a pattern.
+        lines.append(f"./{name}\0")
+    # A damaged repository must not make git ask the one around it.
+    settings = {"GIT_CEILING_DIRECTORIES": str(path.parent)}
+    args = ["check-ignore", "--stdin", "-z"]
+    result = _run(path, args, timeout, settings, "surrogateescape", "".join(lines))
+    # Exit code 1 means that nothing is ignored.
+    if result.returncode not in (0, 1):
+        raise _failure("check-ignore", result)
+    found = set()
+    for line in result.stdout.split("\0"):
+        if line:
+            found.add(line.removeprefix("./"))
+    return found
+
+
+def _without_filters(path: Path, timeout: float) -> dict[str, str]:
+    """Return environment variables that switch off every filter the repository can use.
+
+    To compare a changed file, git status runs the clean and process commands named in
+    the configuration, which a repository brings with it.
+    """
+    # surrogateescape keeps undecodable names exact, so they too are switched off.
+    args = ["config", "--name-only", "-z", "--get-regexp", r"^filter\."]
+    result = _run(path, args, timeout, {}, "surrogateescape")
+    # Exit code 1 means that no filter is configured.
+    if result.returncode not in (0, 1):
+        raise _failure("config", result)
+    names = []
+    for key in result.stdout.split("\0"):
+        if key.startswith("filter."):
+            name = key.removeprefix("filter.").rpartition(".")[0]
+            if name and name not in names:
+                names.append(name)
+    # Variables, because git splits a "-c" argument at the first "=", also inside a name.
+    settings = {}
+    number = 0
+    for name in names:
+        for key, value in [("clean", ""), ("process", ""), ("required", "false")]:
+            settings[f"GIT_CONFIG_KEY_{number}"] = f"filter.{name}.{key}"
+            settings[f"GIT_CONFIG_VALUE_{number}"] = value
+            number += 1
+    settings["GIT_CONFIG_COUNT"] = str(number)
+    return settings
+
+
+def _run(
+    path: Path,
+    args: list[str],
+    timeout: float,
+    settings: dict[str, str],
+    errors: str,
+    given: str = "",
+) -> subprocess.CompletedProcess:
+    # A repository's own configuration can name a program for git to run as fsmonitor.
+    command = ["git", "-c", "core.fsmonitor=false", "-C", str(path)]
+    command.extend(args)
+    environment = dict(os.environ)
+    for name in REPOSITORY_VARIABLES:
+        environment.pop(name, None)
+    environment.update(settings)
+    environment["GIT_OPTIONAL_LOCKS"] = "0"
+    environment["GIT_TERMINAL_PROMPT"] = "0"
+    # A partial clone would otherwise fetch what it lacks, writing into the project.
+    environment["GIT_NO_LAZY_FETCH"] = "1"
+    environment["LC_ALL"] = "C"
+    try:
+        return subprocess.run(
+            command,
+            env=environment,
+            input=given,
+            capture_output=True,
+            encoding="utf-8",
+            errors=errors,
+            timeout=timeout,
+        )
+    except subprocess.TimeoutExpired as error:
+        raise GitError(f"git {args[0]} timed out after {timeout:.2g} s") from error
+    except OSError as error:
+        raise GitError(f"git could not be started: {error}") from error
+
+
+def _failure(name: str, result: subprocess.CompletedProcess) -> GitError:
+    lines = result.stderr.strip().splitlines()
+    reason = f"exit code {result.returncode}"
+    if lines:
+        reason = redact(lines[0])
+    return GitError(f"git {name} failed: {reason}")

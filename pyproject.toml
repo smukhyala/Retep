@@ -1,0 +1,29 @@
+[project]
+name = "retep"
+version = "0.1.0"
+description = "Discovers the state of local projects and runs coding agents."
+readme = "README.md"
+requires-python = ">=3.13"
+dependencies = [
+    "fastapi",
+    "httpx",
+    "prompt-toolkit",
+    "psutil",
+    "rich",
+    "tomli-w",
+    "typer",
+    "uvicorn",
+]
+
+[project.scripts]
+retep = "retep.cli:main"
+
+[dependency-groups]
+dev = ["pytest"]
+
+[build-system]
+requires = ["uv_build>=0.11.7,<0.12"]
+build-backend = "uv_build"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

@@ -4,6 +4,49 @@ A local layer that discovers the state of my projects, helps me decide what to w
 
 Retep connects agents rather than being one. Projects, job history and remote access stay with Retep when an agent or model is swapped out.
 
-**Status:** design approved, nothing built yet.
+**Status:** `retep status` works on real projects: 29 repositories, one with about 295 worktrees, refresh in under 10 seconds. Running jobs and phone access come later.
+
+## Setup
+
+Needs macOS, Python 3.13 and [uv](https://docs.astral.sh/uv/).
+
+```sh
+uv sync
+uv run retep init         # shows the folders Retep may look in, and saves them if you agree
+uv run retep daemon run   # leave this running in its own terminal
+uv run retep status
+```
+
+To start the daemon at login instead, run `uv run retep daemon install`. It shows the service definition and asks first. Run it from the checkout you intend to keep, because the service uses that copy.
+
+## Commands
+
+Every command takes `--json`. `retep` alone opens a prompt where the same commands start with a slash, as in `/status`.
+
+| Command | What it does |
+|---|---|
+| `init` | Approve the folders to look in |
+| `status` | Show running agents, active projects, quiet projects and problems |
+| `status --refresh` | Look again first, then show |
+| `status --explain` | Add a summary written by Codex, with the facts it rests on |
+| `projects` | List projects |
+| `projects add <path>` | Add a folder as a project |
+| `projects relink <name> <path>` | Reconnect a project that moved |
+| `doctor` | Check the installation, changing nothing |
+| `daemon run`, `install`, `uninstall` | Run the background service, or manage it at login |
+
+Commands exit with 0 on success, 1 when something failed, 2 for wrong arguments and 3 when the daemon is not running. `status --explain` needs the Codex CLI, signed in; everything else works without it.
+
+Everything Retep stores is in `~/.retep`; set `RETEP_HOME` to move it. Settings are in `config.toml` there. Restart the daemon after editing them.
+
+## Tests
+
+```sh
+uv run pytest -q
+```
+
+The tests use temporary folders and a fake Codex, so they cost nothing and leave real projects alone.
+
+## Design
 
 - [Design](docs/superpowers/specs/2026-12-21-retep-design.md)
