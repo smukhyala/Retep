@@ -49,7 +49,9 @@ def discover(config: Config, session_dirs: list[Path]) -> list[FoundProject]:
         search.add_extra(path)
     resolved = []
     for folder in session_dirs:
-        resolved.append(folder.resolve())
+        path = _resolve(folder)
+        if path is not None:
+            resolved.append(path)
     # Parents come first, so a session folder inside another is not a second project.
     for folder in sorted(resolved):
         search.add_session_folder(folder)
@@ -178,7 +180,7 @@ class _Search:
 
     def add_extra(self, path: Path) -> None:
         """Add a path the user named. It is always a project."""
-        if not path.is_dir():
+        if not _is_dir(path):
             return
         git_dirs = self.git_dirs(path)
         if git_dirs is None:
@@ -193,7 +195,7 @@ class _Search:
             if candidate != folder and folder.is_relative_to(candidate):
                 if root is None or candidate.is_relative_to(root):
                     root = candidate
-        if root is None or self.is_excluded(folder) or not folder.is_dir():
+        if root is None or self.is_excluded(folder) or not _is_dir(folder):
             return
         if not SKIP_DIRS.isdisjoint(folder.relative_to(root).parts):
             return
@@ -264,8 +266,26 @@ class _Search:
 def _resolve_all(paths: list[Path]) -> set[Path]:
     result = set()
     for path in paths:
-        result.add(path.expanduser().resolve())
+        resolved = _resolve(path.expanduser())
+        if resolved is not None:
+            result.add(resolved)
     return result
+
+
+def _resolve(path: Path) -> Path | None:
+    """Resolve a path, or return None when it cannot be one, such as with a NUL byte."""
+    try:
+        return path.resolve()
+    except (OSError, ValueError):
+        return None
+
+
+def _is_dir(path: Path) -> bool:
+    """Like Path.is_dir, but a path that may not be looked at is not a folder."""
+    try:
+        return path.is_dir()
+    except (OSError, ValueError):
+        return False
 
 
 def _entries(folder: Path) -> list[os.DirEntry] | None:
@@ -313,14 +333,14 @@ def _main_checkout(common: Path) -> Path | None:
         worktree = _git_config(common).get("core", "worktree", fallback=None)
         if not worktree:
             return None
-        main = (common / worktree).resolve()
-    if not main.is_dir():
+        main = _resolve(common / worktree)
+    if main is None or not _is_dir(main):
         return None
     return main
 
 
 def _main_git_dir(main: Path, common: Path) -> Path:
-    if (main / ".git").is_dir():
+    if _is_dir(main / ".git"):
         return main / ".git"
     return common
 

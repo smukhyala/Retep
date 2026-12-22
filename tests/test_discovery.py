@@ -322,3 +322,57 @@ def test_overlapping_roots_report_each_project_once(root):
     result = discover(Config(roots=[root / "group", root], exclude=[]), [])
 
     assert paths_of(result) == [repo]
+
+
+@pytest.fixture
+def locked(root):
+    """A folder under the root that may not be entered, holding one child."""
+    folder = root / "locked"
+    (folder / "child").mkdir(parents=True)
+    folder.chmod(0)
+    yield folder
+    folder.chmod(0o700)
+
+
+def test_unreadable_session_folder_does_not_stop_discovery(root, locked):
+    repo = make_repo(root / "app")
+
+    assert paths_of(scan(root, [locked / "child"])) == [repo]
+
+
+def test_unreadable_extra_path_does_not_stop_discovery(root, locked):
+    repo = make_repo(root / "app")
+
+    assert paths_of(scan(root, extra=[locked / "child"])) == [repo]
+
+
+def test_paths_with_a_nul_byte_are_ignored(root):
+    repo = make_repo(root / "app")
+    bad = root / "a\0b"
+
+    config = Config(roots=[root, bad], exclude=[bad])
+    config.extra = [bad]
+
+    assert paths_of(discover(config, [bad])) == [repo]
+
+
+@pytest.mark.parametrize("mode_target", ["parent", "main"])
+def test_unreadable_main_checkout_does_not_stop_discovery(root, mode_target):
+    base = root.parent / "modules"
+    source = make_repo(base / "source")
+    outer = make_repo(base / "outer")
+    git(outer, "-c", "protocol.file.allow=always", "submodule", "--quiet", "add", str(source), "held/sub")
+    tree = add_worktree(outer / "held" / "sub", root / "sub-tree")
+    # The submodule's git data stays readable; only its working folder is locked.
+    locked = {"parent": outer / "held", "main": outer / "held" / "sub"}[mode_target]
+    locked.chmod(0)
+    try:
+        result = scan(root)
+    finally:
+        locked.chmod(0o700)
+
+    assert len(result) == 1
+    found = []
+    for checkout in result[0].checkouts:
+        found.append(checkout.path)
+    assert tree in found
