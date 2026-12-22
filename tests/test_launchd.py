@@ -69,7 +69,7 @@ def test_plist_values():
     assert data["ProgramArguments"] == [program, "daemon", "run"]
     folders = data["EnvironmentVariables"]["PATH"].split(":")
     assert str(Path.home() / ".local" / "bin") in folders
-    for folder in ["/usr/local/bin", "/usr/bin", "/bin"]:
+    for folder in ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"]:
         assert folder in folders
     assert data["EnvironmentVariables"]["RETEP_HOME"] == str(paths.home().resolve())
     assert data["StandardOutPath"] == str(paths.home().resolve() / "daemon.log")
