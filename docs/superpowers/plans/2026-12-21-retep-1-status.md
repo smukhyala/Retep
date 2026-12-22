@@ -220,6 +220,7 @@ def refresh(config: Config, store: Store, session_dirs: list[Path]) -> None
 |---|---|
 | `git.head` | `branch`, `commit`, `dirty`, `unpushed` (`None` without an upstream), `worktrees`, `active_worktrees` |
 | `git.commit` | `subject`, `at` (latest 5) |
+| `git.latest` | `subject`, `at`, `branch` (newest tip of any local branch or active worktree; `None` for no branch) |
 | `git.worktree` | `path`, `branch`, `dirty` (active in the last 7 days, newest 10) |
 | `files.recent` | `path`, `at` (last 7 days, newest 20) |
 | `files.output` | `path`, `at`, `size` (`*.log`, `*.csv`, or anything in `logs`, `results`, `outputs`, `runs`; newest 10) |

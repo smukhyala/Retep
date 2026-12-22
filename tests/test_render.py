@@ -346,3 +346,31 @@ def test_job_text_in_status_is_escaped():
 
     assert text.count("[red]x[2J[/]") == 5
     assert "\x1b" not in text and "\x07" not in text
+
+
+def test_newer_commit_on_another_branch_is_shown_with_its_branch():
+    facts = [
+        head(worktrees=4, active=4),
+        fact("git.commit", {"subject": "Plan", "at": NOW - 12 * 3600}),
+        fact("git.latest", {"subject": "Merge phone", "at": NOW - 5 * 3600, "branch": "feat/claude"}),
+    ]
+    text = show(render_status(status_view(active=[project("Retep", facts)]), NOW), width=150)
+    assert "main · clean · last commit 5 hours ago on feat/claude · 4 worktrees, 4 active" in text
+    assert 'latest commit: "Merge phone"' in text
+    assert "Plan" not in text
+
+
+def test_newer_commit_on_no_branch_says_so():
+    facts = [head(), fact("git.latest", {"subject": "Loose", "at": NOW - 3600, "branch": None})]
+    text = show(render_status(status_view(active=[project("Retep", facts)]), NOW), width=150)
+    assert "last commit 1 hour ago on no branch" in text
+
+
+def test_latest_commit_of_the_main_folder_names_no_other_branch():
+    facts = [
+        head(),
+        fact("git.commit", {"subject": "Plan", "at": NOW - 3600}),
+        fact("git.latest", {"subject": "Plan", "at": NOW - 3600, "branch": "copy"}),
+    ]
+    text = show(render_status(status_view(active=[project("Retep", facts)]), NOW), width=150)
+    assert "last commit 1 hour ago" in text and "copy" not in text
