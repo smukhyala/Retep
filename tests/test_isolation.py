@@ -1,4 +1,5 @@
 import os
+import subprocess
 
 import pytest
 from conftest import git, make_project, make_repo
@@ -156,7 +157,8 @@ def test_commit_runs_no_hook_filter_or_fsmonitor(repo, tmp_path, place):
     assert "+changed" in (tmp_path / "diff.patch").read_text()
 
 
-def test_configuration_of_a_repository_made_by_the_agent_is_not_run(repo, tmp_path):
+@pytest.mark.parametrize("kind", ["fsmonitor", "filter"])
+def test_configuration_of_a_repository_made_by_the_agent_is_not_run(repo, tmp_path, kind):
     marker = tmp_path / "ran"
     program = make_program(tmp_path / "program", marker)
     # The project records a submodule, which is an empty folder in the worktree.
@@ -168,15 +170,21 @@ def test_configuration_of_a_repository_made_by_the_agent_is_not_run(repo, tmp_pa
     # Git looks inside only when the commit there is the one recorded.
     sub = workspace.path / "sub"
     git(inner, "clone", "--quiet", str(inner), str(sub))
-    git(sub, "config", "core.fsmonitor", str(program))
-    (sub / "README.md").write_text("changed\n")
+    if kind == "fsmonitor":
+        git(sub, "config", "core.fsmonitor", str(program))
+    else:
+        git(sub, "config", "filter.e.clean", str(program))
+        (sub / ".git" / "info").mkdir(exist_ok=True)
+        (sub / ".git" / "info" / "attributes").write_text("* filter=e\n")
+    # Of the same length, so that only the content can tell the difference.
+    (sub / "README.md").write_text("# INNER\n")
     (workspace.path / ".gitmodules").write_text(
         '[submodule "sub"]\n\tpath = sub\n\turl = ./sub\n\tignore = none\n'
     )
     assert isolation.commit(workspace, "Retep job 7f3a01: x") is not None
     assert isolation.write_diff(workspace, tmp_path / "diff.patch") == [".gitmodules"]
     assert not marker.exists()
-    # Without the exclusion, git would have run it.
+    # A plain git would have run it. For "filter", so would Retep's own without the exclusion.
     git(workspace.path, "add", "--all")
     assert marker.exists()
 
@@ -358,3 +366,44 @@ def test_home_repository_is_never_used(tmp_path, monkeypatch):
     with pytest.raises(IsolationError):
         isolation.create(make_project(plain, kind="folder"), "7f3a01", None)
     assert git(home, "branch", "--list", "retep/*") == ""
+
+
+def test_locks_of_a_killed_git_are_removed(repo, tmp_path):
+    workspace = isolation.create(make_project(repo), "7f3a01", None)
+    (workspace.path / "new.txt").write_text("x\n")
+    branch_lock = workspace.common_dir / "refs" / "heads" / "retep" / "7f3a01.lock"
+    for lock in [workspace.git_dir / "index.lock", workspace.git_dir / "HEAD.lock", branch_lock]:
+        lock.touch()
+    os.utime(branch_lock, (1, 1))
+    created = isolation.commit(workspace, "Retep job 7f3a01: x")
+    assert git(repo, "rev-parse", "retep/7f3a01") == created
+    (workspace.git_dir / "index.lock").touch()
+    assert isolation.write_diff(workspace, tmp_path / "diff.patch") == ["new.txt"]
+
+
+def test_lock_of_a_git_that_still_works_is_left(repo, monkeypatch):
+    workspace = isolation.create(make_project(repo), "7f3a01", None)
+    lock = workspace.git_dir / "index.lock"
+    lock.touch()
+    monkeypatch.setattr(isolation, "WRITE_SECONDS", 0.3)
+    command = ["git", "--git-dir", str(workspace.git_dir), "cat-file", "--batch"]
+    working = subprocess.Popen(command, stdin=subprocess.PIPE)
+    try:
+        with pytest.raises(IsolationError, match="still working"):
+            isolation.commit(workspace, "Retep job 7f3a01: x")
+        assert lock.exists()
+    finally:
+        working.stdin.close()
+        working.wait(10)
+
+
+def test_work_of_another_job_is_unreviewed_until_it_is_on_an_own_branch(repo):
+    project = make_project(repo)
+    first = isolation.create(project, "7f3a01", None)
+    assert isolation.unreviewed_job(first) is None
+    (first.path / "new.txt").write_text("x\n")
+    isolation.commit(first, "Retep job 7f3a01: x")
+    second = isolation.create(project, "7f3a02", "retep/7f3a01")
+    assert isolation.unreviewed_job(second) == "7f3a01"
+    git(repo, "merge", "--quiet", "retep/7f3a01")
+    assert isolation.unreviewed_job(second) is None

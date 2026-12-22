@@ -13,17 +13,25 @@ laid out by jobrender.
 import json
 import sys
 import time
+import uuid
 from collections.abc import Iterator
 from pathlib import Path
 from urllib.parse import quote
 
 from rich.console import Console
+from rich.padding import Padding
+from rich.text import Text
 
 from retep import client, jobrender, render
 
 POLL_SECONDS = 1.0
 # A job in another state gets no more events until it is resumed.
 ACTIVE_STATES = ("queued", "running")
+# Longer than the daemon needs to make the largest worktree: gitio.WRITE_SECONDS for each of a
+# few commands.
+SUBMIT_TIMEOUT = 1200
+# How much of an agent's own words the approval shows. More could hide what is asked for.
+REQUEST_LENGTH = 500
 
 
 def run_allow(args: list[str], as_json: bool) -> int:
@@ -62,8 +70,8 @@ def run_allow(args: list[str], as_json: bool) -> int:
     else:
         print(f"Setup command: {command}", file=out)
         print(
-            "It runs before a job's first attempt, with network access and outside the"
-            " agent's limits.",
+            "It runs before a job's agent starts, with network access and outside the agent's"
+            " limits, on the files of the commit the job starts from.",
             file=out,
         )
     if setup["allowed"]:
@@ -72,7 +80,11 @@ def run_allow(args: list[str], as_json: bool) -> int:
     if proposed is not None and proposed != command:
         print(f"Retep would propose: {render.clean(proposed)}", file=out)
 
-    if not _commands()._confirm("Let agents run in this project?", out):
+    agreed = _commands()._ask_yes("Let agents run in this project?", out)
+    if agreed is None:
+        print("This needs a terminal to answer in. Nothing was changed.", file=sys.stderr)
+        return 1
+    if not agreed:
         print("Nothing was changed.", file=out)
         if as_json:
             _print_json({"changed": False})
@@ -99,7 +111,10 @@ def run_disallow(args: list[str], as_json: bool) -> int:
 
 
 def run_run(args: list[str], as_json: bool) -> int:
-    """run <project> <task> [--profile P] [--from REF] [--agent A] [--follow]: start a job."""
+    """run <project> <task> [--profile P] [--from REF] [--agent A] [--follow]: start a job.
+
+    With --follow, the exit code is 0 only if the job succeeds or Ctrl-C ends the watching.
+    """
     usage = "run <project> <task> [--profile P] [--from REF] [--agent A] [--follow] [--json]"
     words, options = _parse(args, ["--profile", "--from", "--agent"], ["--follow"], usage)
     if len(words) < 2:
@@ -114,10 +129,19 @@ def run_run(args: list[str], as_json: bool) -> int:
         "agent": options.get("--agent"),
         "from_ref": options.get("--from"),
         "origin": "cli",
-        "submission_id": None,
+        "submission_id": _new_submission(),
     }
     daemon_client = client.Client()
-    answer = daemon_client.post("/jobs", body)
+    try:
+        answer = _submit(daemon_client, body)
+    except client.NoAnswer:
+        print("The daemon did not answer, but may have accepted the job.", file=sys.stderr)
+        print("Before you run this again, check: retep jobs", file=sys.stderr)
+        return 3
+    except KeyboardInterrupt:
+        message = "The job may still start. Check: retep jobs. To end it: retep stop <id>"
+        print("\n" + message, file=sys.stderr)
+        return 130
     job = answer["job"]
     follow = "--follow" in options
     if as_json:
@@ -129,8 +153,27 @@ def run_run(args: list[str], as_json: bool) -> int:
     else:
         _print_started(job)
     if follow:
-        return _follow(daemon_client, job["id"], as_json)
+        state = _follow(daemon_client, job["id"], as_json)
+        return 0 if state in (None, "succeeded") else 1
+    if not as_json:
+        print(f"Watch it: retep logs {render.clean(job['id'])} --follow")
     return 0
+
+
+def _new_submission() -> str:
+    return uuid.uuid4().hex
+
+
+def _submit(daemon_client, body: dict) -> dict:
+    """Submit a job. Without an answer, ask once more: the same submission makes no second job."""
+    try:
+        return daemon_client.post("/jobs", body, timeout=SUBMIT_TIMEOUT)
+    except client.NoAnswer:
+        pass
+    try:
+        return daemon_client.post("/jobs", body)
+    except client.DaemonUnavailable as error:
+        raise client.NoAnswer(str(error)) from error
 
 
 def run_jobs(args: list[str], as_json: bool) -> int:
@@ -144,11 +187,10 @@ def run_jobs(args: list[str], as_json: bool) -> int:
     if as_json:
         _print_json(answer)
     elif args:
-        Console().print(jobrender.render_job(answer["job"], time.time()))
-    elif answer["jobs"]:
-        Console().print(jobrender.render_jobs(answer["jobs"], time.time()))
+        # Without cropping, the terminal wraps long commands, and they can be copied whole.
+        Console().print(jobrender.render_job(answer["job"], time.time()), crop=False)
     else:
-        print("No jobs yet. Start one with: retep run <project> <task>")
+        Console().print(jobrender.render_jobs(answer["jobs"], time.time()))
     return 0
 
 
@@ -162,7 +204,8 @@ def run_logs(args: list[str], as_json: bool) -> int:
     if "--raw" in options:
         return _raw(daemon_client, words[0], "--follow" in options)
     if "--follow" in options:
-        return _follow(daemon_client, words[0], as_json)
+        _follow(daemon_client, words[0], as_json)
+        return 0
     answer = daemon_client.get(_job_path(words[0]) + "/events?after=0")
     if as_json:
         _print_json(answer)
@@ -227,7 +270,8 @@ def run_approve(args: list[str], as_json: bool) -> int:
         print(f"Once done, continue with: retep resume {render.clean(job['id'])}", file=out)
         question = "Type refuse to end the job, or press Enter to leave it: "
     else:
-        question = "Type approve or refuse, or press Enter to leave it: "
+        granted = render.clean(requested)
+        question = f"Type approve to grant {granted}, refuse, or press Enter to leave it: "
     answer = _ask(question, out)
 
     # The whole word is asked for, so that a stray key grants and ends nothing.
@@ -263,18 +307,32 @@ def _same_request(shown: dict, current: dict) -> bool:
 
 
 def _print_request(job: dict, report: dict, out) -> None:
+    """Show a request. What is asked for comes last, next to the question.
+
+    The agent's words are cut and indented, so that they cannot pass for lines of Retep's.
+    """
     requested = report.get("requested_profile")
     print(f"Job {render.clean(job['id'])} in {render.clean(job['project_name'])}", file=out)
-    print(f"Task:    {render.clean(job['prompt'])}", file=out)
+    parts = [("Task:", job["prompt"]), ("Reason:", report.get("reason") or "none given")]
+    if report.get("summary"):
+        parts.append(("So far:", report["summary"]))
+    console = Console(file=out)
+    was_cut = False
+    for label, words in parts:
+        text = " ".join(render.clean(words).split())
+        if len(text) > REQUEST_LENGTH:
+            text = text[:REQUEST_LENGTH] + "…"
+            was_cut = True
+        print(label, file=out)
+        console.print(Padding(Text(text, overflow="fold"), (0, 0, 0, 4), expand=False))
+    if was_cut:
+        print(f"In full: retep jobs {render.clean(job['id'])}", file=out)
     if requested is None:
         print("Asks for something no profile covers.", file=out)
     else:
         now = render.clean(job["profile"])
         print(f"Asks for: {render.clean(requested)} (the job has {now})", file=out)
         print("It is granted to one more attempt only.", file=out)
-    print(f"Reason:  {render.clean(report.get('reason') or 'none given')}", file=out)
-    if report.get("summary"):
-        print(f"So far:  {render.clean(report['summary'])}", file=out)
 
 
 def _print_started(job: dict) -> None:
@@ -290,6 +348,8 @@ def _print_started(job: dict) -> None:
             f"Warning: uncommitted changes in the main folder ({job['uncommitted']})"
             " are not included."
         )
+    if job.get("note"):
+        print(render.clean(job["note"]))
 
 
 def _print_state(job: dict) -> None:
@@ -302,8 +362,11 @@ def _print_events(events: list[dict]) -> None:
         console.print(jobrender.render_event(event))
 
 
-def _follow(daemon_client, job_id: str, as_json: bool) -> int:
-    """Print events as they come, until the job gets no more. Ctrl-C only stops watching."""
+def _follow(daemon_client, job_id: str, as_json: bool) -> str | None:
+    """Print events as they come, until the job gets no more. Return its state then.
+
+    Ctrl-C only stops watching, and then the answer is None.
+    """
     path = _job_path(job_id)
     after = 0
     try:
@@ -324,16 +387,21 @@ def _follow(daemon_client, job_id: str, as_json: bool) -> int:
             time.sleep(POLL_SECONDS)
     except KeyboardInterrupt:
         _print_stopped_watching(job_id)
-        return 0
+        return None
+    state = answer["state"]
     if not as_json:
-        print(render.clean(f"Job {job_id}: {render.state_name(answer['state'])}"))
-    return 0
+        print(render.clean(f"Job {job_id}: {render.state_name(state)}"))
+        print(render.clean(jobrender.step_after(job_id, state)))
+    return state
 
 
 def _raw(daemon_client, job_id: str, follow: bool) -> int:
-    """Print the agent's own output, from the files of every attempt."""
+    """Print the output of the setup command and the agent, from the files of every attempt.
+
+    The agent's error output follows last, once the job has failed.
+    """
     path = _job_path(job_id)
-    # How far each attempt's file has been printed.
+    # How far each file has been printed.
     offsets = {}
     unreadable = set()
     try:
@@ -342,14 +410,15 @@ def _raw(daemon_client, job_id: str, follow: bool) -> int:
             answer = daemon_client.get(path)
             active = follow and answer["job"]["state"] in ACTIVE_STATES
             for attempt in answer["attempts"]:
-                number = attempt["number"]
-                output = Path(answer["folder"]) / "attempts" / str(number) / "output.jsonl"
-                offset = offsets.get(number, 0)
-                for line in _lines_from(output, offset, active, unreadable):
-                    offset += len(line)
-                    text = line.decode("utf-8", errors="replace").rstrip("\r\n")
-                    print(render.clean(text))
-                offsets[number] = offset
+                folder = Path(answer["folder"]) / "attempts" / str(attempt["number"])
+                output = folder / "output.jsonl"
+                # Setup has ended once the agent's output is there.
+                in_setup = active and not output.exists()
+                _print_new(folder / "setup.log", offsets, in_setup, unreadable)
+                _print_new(output, offsets, active, unreadable)
+                if not active and attempt is answer["attempts"][-1]:
+                    if answer["job"]["state"] in ("failed", "interrupted"):
+                        _print_new(folder / "errors.log", offsets, False, unreadable)
             sys.stdout.flush()
             if not active:
                 return 1 if unreadable else 0
@@ -357,6 +426,16 @@ def _raw(daemon_client, job_id: str, follow: bool) -> int:
     except KeyboardInterrupt:
         _print_stopped_watching(job_id)
         return 0
+
+
+def _print_new(file: Path, offsets: dict, growing: bool, unreadable: set) -> None:
+    """Print what a file has gained since the last time."""
+    offset = offsets.get(file, 0)
+    for line in _lines_from(file, offset, growing, unreadable):
+        offset += len(line)
+        text = line.decode("utf-8", errors="replace").rstrip("\r\n")
+        print(render.clean(text))
+    offsets[file] = offset
 
 
 def _lines_from(output: Path, offset: int, growing: bool, unreadable: set) -> Iterator[bytes]:
@@ -415,25 +494,27 @@ def _parse(
     """Split arguments into plain words and options, given as `--name value` or `--name=value`.
 
     Only the second form takes a value that starts with two dashes: in the first, the value
-    was most likely forgotten.
+    was most likely forgotten. An option's name has no space, so "--x is ignored" is a word.
     """
     words = []
     options = {}
     waiting = list(args)
     while waiting:
         arg = waiting.pop(0)
-        if not arg.startswith("--"):
+        name, equals, value = arg.partition("=")
+        if not arg.startswith("--") or " " in name:
             words.append(arg)
             continue
-        name, equals, value = arg.partition("=")
         if name in switches and not equals:
             options[name] = True
         elif name in valued and equals:
             options[name] = value
         elif name in valued and waiting and not waiting[0].startswith("--"):
             options[name] = waiting.pop(0)
-        else:
+        elif name in valued or name in switches:
             raise _usage(usage)
+        else:
+            raise _usage(f"{usage} (there is no option {name})")
     return words, options
 
 

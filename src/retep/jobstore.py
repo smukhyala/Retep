@@ -21,6 +21,14 @@ PATH_FIELDS = ["worktree", "common_dir", "git_dir"]
 FIXED_JOB_FIELDS = ["id", "state"]
 
 
+def paths_to_text(values: dict) -> dict:
+    """Turn the paths among a job's fields into strings, ready for JSON, and return the dict."""
+    for name in PATH_FIELDS:
+        if values[name] is not None:
+            values[name] = str(values[name])
+    return values
+
+
 class DuplicateSubmission(ValueError):
     """A submission ID was used again for something else."""
 

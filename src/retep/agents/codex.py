@@ -88,7 +88,7 @@ class CodexAgent(Agent):
                 return []
             item = data["item"]
             if item["type"] == "agent_message":
-                return [ParsedEvent("message", _bounded(item["text"]), {})]
+                return [ParsedEvent("message", _message(item["text"]), {})]
             if item["type"] == "command_execution":
                 return _command_events(item)
             if item["type"] == "file_change":
@@ -175,6 +175,17 @@ def _bounded(text: str) -> str:
     """Return the start of a text, cleaned. A text that is not a string raises TypeError."""
     # Clean first: cutting could leave part of a secret that no longer looks like one.
     return _clean(text)[:TEXT_LIMIT]
+
+
+def _message(text: str) -> str:
+    """Return what the agent said. Its report is JSON, so only the words in it are kept."""
+    if type(text) is str:
+        report = _parse_report(text)
+        if report is not None:
+            text = report.summary
+            if report.reason:
+                text = f"{text}\nReason: {report.reason}"
+    return _bounded(text)
 
 
 def _command_events(item: dict) -> list[ParsedEvent]:

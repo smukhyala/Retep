@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 from conftest import git, make_project, make_repo
 
-from retep import isolation, paths, processes, setup_commands
+from retep import attemptfiles, isolation, paths, processes, setup_commands
 from retep.agents import base
 from retep.models import Report
 
@@ -177,7 +177,7 @@ def test_work_of_a_stopped_attempt_is_kept(project, tmp_path):
         wait_for((workspace.path / "calc.py").exists)
         wait_for(lambda: "file_change" in (folder / "output.jsonl").read_text())
     finally:
-        processes.stop_tree(supervisor)
+        processes.stop_tree(supervisor, attemptfiles.STOP_SECONDS)
     assert result_of(folder)["stopped"] is True
     assert base.get_agent("codex").report(folder / "output.jsonl") is None
     assert not processes.is_alive(supervisor)

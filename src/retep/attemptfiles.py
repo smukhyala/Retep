@@ -91,20 +91,79 @@ def prevent_late_start(folder: Path) -> bool:
     return False
 
 
-def end_processes(folder: Path, supervisor: ProcessRecord | None) -> None:
-    """Stop whatever still runs of an attempt.
+def _known_processes(folder: Path) -> tuple[ProcessRecord | None, ProcessRecord | None]:
+    """Like _processes, for when a damaged file must not keep the rest from being stopped."""
+    try:
+        return _processes(folder)
+    except (ValueError, KeyError, TypeError):
+        log.exception("%s cannot be read", folder / "process.json")
+        return None, None
+
+
+def is_running(folder: Path) -> bool:
+    """Say whether any process that was recorded for an attempt is alive."""
+    records = processes.descendants(folder)
+    for record in _known_processes(folder):
+        if record is not None:
+            records.append(record)
+    for record in records:
+        if processes.is_alive(record):
+            return True
+    return False
+
+
+def reached_agent(attempt: Attempt, folder: Path) -> bool:
+    """Say whether an attempt came past its setup, so that an agent may have worked."""
+    if attempt.session_id is not None or (folder / "output.jsonl").exists():
+        return True
+    for name in ["process.json", "result.json"]:
+        try:
+            state = read_json(folder / name)
+        except ValueError:
+            return True  # Nothing says that it did not.
+        if state is not None and state["stage"] == "agent":
+            return True
+    return False
+
+
+def lost_session(attempt: Attempt, folder: Path) -> bool:
+    """Say whether an attempt was to continue a session that its agent could not open.
+
+    Such an agent ends by itself, without a word from the session.
+    """
+    result = read_json(folder / "result.json")
+    if result is None or result["stopped"] or result["stage"] != "agent":
+        return False
+    if result["exit_code"] is None:
+        return False  # The agent did not even start.
+    agent = base.get_agent(attempt.agent)
+    try:
+        with open(folder / "output.jsonl", encoding="utf-8", errors="replace") as lines:
+            for line in lines:
+                if agent.session_id(line) is not None or agent.read_line(line):
+                    return False
+    except FileNotFoundError:
+        return False
+    return True
+
+
+def end_processes(folder: Path, supervisor: ProcessRecord | None) -> bool:
+    """Stop whatever still runs of an attempt. Return whether all of it is gone.
 
     stop_tree is also called for a process that has ended, because it may have left others. A
     killed supervisor cannot stop those in sessions of their own, but it noted them.
     """
+    all_gone = True
     if supervisor is None:
-        supervisor = _processes(folder)[0]
-    if supervisor is not None:
-        processes.stop_tree(supervisor, STOP_SECONDS)
-    program = _processes(folder)[1]
-    if program is not None:
-        processes.stop_tree(program)
-    processes.stop_leftovers(folder)
+        supervisor = _known_processes(folder)[0]
+    if supervisor is not None and not processes.stop_tree(supervisor, STOP_SECONDS):
+        all_gone = False
+    program = _known_processes(folder)[1]
+    if program is not None and not processes.stop_tree(program):
+        all_gone = False
+    if not processes.stop_leftovers(folder):
+        all_gone = False
+    return all_gone
 
 
 def read_report(attempt: Attempt, folder: Path) -> Report | None:
@@ -119,9 +178,14 @@ def read_report(attempt: Attempt, folder: Path) -> Report | None:
         return None
 
 
-def outcome(folder: Path, result: dict | None, report: Report | None) -> tuple[str, str | None]:
-    """Return the job's state after an attempt, and what went wrong."""
-    if (folder / STOP_MARK).exists():
+def outcome(
+    folder: Path, result: dict | None, report: Report | None, stop_requested: bool = False
+) -> tuple[str, str | None]:
+    """Return the job's state after an attempt, and what went wrong.
+
+    stop_requested stands for STOP_MARK where that could not be written.
+    """
+    if stop_requested or (folder / STOP_MARK).exists():
         # An agent may still have finished first, and then its report counts.
         if result is None or result["stopped"] or report is None:
             return "cancelled", None

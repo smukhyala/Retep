@@ -1,6 +1,7 @@
 """The Codex job adapter. No test runs a real Codex."""
 
 import json
+import time
 import tomllib
 from pathlib import Path
 
@@ -268,7 +269,7 @@ def test_events_from_recorded_output(agent):
         ("command", "pytest -q", {"exit_code": 0, "output": "1 passed\n"}),
         ("file", "calc.py", {"change": "update"}),
         ("file", "new.py", {"change": "add"}),
-        ("message", report_text(), {}),
+        ("message", "Fixed the bug.", {}),
         ("usage", "120 tokens in, 30 out", {"input_tokens": 120, "output_tokens": 30}),
     ]
     sessions = []
@@ -431,3 +432,21 @@ def test_prompt_gives_the_task_and_the_rules(tmp_path):
     prompt = build_prompt("Summarise", folder, [])
     assert "isolated copy" not in prompt
     assert "none" in prompt
+
+
+def test_report_reads_as_words_in_the_log(agent):
+    text = report_text(
+        outcome="needs_approval",
+        summary="Planned the install.",
+        requested_profile="edit+network",
+        reason="The package is online.",
+    )
+    events = events_of(agent, [item("item.completed", "agent_message", text=text)])
+    assert events == [("message", "Planned the install.\nReason: The package is online.", {})]
+
+
+def test_hostile_output_does_not_hold_up_the_reader(agent):
+    one = item("item.completed", "command_execution", command="x", aggregated_output="-eyJ" * 250_000)
+    started = time.monotonic()
+    assert len(agent.read_line(one)) == 1
+    assert time.monotonic() - started < 5

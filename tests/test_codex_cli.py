@@ -49,12 +49,20 @@ def test_command_is_strict(codex):
         assert part != "--sandbox" and part != "--full-auto"
 
 
+@pytest.mark.parametrize("session", [None, "thread-1"])
+def test_rules_that_allow_commands_are_not_loaded(codex, session):
+    command = build_command(codex, "write", False, SCHEMA, resume_id=session)
+    # An option of exec has to stand before "resume".
+    assert command.index("--ignore-rules") < command.index("-c")
+
+
 def test_read_command_matches_the_trial(codex):
     command = build_command(codex, "read", False, SCHEMA)
-    assert command[:7] == [
+    assert command[:8] == [
         str(codex.resolve()),
         "exec",
         "--ignore-user-config",
+        "--ignore-rules",
         "--skip-git-repo-check",
         "--json",
         "--output-schema",

@@ -4,7 +4,7 @@ from dataclasses import asdict, dataclass, field
 from operator import attrgetter
 
 from retep.config import Config
-from retep.jobstore import PATH_FIELDS, JobStore
+from retep.jobstore import JobStore, paths_to_text
 from retep.models import CollectorError, Fact, Job, Project
 from retep.store import Store
 
@@ -185,7 +185,5 @@ def to_dict(view: StatusView) -> dict:
     """Return the view as plain values, ready for JSON. Field names are the keys."""
     result = asdict(view)
     for job in result["jobs"]:
-        for name in PATH_FIELDS:
-            if job[name] is not None:
-                job[name] = str(job[name])
+        paths_to_text(job)
     return result

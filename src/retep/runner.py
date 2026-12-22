@@ -1,8 +1,10 @@
 """Runs jobs: submits, launches, follows, stops and resumes them."""
 
+import errno
 import io
 import json
 import logging
+import sqlite3
 import threading
 import time
 from collections.abc import Callable
@@ -10,11 +12,10 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 
 import retep.agents  # noqa: F401  (registers the built-in agents)
-from retep import attemptfiles, isolation, jobinput, paths, processes
+from retep import attemptfiles, isolation, jobinput, jobwork, paths, processes
 from retep.agents import base
 from retep.config import Config
-from retep.gitio import GitError
-from retep.isolation import IsolationError, Workspace
+from retep.isolation import IsolationError
 from retep.jobinput import JobError
 from retep.jobstore import JobStore
 from retep.models import PROFILES, Attempt, Job, JobEvent, JobRequest, Project, Report
@@ -30,6 +31,15 @@ MAX_FAILURES = 100  # looks in a row, about 20 s, before a job that fails in Ret
 RESUMABLE = ["needs_approval", "interrupted", "failed", "succeeded"]
 # In the job's folder while its worktree is made and not yet recorded.
 COPY_MARK = "making-worktree"
+LEFT_RUNNING = "Some of its processes could not be stopped and may still be running."
+# What the log says at the end of an attempt that has no error.
+FINISHED = {
+    "succeeded": "The job succeeded.",
+    "failed": "The job failed.",
+    "needs_approval": "The job needs your approval.",
+    "cancelled": "The job was stopped.",
+    "interrupted": "The job was interrupted.",
+}
 
 
 @dataclass
@@ -42,6 +52,8 @@ class _Following:
     last_number: int  # of the job's events
     setup_noted: bool
     finish_noted: bool
+    # Beside the mark in the attempt's folder, which cannot be made while the disk is full.
+    stop_requested: bool = False
 
 
 class Runner:
@@ -59,6 +71,7 @@ class Runner:
         self._locks: dict[str, threading.RLock] = {}
         self._followings: dict[str, _Following] = {}
         self._failures: dict[str, int] = {}
+        self._out_of_space: set[str] = set()  # jobs that wait for space on the disk
         self._closing = threading.Event()
         self._wake = threading.Event()
         self._thread: threading.Thread | None = None
@@ -109,22 +122,38 @@ class Runner:
         return job, created
 
     def stop(self, job_id: str) -> Job:
-        """Cancel a queued or running job. A finished one stays as it is."""
+        """Cancel a queued, running or interrupted job. A finished one stays as it is."""
         with self._lock_of(job_id):
             job = self._jobs.job(job_id)
             if job.state == "queued":
                 self._jobs.move(
                     job_id, ["queued"], "cancelled", finished_at=time.time(), **_nothing_next()
                 )
+            elif job.state == "interrupted":
+                self._jobs.move(job_id, ["interrupted"], "cancelled")
             elif job.state == "running":
-                attempt = self._following_of(job).attempt
-                folder = paths.attempt_folder(job_id, attempt.number)
-                if not (folder / "result.json").exists():
-                    (folder / attemptfiles.STOP_MARK).touch()
-                self._follow(job_id)
+                self._stop_running(job)
             job = self._jobs.job(job_id)
         self._wake.set()
         return job
+
+    def _stop_running(self, job: Job) -> None:
+        following = self._following_of(job)
+        folder = paths.attempt_folder(job.id, following.attempt.number)
+        if not (folder / "result.json").exists():
+            following.stop_requested = True
+            try:
+                (folder / attemptfiles.STOP_MARK).touch()
+            except OSError:
+                # A runaway agent may have filled the disk. All the more it has to end.
+                log.exception("the stop of job %s could not be noted", job.id)
+        try:
+            self._follow(job.id)
+        except OSError as error:
+            reason = attemptfiles.one_line(str(error))
+            raise JobError(
+                f"Job {job.id} was told to stop, but its end cannot be recorded yet: {reason}"
+            ) from error
 
     def resume(self, job_id: str, message: str | None, agent: str | None = None) -> Job:
         """Queue a finished job for another attempt."""
@@ -197,7 +226,14 @@ class Runner:
         try:
             action(job_id)
             self._failures.pop(job_id, None)
+            self._out_of_space.discard(job_id)
         except Exception as error:
+            if _is_out_of_space(error):
+                # This passes, and giving up would lose what the agent did.
+                if job_id not in self._out_of_space:
+                    self._out_of_space.add(job_id)
+                    log.exception("job %s waits for space on the disk", job_id)
+                return
             log.exception("job %s could not be handled", job_id)
             count = self._failures.get(job_id, 0) + 1
             self._failures[job_id] = count
@@ -222,10 +258,12 @@ class Runner:
                 if following is not None:
                     supervisor = following.supervisor
                 try:
-                    attemptfiles.end_processes(folder, supervisor)
+                    all_gone = attemptfiles.end_processes(folder, supervisor)
                     # An agent's output file is made as it starts.
                     if (folder / "output.jsonl").exists():
-                        files, note = _keep_work(job)
+                        files, note = jobwork.keep(job)
+                    if not all_gone:
+                        note = jobwork.add_note(note, LEFT_RUNNING)
                 except Exception:
                     log.exception("the processes of job %s could not be stopped", job_id)
                     note = "Its processes may not all be stopped, so its changes are not saved."
@@ -296,6 +334,8 @@ class Runner:
         _check_worktree(job)
         note = None
         attempts = self._jobs.attempts(job.id)
+        for attempt in attempts:
+            _end_earlier(job, attempt)
         if attempts and jobinput.session_to_continue(attempts, agent.name) is None:
             note = (
                 f"There was no {agent.name} session to continue, so a new one starts from the"
@@ -352,6 +392,7 @@ class Runner:
             common_dir=workspace.common_dir,
             git_dir=workspace.git_dir,
             uncommitted=workspace.uncommitted,
+            note=jobwork.warnings(workspace, self._jobs.permission(project.id)[1]),
         )
         mark.unlink()
         return job
@@ -374,7 +415,12 @@ class Runner:
             if folder is None:
                 folder = project.path
                 denied = jobinput.secret_files(folder)
+                denied.extend(jobinput.nested_projects(project, self._store.projects()))
             attempts = self._jobs.attempts(job_id)
+            setup = None
+            # Setup would change the person's own files in a folder without a worktree.
+            if job.worktree is not None and jobinput.needs_setup(attempts):
+                setup = jobinput.setup_launch(self._jobs.permission(project.id)[1])
             session = jobinput.session_to_continue(attempts, agent.name)
             prompt = jobinput.build_prompt(job, project, folder, attempts, session)
             (paths.job_folder(job_id) / "prompt.md").write_text(job.prompt, encoding="utf-8")
@@ -398,23 +444,24 @@ class Runner:
                     denied=denied,
                 )
             )
-            setup = None
-            # Setup would change the person's own files in a folder without a worktree.
-            if attempt.number == 1 and job.worktree is not None:
-                setup = jobinput.setup_launch(self._jobs.permission(project.id)[1])
             contents = {"setup": setup, "agent": asdict(launch), "folder": str(folder)}
             (attempt_folder / "prompt.txt").write_text(prompt, encoding="utf-8")
             (attempt_folder / "launch.json").write_text(json.dumps(contents), encoding="utf-8")
             started = f"Attempt {attempt.number} with {agent.name}, profile {profile}"
-            self._add_events(following, [(_event("started", started, {}), 0)])
+            begun = [(_event("started", started, {}), 0)]
+            if setup is not None:
+                begun.append((_event("setup_started", redact(setup["command"][-1]), {}), 0))
+            self._add_events(following, begun)
             following.supervisor = processes.start_supervisor(attempt_folder)
             self._jobs.update_attempt(job_id, attempt.number, state="running", session_id=session)
         except Exception as error:
             log.exception("job %s could not be launched", job_id)
             folder = paths.attempt_folder(job_id, attempt.number)
-            attemptfiles.end_processes(folder, following.supervisor)
+            all_gone = attemptfiles.end_processes(folder, following.supervisor)
             reason = f"The attempt could not be started: {attemptfiles.one_line(str(error))}"
-            self._record_end(self._jobs.job(job_id), following, "failed", reason, None, False)
+            trouble = None if all_gone else LEFT_RUNNING
+            job = self._jobs.job(job_id)
+            self._record_end(job, following, "failed", reason, None, False, trouble)
 
     # While an attempt runs
 
@@ -450,10 +497,12 @@ class Runner:
         # In this order, because a supervisor records the result just before it ends.
         alive = attemptfiles.is_followed(folder, following.supervisor)
         result = attemptfiles.read_json(folder / "result.json")
-        if result is None and (folder / attemptfiles.STOP_MARK).exists():
+        all_gone = True
+        stopping = following.stop_requested or (folder / attemptfiles.STOP_MARK).exists()
+        if result is None and stopping:
             if following.supervisor is None:
                 attemptfiles.prevent_late_start(folder)
-            attemptfiles.end_processes(folder, following.supervisor)
+            all_gone = attemptfiles.end_processes(folder, following.supervisor)
             result = attemptfiles.read_json(folder / "result.json")
         elif result is None and alive:
             state = attemptfiles.read_json(folder / "process.json")
@@ -464,8 +513,8 @@ class Runner:
         elif result is None:
             if following.supervisor is None and attemptfiles.prevent_late_start(folder):
                 return  # It had started after all. The next look follows it.
-            attemptfiles.end_processes(folder, following.supervisor)
-        self._finish(job, following, folder, result)
+            all_gone = attemptfiles.end_processes(folder, following.supervisor)
+        self._finish(job, following, folder, result, all_gone)
 
     def _note_setup(self, following: _Following, folder: Path, exit_code: int | None) -> None:
         """Add the event for the setup command, once, if there was one."""
@@ -536,9 +585,16 @@ class Runner:
     # After an attempt
 
     def _finish(
-        self, job: Job, following: _Following, folder: Path, result: dict | None
+        self,
+        job: Job,
+        following: _Following,
+        folder: Path,
+        result: dict | None,
+        all_gone: bool,
     ) -> None:
         """Record how an attempt ended. result is None if nobody saw it end.
+
+        all_gone says whether what Retep itself had to stop has ended.
 
         Retep may itself end at any point in here, and then all of it is done again.
         """
@@ -557,8 +613,15 @@ class Runner:
         report = None
         if stage == "agent" and result is not None:
             report = attemptfiles.read_report(following.attempt, folder)
-        state, error = attemptfiles.outcome(folder, result, report)
-        self._record_end(job, following, state, error, report, stage == "agent")
+        state, error = attemptfiles.outcome(folder, result, report, following.stop_requested)
+        trouble = None
+        if not all_gone:
+            trouble = LEFT_RUNNING
+        elif result is not None and result["error"] is not None:
+            # A failure without a report already names it.
+            if report is not None or result["stopped"]:
+                trouble = attemptfiles.one_line(result["error"])
+        self._record_end(job, following, state, error, report, stage == "agent", trouble)
 
     def _record_end(
         self,
@@ -568,15 +631,25 @@ class Runner:
         error: str | None,
         report: Report | None,
         agent_ran: bool,
+        trouble: str | None,
     ) -> None:
-        """Save the work, then the outcome. The job's state comes last, after its events."""
+        """Save the work, then the outcome. The job's state comes last, after its events.
+
+        trouble is a sentence for the job's note.
+        """
         note = job.note
         files = job.changed_files
         if agent_ran:
-            files, note = _keep_work(job)
+            files, note = jobwork.keep(job)
+        if trouble is not None:
+            note = jobwork.add_note(note, trouble)
         if report is not None:
             file = paths.job_folder(job.id) / "report.json"
-            file.write_text(json.dumps(asdict(report), indent=2), encoding="utf-8")
+            try:
+                file.write_text(json.dumps(asdict(report), indent=2), encoding="utf-8")
+            except OSError:
+                # Only a copy: the database gets the report too.
+                log.exception("the report of job %s could not be copied", job.id)
         self._note_finish(following, state, error)
         now = time.time()
         self._jobs.update_attempt(
@@ -599,7 +672,7 @@ class Runner:
         """Add the event for the end of the attempt, once."""
         if following.finish_noted:
             return
-        event = _event("finished", error or f"The job is {state}", {"state": state})
+        event = _event("finished", error or FINISHED[state], {"state": state})
         self._add_events(following, [(event, following.position)])
         following.finish_noted = True
 
@@ -622,39 +695,25 @@ def _usable_agent(name: str) -> base.Agent:
 
 
 def _check_worktree(job: Job) -> None:
-    if job.worktree is not None and not job.worktree.is_dir():
-        raise JobError(f"The worktree of job {job.id} is gone, so it cannot go on.")
-
-
-def _keep_work(job: Job) -> tuple[list[str], str | None]:
-    """Save what an agent did. Return the changed files and the job's note, with any trouble."""
     if job.worktree is None:
-        return job.changed_files, job.note
-    try:
-        return _save_work(job), job.note
-    except (IsolationError, GitError, OSError) as problem:
-        log.exception("the work of job %s could not be saved", job.id)
-        reason = attemptfiles.one_line(str(problem))
-        note = f"The worktree has changes that are not saved: {reason}"
-        if job.note:
-            note = f"{job.note} {note}"
-        return job.changed_files, note
+        return
+    if not job.worktree.is_dir():
+        raise JobError(f"The worktree of job {job.id} is gone, so it cannot go on.")
+    if job.worktree.is_symlink():
+        # An agent may have put it there, to be let into the folder it leads to.
+        raise JobError(f"The worktree of job {job.id} is now a link, so it cannot go on.")
 
 
-def _save_work(job: Job) -> list[str]:
-    """Commit what an agent did, write the diff, and return the names of changed files."""
-    workspace = Workspace(
-        path=job.worktree,
-        branch=job.branch,
-        base_ref=job.base_ref,
-        base_commit=job.base_commit,
-        common_dir=job.common_dir,
-        git_dir=job.git_dir,
-        uncommitted=job.uncommitted,
-    )
-    title = ""
-    lines = job.prompt.strip().splitlines()
-    if lines:
-        title = lines[0][:60]
-    isolation.commit(workspace, f"Retep job {job.id}: {title}")
-    return isolation.write_diff(workspace, paths.job_folder(job.id) / "diff.patch")
+def _end_earlier(job: Job, attempt: Attempt) -> None:
+    """Make sure nothing of an earlier attempt still works in the job's folder."""
+    folder = paths.attempt_folder(job.id, attempt.number)
+    if attemptfiles.is_running(folder):
+        attemptfiles.end_processes(folder, None)
+        if attemptfiles.is_running(folder):
+            raise JobError(f"Processes of job {job.id} are still running, so it cannot go on.")
+
+
+def _is_out_of_space(error: Exception) -> bool:
+    if getattr(error, "errno", None) in (errno.ENOSPC, errno.EDQUOT):
+        return True
+    return getattr(error, "sqlite_errorcode", None) == sqlite3.SQLITE_FULL

@@ -156,7 +156,8 @@ class JobEvent:
 
     kind       text                        data
     started    one line                    {}
-    setup      the setup command           {"exit_code": int | null}
+    setup_started  the setup command       {}
+    setup      the setup command, ended    {"exit_code": int | null}
     message    what the agent said         {}
     command    the command that ended      {"exit_code": int | null, "output": str}
     file       the changed file's path     {"change": "add" | "update" | "delete"}

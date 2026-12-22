@@ -3,6 +3,7 @@
 import io
 import time
 
+import pytest
 from rich.console import Console
 
 from retep.jobrender import render_event, render_job, render_jobs
@@ -39,10 +40,10 @@ def job(**changes):
     return result
 
 
-def show(renderable, width=200):
+def show(renderable, width=200, crop=False):
     output = io.StringIO()
     console = Console(file=output, width=width, force_terminal=False, color_system=None)
-    console.print(renderable)
+    console.print(renderable, crop=crop)
     return output.getvalue()
 
 
@@ -81,7 +82,7 @@ def test_one_job_shows_report_branch_files_and_next_step():
     assert "note: Started fresh." in text
     assert "Fixed it." in text and "Added a test." in text
     assert "src/a.py" in text and "tests/test_a.py" in text
-    assert "git diff abc1234def5678 retep/7f3a01" in text
+    assert "git diff abc1234def56 retep/7f3a01" in text
 
 
 def test_job_without_a_report_or_a_worktree():
@@ -155,3 +156,39 @@ def test_job_text_is_escaped():
         assert "[red]x[2J[/]" in text
         for bad in ["\x1b", "\x07", "\x9b", "‮", "\udcff"]:
             assert bad not in text
+
+
+@pytest.mark.parametrize("width", [30, 40, 45, 79, 80, 100])
+def test_job_list_never_cuts_ids_and_states(width):
+    task = "Fix the parser test that fails on every second Tuesday"
+    jobs = []
+    for state in ["needs_approval", "running", "succeeded"]:
+        jobs.append(job(id="b035ab", state=state, prompt=task, project_name="ProjectEngine"))
+    text = show(render_jobs(jobs, NOW), width)
+    assert text.count("b035ab") == 3
+    assert "ProjectEngine" in text
+    if width >= 40:
+        for state in ["needs approval", "running", "succeeded"]:
+            assert state in text
+    for line in text.splitlines():
+        assert len(line.rstrip()) <= width
+    if 40 <= width < 80:
+        # Two lines for each, of which the second may wrap, and an empty one between them.
+        assert len(text.splitlines()) <= 3 * 3 + 2
+        assert "b035ab · needs approval · 10 min ago\n" in text
+
+
+@pytest.mark.parametrize("width", [30, 45, 80])
+def test_commands_stay_whole_lines(width):
+    text = show(render_job(job(base_commit="a" * 40), NOW), width)
+    assert f"\n    git diff {'a' * 12} retep/7f3a01\n" in text
+    assert '\n    retep resume 7f3a01 "<message>"\n' in text
+
+
+def test_interrupted_job_can_be_dropped_and_failed_one_shows_its_output():
+    assert "retep stop 7f3a01" in show(render_job(job(state="interrupted"), NOW))
+    assert "retep logs 7f3a01 --raw" in show(render_job(job(state="failed"), NOW))
+
+
+def test_setup_is_shown_as_it_starts():
+    assert show(render_event(event("setup_started", "npm ci"))) == "20:41  setup started: npm ci\n"

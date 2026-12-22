@@ -12,6 +12,7 @@ import pytest
 
 from retep import processes
 from retep.agents.base import LaunchRequest
+from retep.attemptfiles import STOP_SECONDS
 from retep.processes import (
     ProcessRecord,
     is_alive,
@@ -180,11 +181,11 @@ def test_terminate_stops_agent_and_grandchildren_and_records_stopped(attempt):
 
 
 def test_agent_ignoring_terminate_is_killed(attempt):
-    """Also by the default grace of stop_tree, which leaves time to record the result."""
+    """Also within the grace the runner gives, which leaves time to record the result."""
     attempt.prepare("ignore-term")
     supervisor = attempt.start()
     attempt.agent.wait_for_launches(1)
-    stop_tree(supervisor)
+    stop_tree(supervisor, STOP_SECONDS)
     assert not is_alive(supervisor)
     assert attempt.agent.running() == []
     result = json.loads((attempt.folder / "result.json").read_text())
@@ -256,7 +257,7 @@ def assert_nothing_writes(attempt, pid):
 def test_writer_left_by_an_ended_shell_is_stopped_with_the_agent(attempt, place):
     supervisor, writer = start_with_writer(attempt, place, "stay")
     wait_until((attempt.workspace / "written").exists)
-    stop_tree(supervisor)
+    stop_tree(supervisor, STOP_SECONDS)
     result = json.loads((attempt.folder / "result.json").read_text())
     assert (result["stopped"], result["error"]) == (True, None)
     assert_nothing_writes(attempt, writer)
@@ -440,3 +441,127 @@ def test_ended_supervisor_leaves_no_zombie(attempt):
     supervisor = attempt.start()
     attempt.result()
     wait_until(lambda: not psutil.pid_exists(supervisor.pid))
+
+
+def supervise_with(attempt, patch):
+    """Start a supervisor in which some code has changed something first."""
+    code = "import errno, os, sys, time; from pathlib import Path; "
+    code += "from retep import processes, supervisor\n" + patch
+    code += "\nsupervisor.run(Path(sys.argv[1]))"
+    return subprocess.Popen([sys.executable, "-c", code, str(attempt.folder)])
+
+
+# Writing these files fails as on a full disk, until there is a file named "space".
+FULL_DISK = """
+write_json = processes.write_json
+def full(file, data):
+    if file.name in NAMES and not (file.parent / "space").exists():
+        (file.parent / ("refused-" + file.name)).touch()
+        raise OSError(errno.ENOSPC, "No space left on device")
+    write_json(file, data)
+processes.write_json = full
+"""
+
+
+def test_full_disk_costs_neither_the_agent_nor_its_result(attempt):
+    attempt.prepare("wait")
+    names = [processes.DESCENDANTS_FILE, "result.json"]
+    supervisor = supervise_with(attempt, f"NAMES = {names!r}" + FULL_DISK)
+    try:
+        attempt.agent.wait_for_launches(1)
+        wait_until((attempt.folder / f"refused-{processes.DESCENDANTS_FILE}").exists)
+        time.sleep(0.5)
+        assert len(attempt.agent.running()) == 1
+        attempt.agent.release()
+        wait_until((attempt.folder / "refused-result.json").exists)
+        time.sleep(0.5)
+        assert supervisor.poll() is None
+        (attempt.folder / "space").touch()
+        result = attempt.result()
+        assert (result["exit_code"], result["stopped"], result["error"]) == (0, False, None)
+        assert supervisor.wait(SECONDS) == 0
+    finally:
+        supervisor.kill()
+        supervisor.wait()
+
+
+def test_stop_is_not_held_up_by_a_result_that_cannot_be_written(attempt):
+    attempt.prepare("hang")
+    supervisor = supervise_with(attempt, "NAMES = ['result.json']" + FULL_DISK)
+    try:
+        attempt.agent.wait_for_launches(1)
+        supervisor.terminate()
+        supervisor.wait(STOP_SECONDS)
+        assert attempt.agent.running() == []
+    finally:
+        supervisor.kill()
+        supervisor.wait()
+
+
+def test_stop_that_arrives_as_setup_ends_is_recorded(attempt):
+    attempt.prepare(setup="pass")
+    patch = """
+run_program = supervisor._run_program
+def then_stop(*args):
+    run_program(*args)
+    os.kill(os.getpid(), 15)
+supervisor._run_program = then_stop
+"""
+    supervisor = supervise_with(attempt, patch)
+    try:
+        result = attempt.result()
+    finally:
+        supervisor.wait(SECONDS)
+    assert (result["stage"], result["stopped"]) == ("setup", True)
+    assert attempt.agent.launches() == []
+
+
+def test_what_could_not_be_stopped_is_recorded(attempt):
+    attempt.prepare()
+    patch = """
+stop = processes.Family.stop
+def incomplete(family, grace):
+    stop(family, grace)
+    return False
+processes.Family.stop = incomplete
+"""
+    supervisor = supervise_with(attempt, patch)
+    try:
+        assert "Not everything" in attempt.result()["error"]
+    finally:
+        supervisor.wait(SECONDS)
+
+
+def test_program_that_becomes_a_daemon_unseen_is_ended(attempt):
+    """Its parents are gone at once, and the supervisor hears of no fork."""
+    code = """
+import os, sys, time
+if os.fork() == 0:
+    os.setsid()
+    if os.fork() == 0:
+        print(os.getpid(), flush=True)
+        time.sleep(60)
+    os._exit(0)
+os.wait()
+while os.path.getsize("../attempt/output.jsonl") == 0:
+    time.sleep(0.01)
+"""
+    attempt.prepare(command=[sys.executable, "-c", code])
+    deaf = "processes.Family.follow = lambda family, seconds: time.sleep(min(seconds, 0.1))"
+    supervisor = supervise_with(attempt, deaf + "\nsupervisor.CHECK_SECONDS = 1000")
+    try:
+        result = attempt.result()
+    finally:
+        supervisor.wait(SECONDS)
+    assert (result["exit_code"], result["error"]) == (0, None)
+    assert not psutil.pid_exists(int((attempt.folder / "output.jsonl").read_text()))
+
+
+def test_leftovers_are_found_by_their_marker_without_any_record(attempt):
+    supervisor, writer = start_with_writer(attempt, "own-session", "stay")
+    os.kill(supervisor.pid, signal.SIGKILL)
+    wait_until(lambda: not is_alive(supervisor))
+    (attempt.folder / processes.DESCENDANTS_FILE).unlink(missing_ok=True)
+    agent = attempt.process()["agent"]
+    assert stop_leftovers(attempt.folder) is True
+    assert not is_alive(agent)

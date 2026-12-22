@@ -668,13 +668,13 @@ def test_ignored_repositories_take_one_git_call_per_outer_repository(root, monke
         kept.append(make_repo(outer / "own", commit=False))
     kept.append(make_repo(root / "without"))
     calls = []
-    real = subprocess.run
+    real = subprocess.Popen
 
     def counted(command, **settings):
         calls.append(command)
         return real(command, **settings)
 
-    monkeypatch.setattr(subprocess, "run", counted)
+    monkeypatch.setattr(subprocess, "Popen", counted)
     result = scan(root)
 
     assert paths_of(result) == sorted(kept)

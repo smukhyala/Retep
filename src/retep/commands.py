@@ -17,6 +17,7 @@ from retep import client, codex_cli, config, jobcommands, launchd, paths, render
 
 # Adding or relinking a project waits for a refresh, like status --refresh.
 REFRESH_TIMEOUT = 600
+NO_ANSWER = "Retep's daemon did not answer in time. It may still be working on the request."
 NO_DAEMON = "Retep's daemon is not answering. Start it with: retep daemon run"
 
 
@@ -51,6 +52,9 @@ def dispatch(name: str, args: list[str]) -> int:
     except UsageError as error:
         _complain(f"Usage: retep {error}")
         return 2
+    except client.NoAnswer:
+        _complain(NO_ANSWER)
+        return 3
     except client.DaemonUnavailable:
         _complain(NO_DAEMON)
         return 3
@@ -288,10 +292,18 @@ def _check(name: str, ok: bool, detail: str) -> dict:
 
 def _confirm(question: str, out) -> bool:
     """Ask on out. Anything but yes, including no answer at all, means no."""
+    return _ask_yes(question, out) is True
+
+
+def _ask_yes(question: str, out) -> bool | None:
+    """Ask on out. Return None if the input has ended, as it has without a terminal."""
     print(f"{question} [y/N] ", end="", file=out, flush=True)
     try:
         answer = input()
-    except (EOFError, KeyboardInterrupt):
+    except EOFError:
+        print(file=out)
+        return None
+    except KeyboardInterrupt:
         print(file=out)
         return False
     return answer.strip().lower() in ("y", "yes")

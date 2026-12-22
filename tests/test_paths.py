@@ -80,3 +80,18 @@ def test_job_id_cannot_name_another_place(retep_home, job_id):
     with pytest.raises(ValueError):
         paths.job_folder(job_id)
     assert not (retep_home / "jobs").exists()
+
+
+def test_a_link_in_the_place_of_a_job_folder_is_refused(retep_home, tmp_path):
+    target = tmp_path / "other"
+    target.mkdir(mode=0o755)
+    (retep_home / "tmp").mkdir()
+    (retep_home / "tmp" / "7f3a01").symlink_to(target)
+    with pytest.raises(RuntimeError, match="is a link"):
+        paths.temporary_folder("7f3a01")
+    assert target.stat().st_mode & 0o777 == 0o755
+
+
+def test_the_folder_of_all_worktrees_may_be_a_link(retep_home, tmp_path):
+    (retep_home / "worktrees").symlink_to(tmp_path)
+    assert paths.worktree_folder("7f3a01").resolve() == (tmp_path / "7f3a01").resolve()

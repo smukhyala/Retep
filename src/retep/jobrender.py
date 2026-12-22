@@ -6,7 +6,7 @@ Job text is untrusted. As in render, it only reaches Text objects, after clean()
 import shlex
 import time
 
-from rich.console import Group, RenderableType
+from rich.console import Console, ConsoleOptions, Group, RenderableType, RenderResult
 from rich.table import Table
 from rich.text import Text
 
@@ -15,13 +15,51 @@ from retep.render import age, clean, first_line, state_name
 MAX_FILES = 50
 # How much of a failed command's output the log shows.
 OUTPUT_LINES = 5
+# Below this width, as on a phone, a job takes two lines instead of a table row.
+TABLE_WIDTH = 80
+COMMIT_LENGTH = 12
 
 
 def render_jobs(jobs: list[dict], now: float) -> RenderableType:
-    """Return a table of jobs, in the order given. jobs is "jobs" from GET /jobs."""
+    """Return a list of jobs, in the order given. jobs is "jobs" from GET /jobs."""
     if not jobs:
         return Text("No jobs yet. Start one with: retep run <project> <task>")
-    table = Table("Job", "Project", "State", "Age", "Agent", "Task", box=None)
+    return _JobList(jobs, now)
+
+
+class _JobList:
+    """Jobs as a table, or as short lines where a table would cut IDs and states."""
+
+    def __init__(self, jobs: list[dict], now: float):
+        self.jobs = jobs
+        self.now = now
+
+    def __rich_console__(self, console: Console, options: ConsoleOptions) -> RenderResult:
+        if options.max_width < TABLE_WIDTH:
+            yield _job_lines(self.jobs, self.now)
+        else:
+            yield _job_table(self.jobs, self.now)
+
+
+def _job_lines(jobs: list[dict], now: float) -> Group:
+    parts = []
+    for job in jobs:
+        head = Text(clean(job["id"]), style="cyan")
+        head.append(f" · {state_name(job['state'])} · {age(job['created_at'], now)}", style="default")
+        parts.append(head)
+        parts.append(Text(f"{clean(job['project_name'])}: {first_line(job['prompt'])}"))
+        parts.append(Text(""))
+    return Group(*parts[:-1])
+
+
+def _job_table(jobs: list[dict], now: float) -> Table:
+    table = Table(box=None)
+    table.add_column("Job", no_wrap=True)
+    table.add_column("Project", overflow="fold")
+    table.add_column("State", no_wrap=True)
+    table.add_column("Age", no_wrap=True)
+    table.add_column("Agent")
+    table.add_column("Task")
     for job in jobs:
         table.add_row(
             Text(clean(job["id"]), style="cyan"),
@@ -34,10 +72,20 @@ def render_jobs(jobs: list[dict], now: float) -> RenderableType:
     return table
 
 
+def step_after(job_id: str, state: str) -> str:
+    """Return the one command to go on with once a job gets no more events."""
+    if state == "needs_approval":
+        return f"Decide: retep approve {job_id}"
+    if state == "interrupted":
+        return f"Continue it: retep resume {job_id}"
+    return f"Show it: retep jobs {job_id}"
+
+
 def render_job(job: dict, now: float) -> RenderableType:
     """Return one job with its report, branch, changed files and next step.
 
-    job is "job" from GET /jobs/{id}.
+    job is "job" from GET /jobs/{id}. Print it with crop=False: its commands are single lines
+    of any length, so that the terminal wraps them and they are copied whole.
     """
     title = f"job {clean(job['id'])} · {clean(job['project_name'])} · {state_name(job['state'])}"
     parts = [Text(title, style="bold")]
@@ -62,7 +110,11 @@ def render_job(job: dict, now: float) -> RenderableType:
         _add_section(parts, f"Changed files ({len(changed)})", lines)
     steps = _next_steps(job)
     if steps:
-        _add_section(parts, "Next", steps)
+        _add_section(parts, "Next", [])
+        for label, command in steps:
+            parts.append(Text("  " + label))
+            if command:
+                parts.append(Text("    " + command, no_wrap=True, overflow="ignore"))
     return Group(*parts)
 
 
@@ -76,6 +128,8 @@ def render_event(event: dict) -> Text:
         lines = [""]
     if kind == "setup":
         lines[0] = "setup: " + lines[0]
+    elif kind == "setup_started":
+        lines[0] = "setup started: " + lines[0]
     elif kind == "command":
         lines[0] = "$ " + lines[0]
     elif kind == "file":
@@ -135,29 +189,33 @@ def _fact_lines(job: dict, now: float) -> list[Text]:
     return result
 
 
-def _next_steps(job: dict) -> list[str]:
-    """Say what can be done with the job now."""
+def _next_steps(job: dict) -> list[tuple[str, str]]:
+    """Say what can be done with the job now, each with its command, which may be empty."""
     job_id = clean(job["id"])
     state = job["state"]
     steps = []
     if state in ("queued", "running"):
-        steps.append(f"Watch it: retep logs {job_id} --follow")
-        steps.append(f"Stop it: retep stop {job_id}")
+        steps.append(("Watch it:", f"retep logs {job_id} --follow"))
+        steps.append(("Stop it:", f"retep stop {job_id}"))
         return steps
     if job["changed_files"] and job["base_commit"] and job["branch"]:
-        command = f"git diff {shlex.quote(clean(job['base_commit']))} {shlex.quote(clean(job['branch']))}"
-        steps.append(f"Review it, in the project folder: {command}")
+        start = shlex.quote(clean(job["base_commit"])[:COMMIT_LENGTH])
+        command = f"git diff {start} {shlex.quote(clean(job['branch']))}"
+        steps.append(("Review it, in the project folder:", command))
     report = job["report"]
     if state == "needs_approval":
         if report is not None and report["requested_profile"]:
-            steps.append(f"Decide: retep approve {job_id}")
+            steps.append(("Decide:", f"retep approve {job_id}"))
         else:
-            steps.append("Only you can do this. Do it yourself, then:")
-            steps.append(f'retep resume {job_id} "<what you did>"')
+            command = f'retep resume {job_id} "<what you did>"'
+            steps.append(("Only you can do this. Do it yourself, then:", command))
     elif state == "interrupted":
-        steps.append(f"Continue it: retep resume {job_id}")
+        steps.append(("Continue it:", f"retep resume {job_id}"))
+        steps.append(("Drop it, and keep its work:", f"retep stop {job_id}"))
     elif state in ("failed", "succeeded"):
-        steps.append(f'Ask for more: retep resume {job_id} "<message>"')
+        if state == "failed":
+            steps.append(("See all output, with setup:", f"retep logs {job_id} --raw"))
+        steps.append(("Ask for more:", f'retep resume {job_id} "<message>"'))
     return steps
 
 

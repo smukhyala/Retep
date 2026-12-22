@@ -327,6 +327,7 @@ def test_status_shows_needs_you_and_running_jobs():
     assert "job 7f3a01  meshcam" in needs and "old name" not in text
     assert "wants network access: to install a package" in needs
     assert "needs you: push the branch" in needs
+    assert "retep jobs <id>" in needs
     assert "interrupted · Fix the seams" in needs and "and more" not in text
     assert running.index("81c004") < running.index("99dd05") < running.index("node")
     assert "claude · 6 min · Fix the seams" in running

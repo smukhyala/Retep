@@ -58,6 +58,8 @@ def test_redact_is_fast_on_long_text():
     started = time.monotonic()
     redact("a-" * 100_000)
     redact("token" * 40_000)
+    redact("-eyJ" * 250_000)
+    redact("eyJ" + "-eyJ" * 100_000 + ".a.")
     assert time.monotonic() - started < 5
 
 
@@ -81,3 +83,11 @@ def test_every_string_in_a_value_is_redacted():
         "number": 3,
         "none": None,
     }
+
+
+def test_web_tokens_are_masked_wherever_they_stand():
+    token = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0In0.abc-def_123"
+    for before in ["", "x ", "session-", "a.", "a-eyJ-", '"']:
+        shown = redact(before + token + " end")
+        assert "eyJzdWIi" not in shown and "abc-def_123" not in shown
+        assert shown.endswith("[redacted] end")

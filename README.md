@@ -34,10 +34,10 @@ Every command takes `--json`. `retep` alone opens a prompt where the same comman
 | `projects relink <name> <path>` | Reconnect a project that moved |
 | `projects allow <name>` | Let agents run in a project, after showing its folder and setup command. `--setup CMD` or `--no-setup` replaces the proposed command |
 | `projects disallow <name>` | Refuse new jobs there |
-| `run <project> <task>` | Start a job. Options: `--profile read`, `edit` (the default) or `edit+network`, `--from REF`, `--agent A`, `--follow` |
+| `run <project> <task>` | Start a job. Options: `--profile read`, `edit` (the default) or `edit+network`, `--from REF`, `--agent A`, `--follow`. With `--follow` it exits with 1 unless the job succeeds |
 | `jobs`, `jobs <id>` | List jobs, newest first, or show one with its report, branch, changed files and next step |
-| `logs <id>` | Show a job's events. `--follow` keeps watching, and Ctrl-C ends only the watching. `--raw` shows the agent's own output |
-| `stop <id>` | Stop a job |
+| `logs <id>` | Show a job's events. `--follow` keeps watching, and Ctrl-C ends only the watching. `--raw` shows all output of the setup command and the agent |
+| `stop <id>` | Stop a job, or drop an interrupted one. Its work is kept |
 | `resume <id> [message]` | Give a job another attempt. `--agent A` hands it to another agent |
 | `approve <id>` | Show what a job asks for, then approve or refuse it. Needs a terminal |
 | `doctor` | Check the installation, changing nothing |
@@ -61,7 +61,9 @@ uv run retep logs <id> --follow
 - Two jobs run at once and the rest wait. Change `max_jobs` in `config.toml` for more.
 - A job keeps running when you close the terminal or restart the daemon. Retep never starts the same attempt twice.
 - An agent cannot ask while it works. A job that needs more stops and appears under NEEDS YOU; `approve` grants the request for one attempt.
-- The setup command runs before a job's first attempt only, and it does so with network access and outside the agent's sandbox.
+- The setup command runs before a job's agent first starts, with network access and outside the agent's sandbox. If it fails or is interrupted, `resume` runs it again; once an agent has worked in the folder, it never runs.
+- Setup runs the code of the commit a job starts from. If that is the work of an earlier job which is on no branch of your own, `run` warns you. Review such work first.
+- Files committed to the project are in the worktree, including a committed `.env`, and the agent can read them. `run` warns about those too.
 
 ## Tests
 

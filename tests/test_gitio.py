@@ -125,3 +125,27 @@ def test_write_switches_configured_hooks_off_by_name(tmp_path, monkeypatch, name
     assert not marker.exists()
     git(repo, "update-ref", "refs/heads/two", "HEAD")
     assert marker.exists()
+
+
+def test_git_that_takes_too_long_can_remove_its_lock(tmp_path, monkeypatch):
+    lock = tmp_path / "index.lock"
+    script = f"touch '{lock}'; trap \"rm '{lock}'; exit 1\" TERM; sleep 30 & wait"
+    fake_git(tmp_path, monkeypatch, script)
+    with pytest.raises(GitError, match="timed out"):
+        run_git(tmp_path, ["log"], timeout=1)
+    assert not lock.exists()
+
+
+def test_git_that_ignores_the_request_is_killed(tmp_path, monkeypatch):
+    monkeypatch.setattr("retep.gitio.END_SECONDS", 0.3)
+    fake_git(tmp_path, monkeypatch, "trap '' TERM; sleep 30")
+    started = time.monotonic()
+    with pytest.raises(GitError, match="timed out"):
+        run_git(tmp_path, ["log"], timeout=0.5)
+    assert time.monotonic() - started < 10
+
+
+def test_git_has_its_own_process_group(tmp_path, monkeypatch):
+    fake_git(tmp_path, monkeypatch, "ps -o pgid= -p $$; echo $$")
+    group, own = run_git(tmp_path, ["log"]).split()
+    assert group == own

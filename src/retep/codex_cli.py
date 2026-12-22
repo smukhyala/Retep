@@ -83,6 +83,9 @@ def build_command(
         str(program),
         "exec",
         "--ignore-user-config",
+        # Separate from the configuration: a rule of the person's that always allows a command
+        # could run it outside the sandbox.
+        "--ignore-rules",
         "--skip-git-repo-check",
         "--json",
         "--output-schema",

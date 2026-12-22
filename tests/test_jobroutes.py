@@ -311,3 +311,17 @@ def test_unknown_and_ambiguous_jobs_are_refused(client, runner, app_folder, monk
             assert refused(answer).startswith(message)
     assert runner.calls == []
 
+
+def test_a_refusal_is_redacted(client, runner, app_folder):
+    runner.error = OSError("cannot use token=abc123xyz")
+    detail = refused(client.post("/jobs", json={"project": "app", "prompt": "x"}))
+    assert "[redacted]" in detail and "abc123xyz" not in detail
+
+
+def test_hidden_project_cannot_be_allowed(client, jobs, store, app_folder):
+    # Not found any more, though its folder is still there.
+    store.sync_projects([])
+    assert store.projects()[0].hidden
+    detail = refused(client.post("/projects/allow", json={"name": "app", "setup_command": None}))
+    assert detail == "There is no project named app."
+    assert jobs.permission(store.projects()[0].id) == (False, None)

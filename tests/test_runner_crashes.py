@@ -13,7 +13,16 @@ from job_world import World
 from retep import paths
 
 SCRIPT = Path(__file__).with_name("crash_at.py")
-KINDS = ["started", "setup", "message", "command", "file", "usage", "finished"]
+KINDS = [
+    "started",
+    "setup_started",
+    "setup",
+    "message",
+    "command",
+    "file",
+    "usage",
+    "finished",
+]
 
 # No attempt is on record yet, or its supervisor lives on. The job goes on by itself.
 CONTINUES = [

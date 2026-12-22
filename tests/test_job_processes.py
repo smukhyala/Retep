@@ -204,3 +204,68 @@ def test_stop_tree_spares_the_group_a_process_only_belongs_to(start):
     finally:
         member.kill()
         member.wait(10)
+
+
+# Its child moves to a session of its own, and this program ends when told to.
+DAEMONIZES = f"""
+import os, sys, time
+sys.stdin.readline()
+if os.fork() == 0:
+    os.setsid()
+    with open(sys.argv[1], "w") as handle:
+        handle.write(str(os.getpid()) + "\\n")
+    time.sleep({LIFETIME})
+    os._exit(0)
+"""
+
+
+def test_family_finds_a_child_whose_fork_it_did_not_see(start, child_of, tmp_path):
+    process = start(DAEMONIZES, tmp_path / "child", stdin=subprocess.PIPE)
+    family = processes.Family([identify(process.pid)])
+    try:
+        process.stdin.write(b"go\n")
+        process.stdin.close()
+        child = child_of()
+        process.wait(10)
+        assert os.getsid(child.pid) == child.pid and psutil.Process(child.pid).ppid() == 1
+        family.refresh()
+        assert family.known.get(child.pid) == child
+        assert family.stop(5)
+        assert not is_alive(child)
+    finally:
+        family.close()
+
+
+def test_child_of_a_process_with_a_reused_id_is_spared(start, child_of, tmp_path):
+    process = start(PARENT, tmp_path / "child", "same-session", "stay")
+    child = child_of()
+    record = identify(process.pid)
+    family = processes.Family([])
+    try:
+        # What was known by this ID ended, and another process has it now.
+        family.known[process.pid] = ProcessRecord(process.pid, record.started_at - 1)
+        assert family.stop(0.1)
+        assert family.known == {}
+    finally:
+        family.close()
+    assert is_alive(child) and process.poll() is None
+
+
+def test_session_older_than_the_record_is_not_its_own(start):
+    process = start(SLEEP)
+    member = identify(process.pid)
+    gone = 999_999
+    row = processes.Row(process.pid, 1, gone, gone, 1, 1)
+    assert processes._has_session(ProcessRecord(gone, member.started_at - 1), [row])
+    assert not processes._has_session(ProcessRecord(gone, member.started_at + 1), [row])
+
+
+def test_stop_tree_says_whether_everything_is_gone(start, monkeypatch):
+    process = start(SLEEP)
+    record = identify(process.pid)
+    with monkeypatch.context() as patch:
+        # As for a process of another user.
+        patch.setattr(processes, "_send", lambda pid, number: None)
+        patch.setattr(processes, "KILL_SECONDS", 0.1)
+        assert stop_tree(record, 0.1) is False
+    assert stop_tree(record) is True

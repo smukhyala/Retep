@@ -112,6 +112,7 @@ def _add_jobs_and_processes(parts: list, view: dict, failed: set, now: float) ->
             running.append((label, name, _job_progress(job, attempt, now)))
     if needs_you:
         _add_section(parts, "NEEDS YOU", _grid(needs_you))
+        parts.append(Text("  What to do: retep jobs <id>", style="dim"))
     has_jobs = bool(running)
     for fact, count in _running_groups(view["running"]):
         stale = now - fact["observed_at"] > STALE_SECONDS

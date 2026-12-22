@@ -122,7 +122,10 @@ def test_status_shows_jobs_from_the_job_store(daemon_client, jobs, project):
     assert "wants network access: A package is missing" in output
     answer = json.loads(shell("status", "--json"))
     assert answer["job_attempts"] == {running.id: {"agent": "codex", "started_at": 10.0}}
-    assert [job["id"] for job in answer["jobs"]] == [asks.id, running.id, queued.id]
+    listed = []
+    for job in answer["jobs"]:
+        listed.append(job["id"])
+    assert listed == [asks.id, running.id, queued.id]
 
 
 def test_daemon_status_without_a_job_store_has_no_jobs(store):

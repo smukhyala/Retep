@@ -446,8 +446,9 @@ def test_setup_runs_once(running):
     running.wait(job.id)
     assert count.read_text() == "ran\n"
     events = running.runner.events(job.id)
-    assert events[1].kind == "setup"
-    assert events[1].data == {"exit_code": 0}
+    assert events[1].kind == "setup_started"
+    assert events[2].kind == "setup"
+    assert events[2].data == {"exit_code": 0}
     assert running.kinds(job.id).count("setup") == 1
 
 
@@ -457,7 +458,7 @@ def test_failed_setup_fails_the_job_before_the_agent(running):
     failed = running.wait(job.id)
     assert failed.state == "failed"
     assert failed.error == "The setup command failed (exit code 7): no such package"
-    assert running.kinds(job.id) == ["started", "setup", "finished"]
+    assert running.kinds(job.id) == ["started", "setup_started", "setup", "finished"]
     assert running.agent.launches() == []
 
 

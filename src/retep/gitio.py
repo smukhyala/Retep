@@ -1,9 +1,12 @@
 """The only place that runs git."""
 
 import os
+import signal
 import subprocess
 import time
 from pathlib import Path
+
+import psutil
 
 from retep.redact import redact
 
@@ -11,6 +14,8 @@ from retep.redact import redact
 REPOSITORY_VARIABLES = ["GIT_COMMON_DIR", "GIT_DIR", "GIT_INDEX_FILE", "GIT_WORK_TREE"]
 # Enough for checking out a large project.
 WRITE_SECONDS = 300
+# How long git may take to remove its lock files after it was told to end.
+END_SECONDS = 5
 # Every hook that a local command can run.
 HOOK_EVENTS = [
     "applypatch-msg",
@@ -71,6 +76,24 @@ def run_git_write(git_dir: Path, work_tree: Path, args: list[str]) -> str:
     if result.returncode != 0:
         raise _failure(args[0], result)
     return result.stdout
+
+
+def is_running_in(git_dir: Path, work_tree: Path) -> bool:
+    """Say whether any git is working on this git data or in this folder now.
+
+    One that an earlier Retep started may still be, after that Retep was killed.
+    """
+    for process in psutil.process_iter():
+        try:
+            if process.name() != "git":
+                continue
+            if str(git_dir) in process.cmdline():
+                return True
+            if Path(process.cwd()).is_relative_to(work_tree):
+                return True
+        except (psutil.Error, OSError):
+            continue  # It ended, or belongs to another user.
+    return False
 
 
 def ignored(path: Path, names: list[str], timeout: float = 10) -> set[str]:
@@ -146,7 +169,10 @@ def _run(
     errors: str,
     given: str = "",
 ) -> subprocess.CompletedProcess:
-    """Run git on the repository that the options in where name."""
+    """Run git on the repository that the options in where name.
+
+    It gets a process group of its own, so Ctrl-C in the daemon's terminal does not reach it.
+    """
     # A repository's own configuration can name a program for git to run as fsmonitor.
     command = ["git", "-c", "core.fsmonitor=false"]
     command.extend(where)
@@ -161,19 +187,42 @@ def _run(
     environment["GIT_NO_LAZY_FETCH"] = "1"
     environment["LC_ALL"] = "C"
     try:
-        return subprocess.run(
+        process = subprocess.Popen(
             command,
             env=environment,
-            input=given,
-            capture_output=True,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
             encoding="utf-8",
             errors=errors,
-            timeout=timeout,
+            process_group=0,
         )
-    except subprocess.TimeoutExpired as error:
-        raise GitError(f"git {args[0]} timed out after {timeout:.2g} s") from error
     except OSError as error:
         raise GitError(f"git could not be started: {error}") from error
+    with process:
+        try:
+            output, problems = process.communicate(given, timeout)
+        except subprocess.TimeoutExpired as error:
+            _end(process)
+            raise GitError(f"git {args[0]} timed out after {timeout:.2g} s") from error
+        except BaseException:
+            _end(process)
+            raise
+    return subprocess.CompletedProcess(command, process.returncode, output, problems)
+
+
+def _end(process: subprocess.Popen) -> None:
+    """End git and what it started. Killed at once, it would leave its lock files behind."""
+    for number in [signal.SIGTERM, signal.SIGKILL]:
+        try:
+            os.killpg(process.pid, number)
+        except (ProcessLookupError, PermissionError):
+            pass  # It has ended.
+        try:
+            process.communicate(timeout=END_SECONDS)
+            return
+        except subprocess.TimeoutExpired:
+            continue
 
 
 def _failure(name: str, result: subprocess.CompletedProcess) -> GitError:

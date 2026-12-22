@@ -6,12 +6,14 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from retep import paths
-from retep.gitio import GitError, run_git, run_git_write
+from retep.gitio import WRITE_SECONDS, GitError, is_running_in, run_git, run_git_write
 from retep.models import Project
 from retep.redact import redact
 
 STATUS_SECONDS = 60
 GITLINK_MODE = "160000"
+# Git holds the lock of a branch only for a moment. An older one was left behind.
+OLD_LOCK_SECONDS = 10
 
 
 class IsolationError(Exception):
@@ -84,6 +86,29 @@ def discard_unused(project: Project, job_id: str) -> None:
         _discard(common_dir, project.path, paths.worktree_folder(job_id).resolve(), branch)
     except (GitError, OSError, ValueError) as error:
         raise IsolationError(f"An unfinished copy could not be removed: {error}") from error
+
+
+def tracked_files(workspace: Workspace) -> list[str]:
+    """Return the names of the files that came with the copy."""
+    names = []
+    for name in _read(workspace, ["ls-files", "-z"]).split("\0"):
+        if name:
+            names.append(name)
+    return names
+
+
+def unreviewed_job(workspace: Workspace) -> str | None:
+    """Return the job whose commit the copy starts from or after, if there is one.
+
+    A commit counts only while it is on no branch or tag but those Retep made.
+    """
+    args = ["rev-list", "--max-count=1", "--no-commit-header", "--format=%s"]
+    args.extend(["--grep=^Retep job [0-9a-f]*: ", workspace.base_commit, "--not"])
+    args.extend(["--exclude=retep/*", "--branches", "--exclude=*/retep/*", "--remotes", "--tags"])
+    title = _read(workspace, args)
+    if not title:
+        return None
+    return title.split()[2].rstrip(":")
 
 
 def commit(workspace: Workspace, message: str) -> str | None:
@@ -217,6 +242,7 @@ def _stage(workspace: Workspace) -> None:
     Git would record those only as a commit ID, fail on one without commits, and run git
     status inside one already recorded, which can start programs that the agent chose.
     """
+    _clear_locks(workspace)
     head = _write(workspace, ["rev-parse", "--symbolic-full-name", "HEAD"]).strip()
     if head != f"refs/heads/{workspace.branch}":
         raise IsolationError(f"The worktree is no longer on branch {workspace.branch}.")
@@ -232,6 +258,37 @@ def _stage(workspace: Workspace) -> None:
         if name.endswith("/"):
             args.append(f":(exclude,literal){name.rstrip('/')}")
     _write(workspace, args)
+
+
+def _clear_locks(workspace: Workspace) -> None:
+    """Remove the locks of a git that was killed. Nobody else would, and every commit would fail."""
+    branch_lock = workspace.common_dir / "refs" / "heads" / f"{workspace.branch}.lock"
+    locks = [workspace.git_dir / "index.lock", workspace.git_dir / "HEAD.lock", branch_lock]
+    end = time.monotonic() + WRITE_SECONDS
+    for lock in locks:
+        while lock.exists() and _is_held(lock, workspace, lock == branch_lock):
+            if time.monotonic() >= end:
+                raise GitError("another git is still working in the worktree")
+            time.sleep(0.2)
+        lock.unlink(missing_ok=True)
+
+
+def _is_held(lock: Path, workspace: Workspace, is_shared: bool) -> bool:
+    """Say whether a lock may still be in use. A git anywhere can hold a shared one."""
+    if is_shared:
+        try:
+            if time.time() - lock.stat().st_mtime < OLD_LOCK_SECONDS:
+                return True
+        except FileNotFoundError:
+            return False
+    return is_running_in(workspace.git_dir, workspace.path)
+
+
+def _read(workspace: Workspace, args: list[str]) -> str:
+    try:
+        return run_git(workspace.path, args)
+    except GitError as error:
+        raise IsolationError(f"The copy could not be read: {error}") from error
 
 
 def _write(workspace: Workspace, args: list[str]) -> str:

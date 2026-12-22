@@ -107,13 +107,19 @@ def worktree_folder(job_id: str) -> Path:
 
 
 def _private_folder(*names: str) -> Path:
-    """Create a folder below home(), and each one above it, with mode 0700."""
+    """Create a folder below home(), and each one above it, with mode 0700.
+
+    A link in the place of a job's folder, or of one in it, is refused: an agent may have put
+    it there. The person may have moved the folder of all jobs to another disk.
+    """
     for name in names:
         if name in ("", ".", "..") or "/" in name:
             raise ValueError(f'"{name}" is not a folder name.')
     folder = home()
     for name in names:
         folder = folder / name
+        if folder.parent != home() and folder.is_symlink():
+            raise RuntimeError(f"{folder} is a link, so it is not used.")
         folder.mkdir(mode=0o700, exist_ok=True)
         folder.chmod(0o700)
     return folder

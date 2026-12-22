@@ -5,12 +5,14 @@ import json
 import os
 import select
 import signal
+import struct
 import subprocess
 import sys
 import threading
 import time
 from dataclasses import asdict, dataclass
 from pathlib import Path
+from typing import NamedTuple
 
 import psutil
 
@@ -23,6 +25,11 @@ DESCENDANTS_FILE = "descendants.json"
 # From sys/proc_info.h: list the processes that have a given parent.
 PROC_PPID_ONLY = 6
 MOST_CHILDREN = 8192
+# From sys/proc_info_private.h: a process's own version, and that of the one that forked it.
+PROC_PIDUNIQIDENTIFIERINFO = 17
+VERSIONS = struct.Struct("16x8x8xii16x")
+# In the environment of an attempt's programs: its folder. What they start inherits it.
+MARKER = "RETEP_ATTEMPT"
 
 _system = ctypes.CDLL(None)
 
@@ -33,6 +40,17 @@ class ProcessRecord:
 
     pid: int
     started_at: float
+
+
+class Row(NamedTuple):
+    """What the system says of one running process."""
+
+    pid: int
+    parent: int
+    group: int
+    session: int
+    version: int
+    parent_version: int  # of the process that forked it, also after that one has ended
 
 
 def identify(pid: int) -> ProcessRecord:
@@ -58,14 +76,29 @@ class Family:
 
     A command can move to its own session, leave a program behind and end. Nothing then ties
     that program to the agent any more, so descendants are noted while their parents still run:
-    the system reports each fork, and follow() looks up the new process. One is missed only if
-    its parent leaves the session and ends within the moment between the fork and that look,
-    or if follow() is not being called at the time.
+    the system reports each fork, and follow() looks up the new process.
+
+    refresh() finds what follow() missed. The system remembers which process forked another by
+    a version, which no other process gets and which changes when it runs another program. If
+    that one was never seen either, the marker in the environment still tells whose it is. One
+    is missed only if its environment is hidden, as for macOS's own programs, or was cleared,
+    and it was forked by a process that ended before it was seen.
     """
 
-    def __init__(self, records: list[ProcessRecord], signals: tuple[int, ...] = ()) -> None:
-        """Follow the processes. follow() also returns early when one of the signals comes."""
+    def __init__(
+        self,
+        records: list[ProcessRecord],
+        signals: tuple[int, ...] = (),
+        marker: str | None = None,
+    ) -> None:
+        """Follow the processes, and all whose environment has this value of MARKER.
+
+        follow() also returns early when one of the signals comes.
+        """
         self.known: dict[int, ProcessRecord] = {}
+        self._versions: set[int] = set()  # of everything that was ever known
+        self._marker = marker
+        self._looked_at: dict[int, int] = {}  # versions by ID, of those without the marker
         self._queue = select.kqueue()
         for number in signals:
             self._watch(number, select.KQ_FILTER_SIGNAL, 0)
@@ -89,19 +122,28 @@ class Family:
         """Wait until something happens, at most the given time, and note new processes."""
         for event in self._queue.control(None, 64, seconds):
             if event.filter == select.KQ_FILTER_PROC and event.ident in self.known:
+                self._note_version(self.known[event.ident])
                 self._add_children(event.ident)
 
     def refresh(self) -> None:
         """Compare with all running processes: add what is missing and drop what is gone."""
         table = _process_table()
+        for record in list(self.known.values()):
+            # Before anything is matched by ID: a reused one says nothing about its children.
+            if _is_reused(record):
+                del self.known[record.pid]
+            else:
+                self._note_version(record)
+        self._add_marked(table)
         is_growing = True
         while is_growing:
             is_growing = False
-            for pid, parent, group, session in table:
-                if pid in self.known:
+            for row in table:
+                if row.pid in self.known:
                     continue
-                if parent in self.known or group in self.known or session in self.known:
-                    if self._add_pid(pid):
+                is_ours = row.parent in self.known or row.parent_version in self._versions
+                if is_ours or row.group in self.known or row.session in self.known:
+                    if self._add_pid(row.pid):
                         is_growing = True
         for record in list(self.known.values()):
             if not _is_same(record) and not _has_session(record, table):
@@ -116,6 +158,7 @@ class Family:
     def _signal_until_gone(self, number: int, seconds: float) -> bool:
         """Send a signal once to every process, also to new ones, and wait for the end."""
         signalled = set()
+        was_quiet = False
         end = time.monotonic() + seconds
         while True:
             self.refresh()
@@ -128,7 +171,12 @@ class Family:
                     signalled.add(record.pid)
                     _send(record.pid, number)
             if not alive:
-                return True
+                if was_quiet:
+                    return True
+                # One may have started another and ended since the look at all processes.
+                was_quiet = True
+                continue
+            was_quiet = False
             if time.monotonic() >= end:
                 return False
             next_look = time.monotonic() + POLL_SECONDS
@@ -137,7 +185,27 @@ class Family:
 
     def _add(self, record: ProcessRecord) -> None:
         self.known[record.pid] = record
-        self._watch(record.pid, select.KQ_FILTER_PROC, select.KQ_NOTE_FORK)
+        notes = select.KQ_NOTE_FORK | select.KQ_NOTE_EXEC
+        self._watch(record.pid, select.KQ_FILTER_PROC, notes)
+        self._note_version(record)
+
+    def _note_version(self, record: ProcessRecord) -> None:
+        version = _versions(record.pid)[0]
+        # Checked afterwards, so the version was not that of a later process with the ID.
+        if version != 0 and _is_same(record):
+            self._versions.add(version)
+
+    def _add_marked(self, table: list[Row]) -> None:
+        """Add every process that has the marker in its environment."""
+        if self._marker is None:
+            return
+        for row in table:
+            if row.pid in self.known or self._looked_at.get(row.pid) == row.version:
+                continue
+            if _marker_of(row.pid) == self._marker:
+                self._add_pid(row.pid)
+            else:
+                self._looked_at[row.pid] = row.version
 
     def _add_pid(self, pid: int) -> bool:
         try:
@@ -164,27 +232,33 @@ class Family:
             pass
 
 
-def stop_tree(record: ProcessRecord, grace: float = 5) -> None:
+def stop_tree(record: ProcessRecord, grace: float = 5) -> bool:
     """End the process, its group and session and all descendants, by force after grace seconds.
 
     A descendant in a session of its own is found only while its parents still run. Those that
     a supervisor noted earlier are stopped by the supervisor, or by stop_leftovers.
+    Returns whether everything found is gone.
     """
-    _stop([record], grace)
+    return _stop([record], grace)
 
 
-def stop_leftovers(attempt_folder: Path, grace: float = 5) -> None:
-    """End what the program of a dead supervisor had started, as far as it was noted.
+def stop_leftovers(attempt_folder: Path, grace: float = 5) -> bool:
+    """End what the program of a dead supervisor had started, as far as it was noted or has the marker.
 
-    The supervisor stops all of this itself. This is for one that was killed.
+    The supervisor stops all of this itself. This is for one that was killed. Returns whether
+    everything found is gone.
     """
+    return _stop(descendants(attempt_folder), grace, str(attempt_folder.resolve()))
+
+
+def descendants(attempt_folder: Path) -> list[ProcessRecord]:
+    """Return what a supervisor noted of its program and what that started."""
     file = attempt_folder / DESCENDANTS_FILE
-    if not file.exists():
-        return
     records = []
-    for data in json.loads(file.read_text(encoding="utf-8")):
-        records.append(ProcessRecord(**data))
-    _stop(records, grace)
+    if file.exists():
+        for data in json.loads(file.read_text(encoding="utf-8")):
+            records.append(ProcessRecord(**data))
+    return records
 
 
 def start_supervisor(attempt_folder: Path) -> ProcessRecord:
@@ -246,11 +320,11 @@ def write_json(file: Path, data: dict) -> None:
     os.replace(temporary, file)
 
 
-def _stop(records: list[ProcessRecord], grace: float) -> None:
+def _stop(records: list[ProcessRecord], grace: float, marker: str | None = None) -> bool:
     # The given processes come first: a supervisor must be told before its agent ends.
-    family = Family(records)
+    family = Family(records, marker=marker)
     try:
-        family.stop(grace)
+        return family.stop(grace)
     finally:
         family.close()
 
@@ -263,17 +337,25 @@ def _is_same(record: ProcessRecord) -> bool:
         return False
 
 
-def _has_session(record: ProcessRecord, table: list[tuple[int, int, int, int]]) -> bool:
+def _is_reused(record: ProcessRecord) -> bool:
+    """Say whether the ID now belongs to another process."""
+    try:
+        return identify(record.pid) != record
+    except psutil.NoSuchProcess:
+        return False
+
+
+def _has_session(record: ProcessRecord, table: list[Row]) -> bool:
     """Say whether the session that a gone process led still has members."""
     if record.started_at < psutil.boot_time():
         return False
     members = []
-    for pid, _, _, session in table:
-        if pid == record.pid:
+    for row in table:
+        if row.pid == record.pid:
             # The ID was given to another process.
             return False
-        if session == record.pid:
-            members.append(pid)
+        if row.session == record.pid:
+            members.append(row.pid)
     # The system gives no new process the ID of a session that still has members.
     for pid in members:
         try:
@@ -298,12 +380,33 @@ def _children(pid: int) -> list[int]:
     return buffer[: max(0, size) // ctypes.sizeof(ctypes.c_int)]
 
 
-def _process_table() -> list[tuple[int, int, int, int]]:
-    """Return the ID, parent, group and session of every running process."""
+def _versions(pid: int) -> tuple[int, int]:
+    """Return the versions of a process and of the one that forked it, or zeros."""
+    buffer = ctypes.create_string_buffer(VERSIONS.size)
+    # The 1 includes a process that has ended but was not waited for.
+    size = _system.proc_pidinfo(
+        pid, PROC_PIDUNIQIDENTIFIERINFO, ctypes.c_uint64(1), buffer, VERSIONS.size
+    )
+    if size != VERSIONS.size:
+        return 0, 0
+    return VERSIONS.unpack(buffer.raw)
+
+
+def _marker_of(pid: int) -> str | None:
+    try:
+        return psutil.Process(pid).environ().get(MARKER)
+    except (psutil.Error, OSError):
+        # It ended, or its environment is hidden.
+        return None
+
+
+def _process_table() -> list[Row]:
+    """Return a row for every running process."""
     table = []
     for pid in psutil.pids():
         try:
-            table.append((pid, psutil.Process(pid).ppid(), os.getpgid(pid), os.getsid(pid)))
+            parent = psutil.Process(pid).ppid()
+            table.append(Row(pid, parent, os.getpgid(pid), os.getsid(pid), *_versions(pid)))
         except (psutil.Error, OSError):
             pass
     return table

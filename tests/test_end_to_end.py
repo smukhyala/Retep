@@ -320,7 +320,7 @@ def test_job_outlives_the_daemon_and_is_recorded(machine, stop_signal):
     kinds = []
     for event in client.get(f"/jobs/{job_id}/events")["events"]:
         kinds.append(event["kind"])
-    assert kinds == ["started", "setup", "message", "finished"]
+    assert kinds == ["started", "setup_started", "setup", "message", "finished"]
     assert "+done = True" in client.get(f"/jobs/{job_id}/diff")["diff"]
     engine = machine.root / "engine"
     assert git(engine, "show", f"retep/{job_id}:parser.py") == "done = True"

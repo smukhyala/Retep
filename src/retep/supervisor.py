@@ -29,7 +29,11 @@ running now, so in the setup stage it is the setup command. SIGTERM stops the at
 
 The supervisor may be killed at any moment. A program therefore records itself in process.json
 before it begins, so that whoever finds the supervisor dead can stop what it left behind.
-What a program leaves running, in its own session or another, is ended with it.
+What a program leaves running, in its own session or another, is ended with it. To recognise
+it, each program also gets the variable processes.MARKER, which holds the attempt folder.
+
+A disk that is full for a while must not cost the agent's work: descendants.json is only a
+safety net, so it is written when that is possible again, and so is result.json.
 """
 
 import json
@@ -43,13 +47,17 @@ from pathlib import Path
 
 from retep import processes
 
-# Shorter than the default of processes.stop_tree, which may be waiting for the supervisor.
+# With processes.KILL_SECONDS and the time to record the result, this has to stay below
+# attemptfiles.STOP_SECONDS, which is how long Retep waits for a supervisor to end.
 GRACE_SECONDS = 3
 SIGNALS = {signal.SIGTERM, signal.SIGCHLD}
 # How often to look through all processes and save which ones belong to the program.
 CHECK_SECONDS = 2
 # New processes are saved sooner, but not more often than this.
 SAVE_SECONDS = 0.25
+# How long to go on trying to write the result, and how long once a stop was requested.
+RESULT_SECONDS = 3600
+STOPPED_RESULT_SECONDS = 1
 
 
 @dataclass
@@ -89,13 +97,29 @@ def run(attempt_folder: Path) -> None:
     except Exception as error:
         result.error = f"The supervisor failed: {error!r}"
     result.finished_at = time.time()
-    processes.write_json(attempt_folder / "result.json", asdict(result))
+    _record(result, attempt_folder)
 
 
 def main() -> None:
     """Run the attempt whose folder is the program's only argument."""
     if sys.stdin.buffer.readline() == processes.GO:
         run(Path(sys.argv[1]))
+
+
+def _record(result: Result, attempt_folder: Path) -> None:
+    """Write result.json. If the disk is full, wait for space: without it the work is lost."""
+    began = time.monotonic()
+    while True:
+        try:
+            processes.write_json(attempt_folder / "result.json", asdict(result))
+            return
+        except OSError:
+            limit = RESULT_SECONDS
+            if _stop_requested():
+                limit = STOPPED_RESULT_SECONDS
+            if time.monotonic() - began >= limit:
+                raise
+        time.sleep(0.25)
 
 
 def _run_program(attempt_folder: Path, launch: dict, result: Result) -> None:
@@ -109,7 +133,7 @@ def _run_program(attempt_folder: Path, launch: dict, result: Result) -> None:
         result.error = f"The {result.stage} command could not start: {error}"
         return
     record = processes.identify(process.pid)
-    family = processes.Family([record], tuple(SIGNALS))
+    family = processes.Family([record], tuple(SIGNALS), str(attempt_folder.resolve()))
     try:
         try:
             result.stopped = _wait(process.pid, family, attempt_folder)
@@ -129,6 +153,8 @@ def _run_program(attempt_folder: Path, launch: dict, result: Result) -> None:
 def _start(attempt_folder: Path, launch: dict, stage: str) -> subprocess.Popen:
     """Start the program of a stage in its own session, with its output going to files."""
     supervisor = processes.identify(os.getpid())
+    environment = dict(launch[stage]["environment"])
+    environment[processes.MARKER] = str(attempt_folder.resolve())
 
     def record_first() -> None:
         """Run in the new process, before it becomes the program."""
@@ -159,7 +185,7 @@ def _start(attempt_folder: Path, launch: dict, stage: str) -> subprocess.Popen:
     ):
         return subprocess.Popen(
             launch[stage]["command"],
-            env=launch[stage]["environment"],
+            env=environment,
             cwd=launch["folder"],
             stdin=stdin,
             stdout=stdout,
@@ -186,19 +212,24 @@ def _wait(pid: int, family: processes.Family, attempt_folder: Path) -> bool:
         wake = next_check
         if family.known != saved:
             if time.monotonic() >= next_save:
-                _save(family, attempt_folder)
-                saved = dict(family.known)
+                if _save(family, attempt_folder):
+                    saved = dict(family.known)
                 next_save = time.monotonic() + SAVE_SECONDS
             else:
                 wake = min(next_check, next_save)
         family.follow(max(0, wake - time.monotonic()))
 
 
-def _save(family: processes.Family, attempt_folder: Path) -> None:
+def _save(family: processes.Family, attempt_folder: Path) -> bool:
+    """Write descendants.json, and say whether that was possible."""
     records = []
     for record in family.known.values():
         records.append(asdict(record))
-    processes.write_json(attempt_folder / processes.DESCENDANTS_FILE, records)
+    try:
+        processes.write_json(attempt_folder / processes.DESCENDANTS_FILE, records)
+    except OSError:
+        return False
+    return True
 
 
 def _stop_requested() -> bool:

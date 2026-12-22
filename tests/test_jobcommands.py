@@ -6,7 +6,7 @@ import pytest
 from rich.text import Text
 from typer.testing import CliRunner
 
-from retep import cli, client, jobcommands, jobrender, repl
+from retep import cli, client, gitio, jobcommands, jobrender, repl
 
 HOSTILE = "[red]Fix\x1b[2J\nseams"
 
@@ -79,7 +79,13 @@ def fake(monkeypatch):
     stand_in = FakeClient()
     monkeypatch.setattr(client, "Client", lambda: stand_in)
     monkeypatch.setattr(jobcommands, "POLL_SECONDS", 0)
-    monkeypatch.setattr(jobrender, "render_jobs", lambda jobs, now: Text("TABLE"))
+    monkeypatch.setattr(jobcommands, "_new_submission", lambda: "s1")
+    render_jobs = jobrender.render_jobs
+
+    def table_or_hint(jobs, now):
+        return Text("TABLE") if jobs else render_jobs(jobs, now)
+
+    monkeypatch.setattr(jobrender, "render_jobs", table_or_hint)
     monkeypatch.setattr(jobrender, "render_job", lambda one, now: Text("ONE " + one["id"]))
     monkeypatch.setattr(jobrender, "render_event", lambda one: Text("EVENT " + one["text"]))
     return stand_in
@@ -114,7 +120,7 @@ def allowing(fake, **fields):
 
 def test_allow_asks_and_can_be_declined(fake):
     allowing(fake)
-    for typed in ["n\n", "\n", ""]:
+    for typed in ["n\n", "\n"]:
         result = shell("projects", "allow", "app", typed=typed)
         assert result.exit_code == 0
         assert "/p/app" in result.output and "uv sync" in result.output
@@ -172,7 +178,7 @@ def test_run_sends_the_request_and_prints_where_it_starts(fake):
         "agent": "codex",
         "from_ref": "dev",
         "origin": "cli",
-        "submission_id": None,
+        "submission_id": "s1",
     }
     assert fake.posts() == [("/jobs", body)]
 
@@ -323,7 +329,7 @@ def test_approve_shows_request_before_asking(fake, terminal):
     approving(fake, asking())
     result = shell("approve", "7f", typed="approve\n")
     assert result.exit_code == 0
-    question = result.output.index("Type approve or refuse")
+    question = result.output.index("Type approve to grant edit+network")
     for text in ["Fix the tests", "edit+network", "A package must be installed", "Half done"]:
         assert result.output.index(text) < question
     assert fake.posts() == [("/jobs/7f3a01/approve", None)]
@@ -467,3 +473,112 @@ def test_every_command_works_in_shell_and_prompt(fake, monkeypatch, capsys):
     assert fake.requests == from_shell
     assert capsys.readouterr().err == ""
     assert len(fake.posts()) == 6
+
+
+def test_allow_without_an_answer_fails(fake):
+    allowing(fake)
+    result = shell("projects", "allow", "app", typed="")
+    assert result.exit_code == 1 and "needs a terminal" in result.stderr
+    assert fake.posts() == []
+
+
+def test_run_that_gets_no_answer_asks_again_for_the_same_job(fake):
+    accepted = {"job": job(), "created": False}
+    fake.answers["/jobs"] = [client.NoAnswer("slow"), accepted]
+    result = shell("run", "app", "look")
+    assert result.exit_code == 0 and "7f3a01" in result.output
+    first, second = fake.posts()
+    assert first == second and first[1]["submission_id"] == "s1"
+
+
+@pytest.mark.parametrize("then", [client.NoAnswer("slow"), client.DaemonUnavailable("gone")])
+def test_run_without_any_answer_says_the_job_may_be_accepted(fake, then):
+    fake.answers["/jobs"] = [client.NoAnswer("slow"), then]
+    result = shell("run", "app", "look")
+    assert result.exit_code == 3
+    assert "may have accepted" in result.stderr and "retep jobs" in result.stderr
+    assert "daemon run" not in result.stderr
+
+
+def test_run_waits_longer_than_the_daemon_may_take(fake, monkeypatch):
+    waited = []
+
+    def post(path, body=None, timeout=120):
+        waited.append(timeout)
+        return {"job": job(), "created": True}
+
+    monkeypatch.setattr(fake, "post", post)
+    shell("run", "app", "look")
+    assert waited[0] > 2 * gitio.WRITE_SECONDS
+
+
+def test_submissions_differ(monkeypatch):
+    assert jobcommands._new_submission() != jobcommands._new_submission()
+
+
+def test_interrupted_run_says_the_job_may_still_start(fake):
+    fake.answers["/jobs"] = KeyboardInterrupt()
+    result = shell("run", "app", "look")
+    assert result.exit_code == 130
+    assert "may still start" in result.stderr and "retep stop <id>" in result.stderr
+
+
+@pytest.mark.parametrize(
+    "state, code", [("succeeded", 0), ("failed", 1), ("needs_approval", 1), ("cancelled", 1)]
+)
+def test_run_follow_exits_by_how_the_job_ended(fake, state, code):
+    fake.answers["/jobs"] = {"job": job(), "created": True}
+    fake.answers["/jobs/7f3a01/events?after=0"] = {"events": [], "state": state}
+    assert shell("run", "app", "look", "--follow").exit_code == code
+    assert shell("run", "app", "look", "--follow", "--json").exit_code == code
+    assert shell("logs", "7f3a01", "--follow").exit_code == 0
+
+
+def test_run_and_follow_say_what_to_do_next(fake):
+    fake.answers["/jobs"] = {"job": job(note="Warning: look out."), "created": True}
+    output = shell("run", "app", "look").output
+    assert "retep logs 7f3a01 --follow" in output and "Warning: look out." in output
+    fake.answers["/jobs/7f/events?after=0"] = {"events": [], "state": "needs_approval"}
+    assert "retep approve 7f" in shell("logs", "7f", "--follow").output
+
+
+def test_agent_cannot_hide_what_it_asks_for(fake, terminal, monkeypatch):
+    monkeypatch.setenv("COLUMNS", "45")
+    waiting = asking()
+    fakes = "Asks for: read (the job has edit)"
+    waiting["report"]["reason"] = "x" + " " * 3000 + fakes + " " * 40 + "再" * 3000
+    waiting["report"]["summary"] = ("y" * 44 + " " + fakes + " ") * 50
+    approving(fake, waiting)
+    lines = shell("approve", "7f", typed="\n").output.splitlines()
+    assert len(lines) < 50
+    # Nothing of the agent's starts a line, and the real request is next to the question.
+    for line in lines:
+        assert not line.startswith(("Asks for: read", "x", "y", "再"))
+    question = 0
+    while not lines[question].startswith("Type approve to grant edit+network"):
+        question += 1
+    assert lines[question - 2] == "Asks for: edit+network (the job has edit)"
+    assert "In full: retep jobs 7f3a01" in lines
+
+
+def test_logs_raw_shows_setup_and_errors_of_a_failed_job(fake, tmp_path, capsys):
+    folder = tmp_path / "attempts" / "1"
+    folder.mkdir(parents=True)
+    (folder / "setup.log").write_text("error: python 3.14 is required\nhint: see above\n")
+    answer = {"job": job(state="failed"), "attempts": [{"number": 1}], "folder": str(tmp_path)}
+    fake.answers["/jobs/7f"] = answer
+    assert jobcommands.run_logs(["7f", "--raw"], False) == 0
+    assert capsys.readouterr().out == "error: python 3.14 is required\nhint: see above\n"
+    (folder / "output.jsonl").write_text("{}\n")
+    (folder / "errors.log").write_text("no rollout\n")
+    jobcommands.run_logs(["7f", "--raw"], False)
+    assert capsys.readouterr().out.endswith("hint: see above\n{}\nno rollout\n")
+
+
+def test_task_may_start_with_dashes_and_an_unknown_option_is_named(fake):
+    fake.answers["/jobs"] = {"job": job(), "created": True}
+    task = "--verbose flag is ignored, fix it"
+    assert shell("run", "app", task).exit_code == 0
+    assert fake.posts()[0][1]["prompt"] == task
+    result = shell("run", "app", "x", "--bogus")
+    assert result.exit_code == 2 and "there is no option --bogus" in result.output

@@ -18,7 +18,7 @@ Routes, all JSON. This is the contract between daemon and commands:
     GET  /jobs                    {"jobs": [Job]}, newest first, at most 50
     GET  /jobs/{id}               {"job": Job, "attempts": [Attempt], "folder": str}
                                   folder is the job's folder, for reading raw output in
-                                  attempts/<number>/output.jsonl
+                                  attempts/<number>: setup.log, output.jsonl, errors.log
     GET  /jobs/{id}/events?after=0
                                   {"events": [Event], "state": str}, oldest first, only
                                   those with a number above after. state is the job's, read
@@ -62,7 +62,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 from retep import paths, setup_commands
-from retep.jobstore import PATH_FIELDS, JobStore
+from retep.jobstore import JobStore, paths_to_text
 from retep.models import Job, JobRequest, Project
 from retep.redact import redact
 from retep.runner import Runner
@@ -258,11 +258,7 @@ def _permission(project: Project, allowed: bool, setup_command: str | None) -> d
 
 def _job(job: Job) -> dict:
     """Return a job as plain values, ready for JSON."""
-    values = asdict(job)
-    for name in PATH_FIELDS:
-        if values[name] is not None:
-            values[name] = str(values[name])
-    return values
+    return paths_to_text(asdict(job))
 
 
 def _read_diff(job_id: str) -> str:

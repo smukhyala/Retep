@@ -20,12 +20,15 @@ class JobError(ValueError):
 
 
 def session_to_continue(attempts: list[Attempt], agent: str) -> str | None:
-    """Return the last session, if it is this agent's."""
+    """Return the last session, if it is this agent's and could still be opened."""
     for attempt in reversed(attempts):
         if attempt.session_id is not None:
-            if attempt.agent == agent:
-                return attempt.session_id
-            return None
+            if attempt.agent != agent:
+                return None
+            folder = paths.attempt_folder(attempt.job_id, attempt.number)
+            if attemptfiles.lost_session(attempt, folder):
+                return None
+            return attempt.session_id
     return None
 
 
@@ -102,6 +105,34 @@ def secret_files(folder: Path) -> list[Path]:
                     if target != folder.resolve() and target.is_relative_to(folder.resolve()):
                         found.append(target)
     return found
+
+
+def nested_projects(project: Project, projects: list[Project]) -> list[Path]:
+    """Return the folders of other projects that lie inside this one."""
+    folder = paths.true_path(project.path)
+    found = []
+    for other in projects:
+        if other.id == project.id:
+            continue
+        places = [other.path]
+        for checkout in other.checkouts:
+            places.append(checkout.path)
+        for place in places:
+            place = paths.true_path(place)
+            if place in found or place == folder or not place.exists():
+                continue
+            if paths.is_inside(place, folder):
+                found.append(place)
+    return found
+
+
+def needs_setup(attempts: list[Attempt]) -> bool:
+    """Say whether no agent has worked for a job yet. After one has, setup never runs."""
+    for attempt in attempts:
+        folder = paths.attempt_folder(attempt.job_id, attempt.number)
+        if attemptfiles.reached_agent(attempt, folder):
+            return False
+    return True
 
 
 def setup_launch(command: str | None) -> dict | None:

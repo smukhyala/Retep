@@ -10,7 +10,7 @@ from http.server import BaseHTTPRequestHandler
 import pytest
 
 from retep import paths
-from retep.client import Client, DaemonUnavailable, RequestFailed
+from retep.client import Client, DaemonUnavailable, NoAnswer, RequestFailed
 
 
 class FakeServer(socketserver.ThreadingUnixStreamServer):
@@ -128,3 +128,13 @@ def test_daemon_that_does_not_answer_in_time_is_unavailable(server):
 
     with pytest.raises(DaemonUnavailable):
         Client().post("/refresh", timeout=0.05)
+
+
+def test_no_answer_is_told_from_no_daemon(server, short_home):
+    server.delay = 0.5
+    with pytest.raises(NoAnswer):
+        Client().post("/jobs", timeout=0.05)
+    paths.socket_path().unlink()
+    with pytest.raises(DaemonUnavailable) as caught:
+        Client().post("/jobs")
+    assert type(caught.value) is DaemonUnavailable
