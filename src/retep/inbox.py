@@ -1,6 +1,6 @@
 """The thread that reads job files, submits and cancels jobs, and publishes results.
 
-config.inbox is read once, by start(). After that use() decides, and it leaves config alone:
+config.inbox is read only by start(). After that use() decides, and it leaves config alone:
 whoever calls it saves the setting. use() prepares the new channel first. If that fails or
 takes longer than 60 seconds, it raises ChannelError and goes on with what it had.
 
@@ -14,7 +14,6 @@ published, so that the thread that took over sees it and writes the current text
 
 import hashlib
 import logging
-import re
 import threading
 import time
 from collections.abc import Callable
@@ -25,7 +24,15 @@ from retep.agents import base
 from retep.attemptfiles import one_line
 from retep.channel.base import Channel, ChannelError, Message
 from retep.config import Config
-from retep.inboxfile import ORIGIN, SUBMISSION_PREFIX, Cancel, InboxFileError, Submit
+from retep.inboxfile import (
+    ID_PATTERN,
+    ORIGIN,
+    PHONE_PROFILES,
+    SUBMISSION_PREFIX,
+    Cancel,
+    InboxFileError,
+    Submit,
+)
 from retep.jobstore import DuplicateSubmission, JobStore, SubmissionCancelled
 from retep.models import Job, JobRequest
 from retep.runner import Runner
@@ -39,8 +46,6 @@ UNREADABLE_SECONDS = 600.0  # iCloud may still be bringing the rest of a file
 SLOW_SECONDS = 15.0  # a call that takes longer is shown as an error
 PREPARE_SECONDS = 60.0  # macOS may be asking the person for permission
 CLOSE_SECONDS = 4.0
-PHONE_PROFILES = ["read", "edit"]
-SUBMISSION_ID = re.compile(r"[A-Za-z0-9_-]{8,64}")
 CANCELLED = "It was cancelled before it started."
 # Recorded under the ID of a cancel that was carried out, so that the same file does nothing
 # when it comes back after the job was resumed. It names the target, because the same ID with
@@ -136,7 +141,10 @@ class Inbox:
         self._closing = threading.Event()
 
     def start(self) -> None:
-        """Begin looking in config.inbox, in the background. Never raises for a bad folder."""
+        """Begin looking in config.inbox, in the background. Never raises for a bad folder.
+
+        Called again, it leaves whatever use() chose and goes back to config.inbox.
+        """
         if self._config.inbox is not None:
             self._switch(_Session(self._config.inbox, None))
 
@@ -385,6 +393,10 @@ class Inbox:
 
     def _cancel(self, session: _Session, order: Cancel) -> None:
         own_id = SUBMISSION_PREFIX + order.id
+        earlier = self._jobs.job_of(own_id)
+        if earlier is not None:
+            self._refuse(session, order.id, f"This ID was already used for job {earlier.id}.")
+            return
         used = USED_BY_CANCEL.format(target=order.target)
         reason = self._jobs.refusal(own_id)
         if reason is None:
@@ -402,7 +414,7 @@ class Inbox:
             job = None
         # The store also finds a job by the start of its ID.
         if job is None or job.id != target:
-            if SUBMISSION_ID.fullmatch(target) is None:
+            if ID_PATTERN.fullmatch(target) is None:
                 return unknown
             job = self._jobs.cancel_submission(SUBMISSION_PREFIX + target, time.time())
             if job is None:

@@ -139,7 +139,8 @@ def _default_folder() -> Path:
 
 def _full_path(text: str) -> Path:
     """The daemon has its own working folder. Links stay, because the daemon refuses them."""
-    return Path(os.path.abspath(Path(text).expanduser()))
+    # Unlike Path.expanduser, this takes "~" before a name that is no user's.
+    return Path(os.path.abspath(os.path.expanduser(text)))
 
 
 def _commands():

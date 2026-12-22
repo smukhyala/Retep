@@ -21,7 +21,7 @@ There are two ways in. You can set up either one alone.
 - Turning on Remote Login, and signing in with a key from the phone.
 - Revoking a phone.
 
-One part was checked, on macOS 26.7 with its own OpenSSH: the settings file in step 4 is valid, and its values win over the ones macOS ships. That was done on a copy, without turning anything on.
+Two parts were checked. Retep's own commands and the format of its files are tested with an ordinary folder in place of iCloud Drive, and with a stand-in for Codex. The settings file in step 4 is valid for the OpenSSH of macOS 26.7, and its values win over the ones macOS ships. That was tried on a copy, without turning anything on.
 
 ## Before you start
 
@@ -57,7 +57,9 @@ It names the folder and asks. Anyone who can get into that Apple Account can the
 
 Stay at the Mac. macOS asks before a program may [read files in iCloud Drive](https://support.apple.com/guide/security/controlling-app-access-to-files-secddd1d86a6/web). If a question appears, allow it. It may name Python instead of Retep. If you refused by accident, look in System Settings > Privacy & Security > [Files & Folders](https://support.apple.com/guide/mac-help/control-access-to-files-and-folders-on-mac-mchld5a35146/mac), then run the command again.
 
-- **Check:** `uv run retep inbox` says it is on, without an error. On the iPhone, open Files > iCloud Drive > Retep. You see `inbox`, `results` and `projects.txt`. Syncing can take a while.
+If it says that the folder `com~apple~CloudDocs` is not there, iCloud Drive is off on this Mac. Turn it on, then run the command again.
+
+- **Check:** `uv run retep inbox` says it is on, without a problem. On the iPhone, open Files > iCloud Drive > Retep. You see `inbox`, `results` and `projects.txt`. Syncing can take a while.
 - **Undo:** `uv run retep inbox off`. The files stay. You can delete the `Retep` folder yourself afterwards.
 
 ### Keep the Mac awake
@@ -72,7 +74,7 @@ The Mac then does not fall asleep by itself while it is plugged in. On battery i
 
 **Closing the lid still [puts a Mac laptop to sleep](https://support.apple.com/guide/mac-help/put-your-mac-to-sleep-or-wake-it-mh10330/mac).** Leave it open and plugged in.
 
-- **Check:** `uv run retep awake` says it is on and holding. `pmset -g assertions` lists `caffeinate`.
+- **Check:** `uv run retep awake` says that it is on, and "Now: holding off sleep." `pmset -g assertions` lists `caffeinate`.
 - **Undo:** `uv run retep awake off`
 
 ## 2. Send jobs with a Shortcut
@@ -87,7 +89,7 @@ Add these actions in this order. Each uses the result of an earlier one, which S
 
 1. **Get File.** Choose `projects.txt` in iCloud Drive > Retep. Turn off any switch that would ask for the file each time.
 2. **Split Text.** Split the file by new lines.
-3. **[Choose from List](https://support.apple.com/guide/shortcuts/use-list-actions-apd4dcacc115/ios).** Prompt: "Which project?"
+3. **[Choose from List](https://support.apple.com/guide/shortcuts/use-list-actions-apd4dcacc115/ios).** Prompt: "Which project?" If the list is empty, no project is allowed yet.
 4. **Set Variable.** Name it `Project`.
 5. **[Ask for Input](https://support.apple.com/guide/shortcuts/use-the-ask-for-input-action-apd68b5c9161/ios).** Type: Text. Prompt: "What should be done?"
 6. **Set Variable.** Name it `Task`.
@@ -121,13 +123,15 @@ Add these actions in this order. Each uses the result of an earlier one, which S
 
 Put a quotation mark in your task, as here, and check that a backslash stands before it. The file's own name does not matter to Retep.
 
+Retep needs `version`, `id`, `action`, `project` and `prompt`. Without `profile`, a job may edit. You can also add `agent`, and `from` for the branch or commit to start from. An `id` has 8 to 64 letters, digits, dashes or underscores.
+
 **Then send a real one.** Change the folder in step 14 to `Retep/inbox` and run the shortcut again, with a small question about a project.
 
 - **Check:** The file leaves `inbox` once the awake Mac has seen it. A file named after the job's ID appears in `results`, and changes as the job goes on. On the Mac, `uv run retep jobs` lists the job.
 - **If it was refused:** `results` has a file starting with `refused-` that says why.
 - **If it cannot be read:** Retep tries for ten minutes. Then it moves the file to `inbox/unreadable` and says so in `results`.
 - **If nothing happens:** Do not send it again at once. The Mac may be asleep, or iCloud slow. Every run of the shortcut makes a new ID, so a second run is a second job. Copying or renaming the same file is harmless.
-- **Undo:** Delete the shortcut. `uv run retep inbox off` stops the Mac from taking jobs.
+- **Undo:** Delete the shortcut, and the `Retep test` folder in the Files app, which holds the tasks you typed. `uv run retep inbox off` stops the Mac from taking jobs.
 
 ### "Retep cancel"
 
@@ -137,9 +141,15 @@ Put a quotation mark in your task, as here, and check that a backslash stands be
 4. **Dictionary**, all as Text: `version` is `1`, `id` is the variable `ID`, `action` is `cancel`, `job` is the variable `Target`.
 5. Repeat actions 12 to 14, with the folder `Retep/inbox`. Start the file's name with `cancel-`.
 
+The file should look like this:
+
+```json
+{"version":"1","id":"20270105-092210-730458","action":"cancel","job":"20270105-091502-482913"}
+```
+
 Answer the question with the ID that "Retep job" showed, or with the job's ID, which is the name of its result file without `.md`. This reaches only jobs that came through iCloud.
 
-- **Check:** Send a job, cancel it, and see its result file say that it was stopped. If the cancel arrives first, the job never runs.
+- **Check:** Send a job, cancel it, and see its result file say `cancelled`. If the cancel arrives first, the job never runs, and a `refused-` file in `results` says so.
 - **Undo:** Delete the shortcut. A cancelled job stays cancelled.
 
 ## 3. Connect the phone and the Mac with Tailscale

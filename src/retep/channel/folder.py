@@ -28,7 +28,7 @@ class _File(Message):
 
 
 class FolderChannel(Channel):
-    """The channel in a folder, which prepare creates if it is missing."""
+    """The channel in a folder, which prepare creates if only that one is missing."""
 
     def __init__(self, folder: Path):
         """Use this folder. Nothing is touched before the first call."""
@@ -37,7 +37,13 @@ class FolderChannel(Channel):
     def prepare(self) -> None:
         """Create the folders, and prove that they can be written to."""
         with self._reaching():
-            self._folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+            # Without iCloud Drive, creating the parents would make a folder that never syncs.
+            try:
+                self._folder.mkdir(mode=0o700, exist_ok=True)
+            except FileNotFoundError as error:
+                raise ChannelError(
+                    f"{self._folder.parent} is not there. If it is in iCloud Drive, is that on?"
+                ) from error
             with self._opened() as root:
                 _make_folder(INBOX, root)
                 _make_folder(RESULTS, root)
@@ -82,10 +88,16 @@ class FolderChannel(Channel):
             _write_whole(name, text, results)
 
     def publish_projects(self, names: list[str]) -> None:
-        """Write projects.txt, one name on each line."""
-        text = ""
+        """Write projects.txt, one name on each line.
+
+        No line is empty, because a Shortcut would offer it as a project. A name that has
+        line breaks is left out.
+        """
+        lines = []
         for name in names:
-            text += name + "\n"
+            if name.splitlines() == [name]:
+                lines.append(name)
+        text = "\n".join(lines)
         with self._reaching(), self._opened() as root:
             _write_whole(PROJECTS, text, root)
 
@@ -214,5 +226,8 @@ def _write_whole(name: str, text: str, folder: int) -> None:
             opened.write(text.encode("utf-8", errors="replace"))
         os.rename(temporary, name, src_dir_fd=folder, dst_dir_fd=folder)
     except OSError:
-        os.unlink(temporary, dir_fd=folder)
+        try:
+            os.unlink(temporary, dir_fd=folder)
+        except OSError:
+            pass  # The first error says more.
         raise

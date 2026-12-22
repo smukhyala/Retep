@@ -51,6 +51,10 @@ def test_empty_optional_fields_count_as_absent(empty):
     assert request.from_ref is None
 
 
+def test_space_around_a_project_is_dropped():
+    assert parse(submit_text(project=" app\n")).request.project == "app"
+
+
 def test_byte_order_mark_is_accepted():
     assert parse("\ufeff" + submit_text()).id == "abcd1234"
 

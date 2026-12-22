@@ -136,10 +136,20 @@ class JobStore:
         The job itself is not stopped.
         """
         with self._writing():
-            job = self._job_of(submission_id)
+            job = self.job_of(submission_id)
             if job is None:
                 self._stop_submission(submission_id, "cancelled", None, now)
             return job
+
+    def job_of(self, submission_id: str) -> Job | None:
+        """Return the job that a submission made, whatever it asked for, or None."""
+        with self._lock:
+            row = self._connection.execute(
+                "SELECT * FROM jobs WHERE submission_id = ?", (submission_id,)
+            ).fetchone()
+        if row is None:
+            return None
+        return _to_job(row)
 
     def refuse_submission(self, submission_id: str, reason: str, now: float) -> None:
         """See to it that a submission never makes a job, and keep the first reason.
@@ -147,7 +157,7 @@ class JobStore:
         Changes nothing if it made a job or was cancelled.
         """
         with self._writing():
-            if self._job_of(submission_id) is None:
+            if self.job_of(submission_id) is None:
                 self._stop_submission(submission_id, "refused", reason, now)
 
     def refusal(self, submission_id: str) -> str | None:
@@ -331,14 +341,6 @@ class JobStore:
         self._connection.execute(
             f"INSERT INTO {table} ({names}) VALUES ({marks})", list(values.values())
         )
-
-    def _job_of(self, submission_id: str) -> Job | None:
-        row = self._connection.execute(
-            "SELECT * FROM jobs WHERE submission_id = ?", (submission_id,)
-        ).fetchone()
-        if row is None:
-            return None
-        return _to_job(row)
 
     def _stop_submission(
         self, submission_id: str, state: str, reason: str | None, now: float

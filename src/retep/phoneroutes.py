@@ -30,6 +30,7 @@ from pathlib import Path
 from fastapi import FastAPI
 from pydantic import BaseModel, StrictBool
 
+from retep import config as settings
 from retep import liveconfig
 from retep.awake import KeepAwake
 from retep.channel.base import ChannelError
@@ -99,13 +100,20 @@ def _turn_on(inbox: Inbox, config: Config, given: str) -> None:
         latest.inbox = folder
 
     # Broken settings are found before any job is taken from the new folder.
-    _save(config, _nothing)
-    before = inbox.state()["folder"]
+    try:
+        settings.load()
+    except ValueError as error:
+        raise _not_saved(error) from error
     inbox.use(folder)
     try:
         _save(config, switch)
     except NotSaved:
-        _go_back(inbox, before)
+        # The settings still say what they said before. If that folder is away now, the
+        # inbox goes on trying it.
+        if config.inbox is None:
+            inbox.use(None)
+        else:
+            inbox.start()
         raise
 
 
@@ -118,26 +126,15 @@ def _turn_off(inbox: Inbox, config: Config) -> None:
     inbox.use(None)
 
 
-def _go_back(inbox: Inbox, before: str | None) -> None:
-    """Use the earlier folder again. If it cannot be reached, take no jobs at all."""
-    if before is not None:
-        try:
-            inbox.use(Path(before))
-            return
-        except ChannelError as error:
-            log.warning("the earlier inbox folder cannot be used again: %s", error)
-    inbox.use(None)
-
-
-def _nothing(latest: Config) -> None:
-    """Change no setting."""
-
-
 def _save(config: Config, switch: Callable[[Config], None]) -> None:
     try:
         liveconfig.change(config, switch)
     except (ValueError, TypeError, OSError) as error:
-        raise NotSaved(f"config.toml could not be read or saved: {error}") from error
+        raise _not_saved(error) from error
+
+
+def _not_saved(error: Exception) -> NotSaved:
+    return NotSaved(f"config.toml could not be read or saved: {error}")
 
 
 async def _in_own_thread(work: Callable[[], dict]):

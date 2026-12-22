@@ -68,6 +68,13 @@ def test_inbox_on_takes_a_folder_and_leaves_links_to_the_daemon(inbox, tmp_path,
     assert f"In use now: {inbox.folder}" in result.output
 
 
+def test_inbox_on_with_the_home_of_nobody_does_not_break(inbox, tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    result = shell("inbox", "on", "~nosuchuser/x", typed="n\n")
+    assert result.exit_code == 0
+    assert "~nosuchuser/x" in result.output
+
+
 def test_inbox_on_saves_nothing_when_the_folder_fails(inbox, tmp_path):
     inbox.broken[str(tmp_path)] = "iCloud Drive cannot be reached."
     result = shell("inbox", "on", str(tmp_path), typed="y\n")

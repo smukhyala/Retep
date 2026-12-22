@@ -140,7 +140,41 @@ def test_helper_that_died_is_replaced(keeper, mac):
     assert not keeper.state()["holding"]
     keeper.wake()
     assert len(mac.helpers) == 2
-    assert keeper.state()["holding"]
+    state = keeper.state()
+    assert state["holding"]
+    assert "code 1" in state["error"]
+    # The new one lasts.
+    keeper.wake()
+    assert keeper.state() == {"on": True, "holding": True, "error": None}
+
+
+def test_unknown_power_source_does_not_matter_while_a_job_runs(jobs, config, mac, tmp_path):
+    def unknown():
+        raise RuntimeError("no answer")
+
+    keeper = KeepAwake(jobs, config, unknown, mac.start)
+    try:
+        keeper.wake()
+        assert "no answer" in keeper.state()["error"]
+        run_a_job(jobs, tmp_path)
+        keeper.wake()
+        assert keeper.state() == {"on": True, "holding": True, "error": None}
+    finally:
+        keeper.close()
+
+
+def test_close_goes_on_when_the_helper_cannot_be_ended(keeper, mac):
+    keeper.start()
+    keeper.wake()
+    helper = mac.helpers[0]
+
+    def broken():
+        raise OSError("not allowed")
+
+    helper.terminate = broken
+    keeper.close()
+    assert not keeper._thread.is_alive()
+    del helper.terminate
 
 
 def test_close_ends_it(keeper, mac):

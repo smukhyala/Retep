@@ -16,7 +16,7 @@ from retep import inboxfile
 from retep.channel.base import ChannelError
 from retep.config import Config
 from retep.inbox import Inbox
-from retep.inboxfile import Cancel, InboxFileError, Submit
+from retep.inboxfile import Submit
 from retep.models import Checkout, FoundProject, JobRequest, Report
 
 FOLDER = Path("/phone")
@@ -116,43 +116,11 @@ class Phone:
 def phone(tmp_path, store, jobs, fake_agent, monkeypatch):
     monkeypatch.setattr(inboxes, "LOOK_SECONDS", 0.02)
     monkeypatch.setattr(inboxes, "RETRY_SECONDS", [0.02])
-    try:
-        inboxfile.parse("{}")
-    except NotImplementedError:
-        monkeypatch.setattr(inboxfile, "parse", stand_in_parse)
-    except InboxFileError:
-        pass
     made = Phone(tmp_path, store, jobs, fake_agent)
     yield made
     made.channel.release()
     for inbox in made.inboxes:
         inbox.close()
-
-
-def stand_in_parse(text: str):
-    """Do the least that these tests need, while the real parse is not there."""
-    try:
-        data = json.loads(text)
-    except ValueError as error:
-        raise InboxFileError("It is not valid JSON.") from error
-    file_id = data.get("id")
-    if type(file_id) is not str:
-        raise InboxFileError("id is missing.")
-    if data["action"] == "cancel":
-        return Cancel(file_id, data["job"])
-    if not data.get("prompt"):
-        raise InboxFileError("prompt is missing.", file_id)
-    if data.get("profile", "edit") not in ("edit", "read"):
-        raise InboxFileError("profile must be edit or read.", file_id)
-    request = JobRequest(
-        project=data["project"],
-        prompt=data["prompt"],
-        profile=data.get("profile", "edit"),
-        agent=data.get("agent"),
-        origin="icloud",
-        submission_id="icloud:" + file_id,
-    )
-    return Submit(file_id, request)
 
 
 def until(condition, seconds: float = 5) -> None:
@@ -310,6 +278,20 @@ def test_cancel_id_used_again_for_another_job_is_reported(phone):
     assert phone.channel.files == {}
     text = phone.channel.results["refused-cancel-0001.md"]
     assert "already used to cancel submit-0001" in text
+
+
+def test_cancel_with_the_id_of_a_job_is_reported(phone):
+    phone.channel.put("a.json", submit_text())
+    phone.channel.put("b.json", submit_text("submit-0002"))
+    phone.inbox.start()
+    phone.look()
+    first, second = phone.all_jobs()
+    phone.channel.put("c.json", cancel_text("submit-0002", "submit-0001"))
+    phone.look()
+    assert phone.runner.stopped == []
+    assert phone.jobs.job(second.id).state == "queued"
+    assert phone.channel.files == {}
+    assert first.id in phone.channel.results["refused-submit-0001.md"]
 
 
 def test_cancel_that_fails_is_tried_again(phone):

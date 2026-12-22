@@ -8,6 +8,7 @@ from retep.channel.folder import FolderChannel
 
 @pytest.fixture
 def folder(tmp_path):
+    (tmp_path / "cloud").mkdir()
     return tmp_path / "cloud" / "Retep"
 
 
@@ -178,9 +179,19 @@ def test_publish_that_fails_leaves_no_temporary_file(folder, channel):
 
 def test_publish_projects(folder, channel):
     channel.publish_projects(["app", "site"])
-    assert (folder / "projects.txt").read_text() == "app\nsite\n"
+    assert (folder / "projects.txt").read_text() == "app\nsite"
+    # Neither line would name a project.
+    channel.publish_projects(["app", "two\nlines", "", "site"])
+    assert (folder / "projects.txt").read_text() == "app\nsite"
     channel.publish_projects([])
     assert (folder / "projects.txt").read_text() == ""
+
+
+def test_a_missing_parent_is_not_created(folder):
+    folder.parent.rmdir()
+    with pytest.raises(ChannelError, match="iCloud Drive"):
+        FolderChannel(folder).prepare()
+    assert not folder.parent.exists()
 
 
 def test_an_unreachable_folder_raises_channel_error(folder):

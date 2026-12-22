@@ -103,6 +103,19 @@ def test_changes_keep_edits_made_by_hand(client, config, tmp_path):
     assert config == edited
 
 
+def test_an_inbox_removed_by_hand_is_shown_until_it_is_really_off(client, inbox, tmp_path):
+    client.post("/inbox", json={"folder": str(tmp_path / "Retep")})
+    edited = settings.load()
+    edited.inbox = None
+    settings.save(edited)
+    # Another change takes the edit over, but does not put it back or hide what is in use.
+    client.post("/awake", json={"on": True})
+    assert settings.load().inbox is None
+    assert client.get("/inbox").json()["on"] is True
+    assert client.post("/inbox", json={"folder": None}).json() == OFF
+    assert inbox.folder is None
+
+
 def test_awake_is_saved_and_applied_at_once(client, config, awake):
     assert client.get("/awake").json() == {"on": False, "holding": False, "error": None}
     answer = client.post("/awake", json={"on": True}).json()
@@ -129,14 +142,28 @@ def test_broken_settings_are_left_alone_and_nothing_is_tried(client, inbox, conf
 
 
 def test_a_failed_save_goes_back_to_the_earlier_folder(client, inbox, monkeypatch, tmp_path):
-    inbox.folder = tmp_path / "earlier"
+    earlier = str(tmp_path / "earlier")
+    client.post("/inbox", json={"folder": earlier})
     break_saving(monkeypatch)
     assert "disk full" in refused(client.post("/inbox", json={"folder": str(tmp_path / "new")}))
     assert inbox.folder == tmp_path / "earlier"
-    # If the earlier one is away too, no jobs are taken from a folder that was not saved.
-    inbox.broken[str(tmp_path / "earlier")] = "away"
+    # If the earlier one is away too, the inbox still goes on trying that one.
+    inbox.broken[earlier] = "away"
     refused(client.post("/inbox", json={"folder": str(tmp_path / "new")}))
-    assert inbox.folder is None
+    assert inbox.folder == tmp_path / "earlier"
+
+
+def test_a_failed_save_leaves_an_inbox_that_was_off_off(client, inbox, monkeypatch, tmp_path):
+    break_saving(monkeypatch)
+    refused(client.post("/inbox", json={"folder": str(tmp_path)}))
+    assert inbox.used == [tmp_path, None]
+
+
+def test_a_folder_that_fails_writes_no_settings_file(client, inbox, tmp_path):
+    settings.file().unlink()
+    inbox.broken[str(tmp_path)] = "away"
+    refused(client.post("/inbox", json={"folder": str(tmp_path)}))
+    assert not settings.file().exists()
 
 
 def test_off_that_cannot_be_saved_changes_nothing(client, inbox, config, monkeypatch, tmp_path):

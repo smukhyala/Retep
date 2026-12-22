@@ -50,7 +50,11 @@ class KeepAwake:
         """Stop looking, and end the helper."""
         self._closing.set()
         with self._lock:
-            self._end()
+            try:
+                self._end()
+            except Exception:
+                # The rest of the daemon still has to close. The helper ends with it.
+                log.exception("the helper that holds off sleep could not be ended")
         if self._thread is not None:
             self._thread.join(timeout=END_SECONDS)
 
@@ -79,16 +83,23 @@ class KeepAwake:
     def _look(self) -> None:
         if not self._wanted():
             self._end()
-        elif self._helper is None or self._helper.poll() is not None:
+        elif self._helper is None:
             self._helper = self._start()
+        elif self._helper.poll() is not None:
+            code = self._helper.poll()
+            self._helper = self._start()
+            # Shown until a helper lasts from one look to the next.
+            self._report(f"What holds off sleep ended by itself, with code {code}.")
+            return
         self._error = None
 
     def _wanted(self) -> bool:
         if not self._config.keep_awake:
             return False
-        if self._on_power():
+        # Jobs first, because they are reason enough if the power source is unknown.
+        if self._jobs.jobs_in(["running"]):
             return True
-        return len(self._jobs.jobs_in(["running"])) > 0
+        return self._on_power()
 
     def _end(self) -> None:
         helper = self._helper

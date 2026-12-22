@@ -72,7 +72,7 @@ def _decode(text: str) -> dict:
 
 
 def _request(data: dict, submission_id: str) -> JobRequest:
-    project = _required(data, "project")
+    project = _required(data, "project").strip()
     prompt = _required(data, "prompt")
     if len(prompt) > LONGEST_PROMPT:
         raise InboxFileError(f"prompt is longer than {LONGEST_PROMPT:,} characters.")
