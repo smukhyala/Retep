@@ -1,0 +1,26 @@
+# macOS
+.DS_Store
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+.ruff_cache/
+.coverage
+
+# Secrets and local state
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+.retep/
+*.db
+*.db-shm
+*.db-wal
+*.sock
+*.log
