@@ -46,7 +46,8 @@ Routes, all JSON. This is the contract between daemon and commands:
     Event     {"number": int, "attempt": int, "at": float, "kind", "text", "data": {}}
 
 The fields mean what they mean in models.Job, Attempt and JobEvent, and paths are strings.
-Job may carry more fields, which readers must ignore. "jobs" in GET /status holds the same Job.
+Job may carry more fields, which readers must ignore. "jobs" in GET /status holds the same Job,
+and "job_attempts" there {job ID: {"agent", "started_at": float}} for each running one.
 
 A request that cannot be done answers 400 with {"detail": "<one line to show>"}. So does one
 about an unknown project or job.

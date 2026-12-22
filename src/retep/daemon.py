@@ -39,6 +39,7 @@ from retep import config as settings
 from retep import paths, status
 from retep.config import Config
 from retep.explain import explain_input
+from retep.jobstore import JobStore
 from retep.reasoner import base as reasoners
 from retep.redact import redact
 from retep.refresher import Refresher, refresh_loop
@@ -64,8 +65,8 @@ class RelinkRequest(BaseModel):
     path: str
 
 
-def create_app(store: Store, config: Config) -> FastAPI:
-    """Build the application around an open store."""
+def create_app(store: Store, config: Config, jobs: JobStore | None = None) -> FastAPI:
+    """Build the application around an open store. Status shows jobs if their store is given."""
     refresher = Refresher(store, config)
     adding = threading.Lock()
 
@@ -86,7 +87,7 @@ def create_app(store: Store, config: Config) -> FastAPI:
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 
     def current_view() -> status.StatusView:
-        return status.build_status(store, config, time.time(), refresher.running())
+        return status.build_status(store, config, time.time(), refresher.running(), jobs)
 
     @app.exception_handler(RequestValidationError)
     def bad_request(request: Request, error: RequestValidationError) -> JSONResponse:

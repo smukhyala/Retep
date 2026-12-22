@@ -270,6 +270,33 @@ def test_logs_raw_follows_the_files_of_every_attempt(fake, tmp_path, monkeypatch
     assert capsys.readouterr().out == '{"a":1}\n{"b":2}\nplain [2J end\n'
 
 
+def test_logs_raw_reports_an_unreadable_file_once(fake, tmp_path, capsys):
+    (tmp_path / "attempts" / "1" / "output.jsonl").mkdir(parents=True)
+    answer = {"job": job(state="running"), "attempts": [{"number": 1}], "folder": str(tmp_path)}
+    ended = {**answer, "job": job(state="failed")}
+    fake.answers["/jobs/7f"] = [answer, answer, ended]
+    assert jobcommands.run_logs(["7f", "--raw", "--follow"], False) == 1
+    assert capsys.readouterr().err.count("Cannot read") == 1
+
+
+def test_a_closed_pipe_is_not_called_an_unreadable_file(fake, tmp_path, monkeypatch, capsys):
+    output = tmp_path / "attempts" / "1" / "output.jsonl"
+    output.parent.mkdir(parents=True)
+    output.write_text("one\ntwo\n")
+    answer = {"job": job(state="running"), "attempts": [{"number": 1}], "folder": str(tmp_path)}
+    fake.answers["/jobs/7f"] = answer
+
+    class ClosedPipe(io.StringIO):
+        def write(self, text):
+            raise BrokenPipeError(32, "Broken pipe")
+
+    monkeypatch.setattr("sys.stdout", ClosedPipe())
+    with pytest.raises(BrokenPipeError):
+        jobcommands.run_logs(["7f", "--raw", "--follow"], False)
+    assert capsys.readouterr().err == ""
+    assert len(fake.requests) == 1
+
+
 def test_stop(fake):
     fake.answers["/jobs/7f/stop"] = {"job": job(state="cancelled")}
     assert shell("stop", "7f").output.strip() == "Job 7f3a01: cancelled"
@@ -287,6 +314,7 @@ def test_resume_sends_the_message_and_agent(fake):
 
 def approving(fake, waiting):
     fake.answers["/jobs/7f"] = {"job": waiting, "attempts": [], "folder": "/x"}
+    fake.answers["/jobs/7f3a01"] = fake.answers["/jobs/7f"]
     fake.answers["/jobs/7f3a01/approve"] = {"job": job()}
     fake.answers["/jobs/7f3a01/refuse"] = {"job": job(state="failed")}
 
@@ -331,6 +359,25 @@ def test_approve_without_a_terminal_changes_nothing(fake):
     assert fake.posts() == []
 
 
+@pytest.mark.parametrize("typed", ["approve\n", "refuse\n"])
+@pytest.mark.parametrize(
+    "later",
+    [
+        {"job": asking("edit"), "attempts": [{"number": 1}]},
+        {"job": asking(), "attempts": [{"number": 1}, {"number": 2}]},
+        {"job": job(state="running"), "attempts": [{"number": 1}]},
+    ],
+)
+def test_approve_answers_only_the_request_it_showed(fake, terminal, typed, later):
+    approving(fake, asking())
+    first = {"job": asking(), "attempts": [{"number": 1}], "folder": "/x"}
+    fake.answers["/jobs/7f"] = first
+    fake.answers["/jobs/7f3a01"] = {**later, "folder": "/x"}
+    result = shell("approve", "7f", typed=typed)
+    assert result.exit_code == 1 and "has changed since" in result.output
+    assert fake.posts() == []
+
+
 def test_approve_of_a_job_that_asks_nothing(fake, terminal):
     approving(fake, job(state="running"))
     result = shell("approve", "7f", typed="approve\n")
@@ -361,6 +408,8 @@ def test_job_text_is_escaped_in_the_terminal(fake, terminal):
         ["run", "app", " "],
         ["run", "app", "x", "--profile"],
         ["run", "app", "x", "--bogus"],
+        ["run", "app", "x", "--profile", "--follow"],
+        ["projects", "allow", "app", "--setup", "--no-setup"],
         ["jobs", "a", "b"],
         ["logs"],
         ["logs", "a", "--follow=1"],

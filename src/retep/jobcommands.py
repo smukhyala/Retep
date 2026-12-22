@@ -13,6 +13,7 @@ laid out by jobrender.
 import json
 import sys
 import time
+from collections.abc import Iterator
 from pathlib import Path
 from urllib.parse import quote
 
@@ -203,7 +204,8 @@ def run_approve(args: list[str], as_json: bool) -> int:
     if len(args) != 1:
         raise _usage("approve <id> [--json]")
     daemon_client = client.Client()
-    job = daemon_client.get(_job_path(args[0]))["job"]
+    shown = daemon_client.get(_job_path(args[0]))
+    job = shown["job"]
     if job["state"] != "needs_approval":
         message = f"Job {job['id']} is not waiting for approval: it is {job['state']}."
         print(render.clean(message), file=sys.stderr)
@@ -235,12 +237,25 @@ def run_approve(args: list[str], as_json: bool) -> int:
             _print_json({"changed": False})
         return 0
     # By the job's whole ID, so that it is the job that was shown.
-    result = daemon_client.post(_job_path(job["id"]) + "/" + action)
+    path = _job_path(job["id"])
+    # The job may have been resumed elsewhere meanwhile, and ask for something else now.
+    if not _same_request(shown, daemon_client.get(path)):
+        print("The job has changed since it was shown. Nothing was changed.", file=sys.stderr)
+        return 1
+    result = daemon_client.post(path + "/" + action)
     if as_json:
         _print_json(result)
     else:
         _print_state(result["job"])
     return 0
+
+
+def _same_request(shown: dict, current: dict) -> bool:
+    """Say whether two answers about a job show the same request of the same attempt."""
+    for name in ("state", "report"):
+        if shown["job"][name] != current["job"][name]:
+            return False
+    return len(shown["attempts"]) == len(current["attempts"])
 
 
 def _print_request(job: dict, report: dict, out) -> None:
@@ -316,6 +331,7 @@ def _raw(daemon_client, job_id: str, follow: bool) -> int:
     path = _job_path(job_id)
     # How far each attempt's file has been printed.
     offsets = {}
+    unreadable = set()
     try:
         while True:
             # Asked before reading, so an ended job's files are complete when read.
@@ -324,20 +340,27 @@ def _raw(daemon_client, job_id: str, follow: bool) -> int:
             for attempt in answer["attempts"]:
                 number = attempt["number"]
                 output = Path(answer["folder"]) / "attempts" / str(number) / "output.jsonl"
-                offsets[number] = _print_lines(output, offsets.get(number, 0), active)
+                offset = offsets.get(number, 0)
+                for line in _lines_from(output, offset, active, unreadable):
+                    offset += len(line)
+                    text = line.decode("utf-8", errors="replace").rstrip("\r\n")
+                    print(render.clean(text))
+                offsets[number] = offset
             sys.stdout.flush()
             if not active:
-                return 0
+                return 1 if unreadable else 0
             time.sleep(POLL_SECONDS)
     except KeyboardInterrupt:
         _print_stopped_watching(job_id)
         return 0
 
 
-def _print_lines(output: Path, offset: int, growing: bool) -> int:
-    """Print the file's lines from offset on, and return how far that reached.
+def _lines_from(output: Path, offset: int, growing: bool, unreadable: set) -> Iterator[bytes]:
+    """Yield the file's lines from offset on.
 
-    While the file is growing, a line without its end is left for later.
+    While the file is growing, a line without its end is left for later. A file that
+    cannot be read is reported once and added to unreadable. Trouble with printing the
+    lines, such as a closed pipe, is the caller's and does not arrive here.
     """
     try:
         with output.open("rb") as file:
@@ -345,15 +368,14 @@ def _print_lines(output: Path, offset: int, growing: bool) -> int:
             for line in file:
                 if growing and not line.endswith(b"\n"):
                     break
-                offset += len(line)
-                text = line.decode("utf-8", errors="replace").rstrip("\r\n")
-                print(render.clean(text))
+                yield line
     except FileNotFoundError:
         # The attempt has not started writing.
         pass
     except OSError as error:
-        print(render.clean(f"Cannot read {output}: {error.strerror}."), file=sys.stderr)
-    return offset
+        if output not in unreadable:
+            unreadable.add(output)
+            print(render.clean(f"Cannot read {output}: {error.strerror}."), file=sys.stderr)
 
 
 def _print_stopped_watching(job_id: str) -> None:
@@ -386,7 +408,11 @@ def _ask(question: str, out) -> str:
 def _parse(
     args: list[str], valued: list[str], switches: list[str], usage: str
 ) -> tuple[list[str], dict]:
-    """Split arguments into plain words and options, given as `--name value` or `--name=value`."""
+    """Split arguments into plain words and options, given as `--name value` or `--name=value`.
+
+    Only the second form takes a value that starts with two dashes: in the first, the value
+    was most likely forgotten.
+    """
     words = []
     options = {}
     waiting = list(args)
@@ -400,7 +426,7 @@ def _parse(
             options[name] = True
         elif name in valued and equals:
             options[name] = value
-        elif name in valued and waiting:
+        elif name in valued and waiting and not waiting[0].startswith("--"):
             options[name] = waiting.pop(0)
         else:
             raise _usage(usage)

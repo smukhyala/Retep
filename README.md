@@ -4,7 +4,7 @@ A local layer that discovers the state of my projects, helps me decide what to w
 
 Retep connects agents rather than being one. Projects, job history and remote access stay with Retep when an agent or model is swapped out.
 
-**Status:** `retep status` works on real projects: 29 repositories, one with about 295 worktrees, refresh in under 10 seconds. Running jobs and phone access come later.
+**Status:** `retep status` works on real projects: 29 repositories, one with about 295 worktrees, refresh in under 10 seconds. Background jobs are being added. Phone access comes later.
 
 ## Setup
 
@@ -26,12 +26,20 @@ Every command takes `--json`. `retep` alone opens a prompt where the same comman
 | Command | What it does |
 |---|---|
 | `init` | Approve the folders to look in |
-| `status` | Show running agents, active projects, quiet projects and problems |
+| `status` | Show jobs that need you, running jobs and agents, active projects, quiet projects and problems |
 | `status --refresh` | Look again first, then show |
 | `status --explain` | Add a summary written by Codex, with the facts it rests on |
 | `projects` | List projects |
 | `projects add <path>` | Add a folder as a project |
 | `projects relink <name> <path>` | Reconnect a project that moved |
+| `projects allow <name>` | Let agents run in a project, after showing its folder and setup command. `--setup CMD` or `--no-setup` replaces the proposed command |
+| `projects disallow <name>` | Refuse new jobs there |
+| `run <project> <task>` | Start a job. Options: `--profile read`, `edit` (the default) or `edit+network`, `--from REF`, `--agent A`, `--follow` |
+| `jobs`, `jobs <id>` | List jobs, newest first, or show one with its report, branch, changed files and next step |
+| `logs <id>` | Show a job's events. `--follow` keeps watching, and Ctrl-C ends only the watching. `--raw` shows the agent's own output |
+| `stop <id>` | Stop a job |
+| `resume <id> [message]` | Give a job another attempt. `--agent A` hands it to another agent |
+| `approve <id>` | Show what a job asks for, then approve or refuse it. Needs a terminal |
 | `doctor` | Check the installation, changing nothing |
 | `daemon run`, `install`, `uninstall` | Run the background service, or manage it at login |
 
