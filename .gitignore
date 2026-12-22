@@ -24,3 +24,7 @@ dist/
 *.db-wal
 *.sock
 *.log
+
+# Local agent workspaces
+.worktrees/
+.superpowers/
