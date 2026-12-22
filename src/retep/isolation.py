@@ -67,6 +67,25 @@ def create(project: Project, job_id: str, from_ref: str | None) -> Workspace:
     )
 
 
+def discard_unused(project: Project, job_id: str) -> None:
+    """Remove the copy of a create that Retep did not live to record, so nobody has used it.
+
+    A branch with commits that are nowhere else is no such copy, and raises IsolationError.
+    """
+    branch = f"retep/{job_id}"
+    ref = f"refs/heads/{branch}"
+    try:
+        common_dir = _common_dir(project)
+        if not run_git(project.path, ["for-each-ref", ref]):
+            return  # Git makes the branch first, so there is nothing else.
+        others = [f"--exclude={branch}", "--branches", "--tags", "--remotes", "HEAD"]
+        if run_git(project.path, ["rev-list", "--max-count=1", ref, "--not", *others]):
+            raise IsolationError(f"Branch {branch} already exists.")
+        _discard(common_dir, project.path, paths.worktree_folder(job_id).resolve(), branch)
+    except (GitError, OSError, ValueError) as error:
+        raise IsolationError(f"An unfinished copy could not be removed: {error}") from error
+
+
 def commit(workspace: Workspace, message: str) -> str | None:
     """Commit everything in the workspace and return the commit, or None without changes."""
     ref = f"refs/heads/{workspace.branch}"
@@ -178,7 +197,8 @@ def _settle(git_dir: Path, path: Path) -> None:
 def _discard(common_dir: Path, main: Path, path: Path, branch: str) -> None:
     """Remove what a failed create left. The branch did not exist before it."""
     for args in [
-        ["worktree", "remove", "--force", str(path)],
+        # Twice, because git locks a worktree while making it.
+        ["worktree", "remove", "--force", "--force", str(path)],
         ["branch", "--quiet", "-D", branch],
     ]:
         try:

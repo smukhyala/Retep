@@ -1,14 +1,7 @@
-"""Tests of the runner, with real processes and repositories.
-
-Isolation, the supervisor and process control have small stand-ins here, with the same
-interfaces. Without the `stand_ins` fixture, the tests use the real modules.
-"""
+"""Tests of the runner, with real worktrees, supervisors and processes. Only the agent is fake."""
 
 import json
-import os
 import shutil
-import subprocess
-import sys
 import threading
 import time
 from dataclasses import asdict
@@ -16,242 +9,14 @@ from pathlib import Path
 
 import psutil
 import pytest
-from conftest import git, make_repo
+from conftest import git
 from fake_agent import FakeAgent
+from job_world import World, kill_supervisor, wait_for_file
 
-from retep import isolation, paths, processes, runner
+from retep import attemptfiles, isolation, jobinput, paths, runner
 from retep.agents import base as agents_base
-from retep.config import Config
-from retep.jobstore import JobStore
-from retep.models import Checkout, FoundProject, JobRequest
-from retep.processes import ProcessRecord
-from retep.runner import JobError, Runner
-
-SUPERVISOR = '''
-import json
-import os
-import signal
-import subprocess
-import sys
-import time
-
-import psutil
-
-folder = sys.argv[1]
-child = None
-stopped = False
-
-
-def write(name, value):
-    path = os.path.join(folder, name)
-    with open(path + ".new", "w") as handle:
-        json.dump(value, handle)
-    os.replace(path + ".new", path)
-
-
-def record(pid):
-    return {"pid": pid, "started_at": psutil.Process(pid).create_time()}
-
-
-def stop(number, frame):
-    global stopped
-    stopped = True
-    if child is not None:
-        child.kill()
-
-
-def run(stage, part, output, errors, prompt):
-    global child
-    environment = part["environment"]
-    child = subprocess.Popen(
-        part["command"], env=environment, cwd=launch["folder"],
-        stdin=prompt, stdout=output, stderr=errors,
-    )
-    state = {"supervisor": record(os.getpid()), "agent": record(child.pid), "stage": stage}
-    write("process.json", state)
-    return child.wait()
-
-
-def finish(stage, code, error=None):
-    write("result.json", {"stage": stage, "exit_code": code, "stopped": stopped,
-                          "error": error, "finished_at": time.time()})
-    sys.exit()
-
-
-signal.signal(signal.SIGTERM, stop)
-with open(os.path.join(folder, "launch.json")) as handle:
-    launch = json.load(handle)
-if launch["setup"] is not None:
-    with open(os.path.join(folder, "setup.log"), "wb") as log:
-        code = run("setup", launch["setup"], log, log, subprocess.DEVNULL)
-    if code != 0 or stopped:
-        finish("setup", code)
-with (
-    open(os.path.join(folder, "prompt.txt"), "rb") as prompt,
-    open(os.path.join(folder, "output.jsonl"), "wb") as output,
-    open(os.path.join(folder, "errors.log"), "wb") as errors,
-):
-    try:
-        code = run("agent", launch["agent"], output, errors, prompt)
-    except OSError as error:
-        finish("agent", None, str(error))
-finish("agent", code)
-'''
-
-
-def fake_create(project, job_id, from_ref):
-    folder = paths.worktree_folder(job_id)
-    branch = f"retep/{job_id}"
-    ref = from_ref or "HEAD"
-    try:
-        git(project.path, "worktree", "add", "--quiet", "-b", branch, str(folder), ref)
-    except subprocess.CalledProcessError as error:
-        raise isolation.IsolationError(f"There is no {ref} in {project.name}.") from error
-    return isolation.Workspace(
-        path=folder,
-        branch=branch,
-        base_ref=from_ref or "main",
-        base_commit=git(folder, "rev-parse", "HEAD"),
-        common_dir=project.path / ".git",
-        git_dir=Path(git(folder, "rev-parse", "--absolute-git-dir")),
-        uncommitted=0,
-    )
-
-
-def fake_commit(workspace, message):
-    git(workspace.path, "add", "--all")
-    if not git(workspace.path, "status", "--porcelain"):
-        return None
-    git(workspace.path, "commit", "--quiet", "-m", message)
-    return git(workspace.path, "rev-parse", "HEAD")
-
-
-def fake_write_diff(workspace, target):
-    target.write_text(git(workspace.path, "diff", workspace.base_commit) + "\n")
-    return git(workspace.path, "diff", "--name-only", workspace.base_commit).splitlines()
-
-
-def fake_is_alive(record):
-    try:
-        process = psutil.Process(record.pid)
-        if process.status() == psutil.STATUS_ZOMBIE:
-            return False
-        return abs(process.create_time() - record.started_at) < 0.01
-    except (psutil.NoSuchProcess, psutil.ZombieProcess):
-        return False
-
-
-def fake_stop_tree(record, grace=5):
-    if not fake_is_alive(record):
-        return
-    process = psutil.Process(record.pid)
-    family = [process, *process.children(recursive=True)]
-    process.terminate()
-    psutil.wait_procs([process], grace)
-    for member in family:
-        try:
-            member.kill()
-        except psutil.NoSuchProcess:
-            pass
-    psutil.wait_procs(family, 5)
-
-
-def fake_build_prompt(task, project, documents):
-    return f"Rules for {project.name}. Documents: {', '.join(documents)}.\n\n{task}"
-
-
-def fake_base_environment():
-    return {"PATH": os.environ["PATH"], "HOME": os.environ["HOME"]}
-
-
-@pytest.fixture(autouse=True)
-def stand_ins(monkeypatch, tmp_path_factory):
-    program = tmp_path_factory.mktemp("supervisor") / "supervisor.py"
-    program.write_text(SUPERVISOR)
-    started = []
-
-    def fake_start_supervisor(folder):
-        process = subprocess.Popen(
-            [sys.executable, str(program), str(folder)], start_new_session=True
-        )
-        started.append(process)
-        return ProcessRecord(process.pid, psutil.Process(process.pid).create_time())
-
-    monkeypatch.setattr(isolation, "create", fake_create)
-    monkeypatch.setattr(isolation, "commit", fake_commit)
-    monkeypatch.setattr(isolation, "write_diff", fake_write_diff)
-    monkeypatch.setattr(processes, "is_alive", fake_is_alive)
-    monkeypatch.setattr(processes, "stop_tree", fake_stop_tree)
-    monkeypatch.setattr(processes, "start_supervisor", fake_start_supervisor)
-    monkeypatch.setattr(agents_base, "build_prompt", fake_build_prompt)
-    monkeypatch.setattr(agents_base, "base_environment", fake_base_environment)
-    yield
-    for process in started:
-        if process.poll() is None:
-            process.kill()
-        process.wait()
-
-
-class World:
-    """A machine with an allowed repository "app", a folder "notes", and a runner."""
-
-    def __init__(self, folder: Path, store, jobs: JobStore, agent: FakeAgent):
-        self.store = store
-        self.jobs = jobs
-        self.agent = agent
-        self.config = Config(roots=[], exclude=[], default_agent="fake")
-        self.repo = make_repo(folder / "app")
-        self.notes = folder / "notes"
-        self.notes.mkdir()
-        (self.notes / "README.md").write_text("Notes\n")
-        found = []
-        for kind, path in [("git", self.repo), ("folder", self.notes)]:
-            checkouts = [Checkout(path=path, is_main=True, last_active=time.time())]
-            found.append(FoundProject(str(path), kind, path, None, checkouts))
-        store.sync_projects(found)
-        self.ids = {}
-        for project in store.projects():
-            self.ids[project.name] = project.id
-            jobs.allow(project.id, None)
-        self.runner = Runner(store, jobs, self.config)
-
-    def submit(self, prompt: str, project: str = "app", **fields):
-        return self.runner.submit(JobRequest(project=project, prompt=prompt, **fields))[0]
-
-    def restart(self) -> None:
-        self.runner.close()
-        self.runner = Runner(self.store, self.jobs, self.config)
-        self.runner.start()
-
-    def wait(self, job_id: str, *states: str, seconds: float = 15):
-        """Wait until a job is in one of these states, by default any final one."""
-        if not states:
-            states = runner.RESUMABLE + ["cancelled"]
-        end = time.monotonic() + seconds
-        while time.monotonic() < end:
-            job = self.jobs.job(job_id)
-            if job.state in states:
-                return job
-            time.sleep(0.02)
-        raise AssertionError(f"job is {job.state}: {job.error}")
-
-    def wait_for_event(self, job_id: str, kind: str) -> None:
-        end = time.monotonic() + 10
-        while time.monotonic() < end:
-            if kind in self.kinds(job_id):
-                return
-            time.sleep(0.02)
-        raise AssertionError(f"no {kind} event")
-
-    def kinds(self, job_id: str) -> list[str]:
-        result = []
-        for event in self.runner.events(job_id):
-            result.append(event.kind)
-        return result
-
-    def folder(self, job_id: str, number: int = 1) -> Path:
-        return paths.attempt_folder(job_id, number)
-
+from retep.models import JobRequest
+from retep.runner import JobError
 
 @pytest.fixture
 def world(tmp_path, store, jobs, fake_agent):
@@ -264,23 +29,6 @@ def world(tmp_path, store, jobs, fake_agent):
 def running(world):
     world.runner.start()
     return world
-
-
-def wait_for_file(file: Path) -> None:
-    end = time.monotonic() + 10
-    while not file.exists():
-        assert time.monotonic() < end, f"{file} never appeared"
-        time.sleep(0.02)
-
-
-def kill_supervisor(world, job_id: str) -> None:
-    state = json.loads((world.folder(job_id) / "process.json").read_text())
-    process = psutil.Process(state["supervisor"]["pid"])
-    process.kill()
-    end = time.monotonic() + 5
-    while processes.is_alive(ProcessRecord(**state["supervisor"])):
-        assert time.monotonic() < end
-        time.sleep(0.02)
 
 
 def test_job_succeeds_and_leaves_branch_diff_and_report(running):
@@ -369,6 +117,13 @@ def test_same_submission_makes_one_job(world):
     second, again = world.runner.submit(request)
     assert (created, again) == (True, False)
     assert first.id == second.id
+    # It stays accepted, whatever has changed since.
+    world.jobs.disallow(world.ids["app"])
+    world.agent.missing = "Fake is not installed."
+    repeated, created = world.runner.submit(request)
+    assert (repeated.id, created) == (first.id, False)
+    with pytest.raises(ValueError, match="already used"):
+        world.runner.submit(JobRequest(project="app", prompt="y", submission_id="s1"))
 
 
 def test_permission_withdrawn_while_waiting(world):
@@ -487,7 +242,7 @@ def test_crash_between_attempt_and_launch_is_interrupted_not_rerun(world):
 
 
 def test_supervisor_that_starts_late_finds_nothing_to_run(world, monkeypatch):
-    monkeypatch.setattr(runner, "LATE_SECONDS", 0.1)
+    monkeypatch.setattr(attemptfiles, "LATE_SECONDS", 0.1)
     job = world.submit("fake:edit")
     world.jobs.add_attempt(job.id, "fake", "edit", "fake:edit", time.time())
     launch = world.folder(job.id) / "launch.json"
@@ -507,6 +262,26 @@ def test_killed_supervisor_stops_agent_and_interrupts(running):
     assert lost.error
     assert running.agent.running() == []
     assert lost.changed_files == ["partial.txt"]
+
+
+def test_killed_supervisor_leaves_nothing_running_in_another_session(running):
+    job = running.submit("fake:detach")
+    descendants = running.folder(job.id) / "descendants.json"
+    end = time.monotonic() + 10
+    while not running.agent.children():
+        assert time.monotonic() < end
+        time.sleep(0.02)
+    child = running.agent.children()[0]
+    while f'"pid": {child},' not in descendants.read_text():
+        assert time.monotonic() < end
+        time.sleep(0.02)
+    parent = psutil.Process(child).ppid()
+    while psutil.pid_exists(parent) and parent != 1:
+        assert time.monotonic() < end
+        time.sleep(0.02)
+    kill_supervisor(running, job.id)
+    assert running.wait(job.id).state == "interrupted"
+    assert running.agent.running() == []
 
 
 def test_supervisor_killed_while_daemon_was_down(running):
@@ -714,7 +489,7 @@ def test_folder_project_denies_secret_files(running, monkeypatch):
     # Nothing is written into the person's own folder, not even by the setup command.
     assert not (running.notes / "setup-ran").exists()
 
-    monkeypatch.setattr(runner, "MAX_SCANNED", 3)
+    monkeypatch.setattr(jobinput, "MAX_SCANNED", 3)
     with pytest.raises(JobError, match="too many files"):
         running.submit("x", project="notes", profile="read")
     assert len(running.jobs.jobs()) == 1
@@ -760,6 +535,27 @@ def test_job_that_cannot_be_followed_is_given_up(running, monkeypatch):
     assert failed.state == "failed"
     assert "could not handle" in failed.error
     assert running.wait(good.id).state == "succeeded"
+
+
+def test_work_of_a_job_that_is_given_up_is_kept(running, monkeypatch):
+    monkeypatch.setattr(runner, "MAX_FAILURES", 2)
+    job = running.submit("fake:hang")
+    running.agent.wait_for_launches(1)
+    running.wait_for_event(job.id, "command")
+    (running.jobs.job(job.id).worktree / "partial.txt").write_text("half\n")
+
+    def broken_read(following, folder, ended):
+        raise OSError("The disk is upset.")
+
+    monkeypatch.setattr(running.runner, "_read_output", broken_read)
+    failed = running.wait(job.id)
+    assert failed.state == "failed"
+    assert "The disk is upset." in failed.error
+    assert failed.changed_files == ["partial.txt"]
+    assert "+half" in (paths.job_folder(job.id) / "diff.patch").read_text()
+    assert git(running.repo, "show", f"retep/{job.id}:partial.txt") == "half"
+    assert running.kinds(job.id)[-1] == "finished"
+    assert running.agent.running() == []
 
 
 def test_work_that_cannot_be_committed_is_said(running, monkeypatch):

@@ -80,7 +80,8 @@ def socket_path() -> Path:
 def job_folder(job_id: str) -> Path:
     """Return a job's folder, creating it. job_id is the whole ID.
 
-    It holds prompt.md, report.json, diff.patch and the attempts.
+    It holds prompt.md, report.json, diff.patch and the attempts, and making-worktree while
+    the runner makes the job's worktree.
     """
     return _private_folder("jobs", job_id)
 
@@ -89,7 +90,8 @@ def attempt_folder(job_id: str, number: int) -> Path:
     """Return the folder of one attempt, creating it.
 
     It holds launch.json, prompt.txt, schema.json, process.json, setup.log, output.jsonl,
-    errors.log, events.jsonl and result.json.
+    errors.log, descendants.json, events.jsonl and result.json, and stop-requested once the
+    person has asked for it to end.
     """
     return _private_folder("jobs", job_id, "attempts", str(number))
 

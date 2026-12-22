@@ -65,6 +65,26 @@ class JobStore:
                 return False, None
             return True, row["setup_command"]
 
+    def submitted(self, request: JobRequest) -> Job | None:
+        """Return the job that this submission made before, or None if it is new.
+
+        Raises DuplicateSubmission if its ID was used for another request.
+        """
+        if request.submission_id is None:
+            return None
+        with self._lock:
+            row = self._connection.execute(
+                "SELECT * FROM jobs WHERE submission_id = ?", (request.submission_id,)
+            ).fetchone()
+        if row is None:
+            return None
+        if row["submission_hash"] != _content_hash(request):
+            raise DuplicateSubmission(
+                f"Submission {request.submission_id} was already used"
+                f" for another request, job {row['id']}."
+            )
+        return _to_job(row)
+
     def submit(
         self, request: JobRequest, project: Project, agent: str, now: float
     ) -> tuple[Job, bool]:
@@ -73,19 +93,10 @@ class JobStore:
         The same submission ID with the same request returns the job it made before. With
         another request it raises DuplicateSubmission.
         """
-        content = _content_hash(request)
         with self._writing():
-            if request.submission_id is not None:
-                row = self._connection.execute(
-                    "SELECT * FROM jobs WHERE submission_id = ?", (request.submission_id,)
-                ).fetchone()
-                if row is not None:
-                    if row["submission_hash"] != content:
-                        raise DuplicateSubmission(
-                            f"Submission {request.submission_id} was already used"
-                            f" for another request, job {row['id']}."
-                        )
-                    return _to_job(row), False
+            earlier = self.submitted(request)
+            if earlier is not None:
+                return earlier, False
             job = Job(
                 id=self._new_id(),
                 project_id=project.id,
@@ -101,7 +112,7 @@ class JobStore:
             )
             values = _to_columns(asdict(job))
             values["submission_id"] = request.submission_id
-            values["submission_hash"] = content
+            values["submission_hash"] = _content_hash(request)
             self._insert("jobs", values)
             return job, True
 

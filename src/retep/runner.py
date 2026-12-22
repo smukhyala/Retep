@@ -3,7 +3,6 @@
 import io
 import json
 import logging
-import os
 import threading
 import time
 from collections.abc import Callable
@@ -11,36 +10,26 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 
 import retep.agents  # noqa: F401  (registers the built-in agents)
-from retep import isolation, paths, processes
+from retep import attemptfiles, isolation, jobinput, paths, processes
 from retep.agents import base
-from retep.collectors.docs import KNOWN_NAMES
 from retep.config import Config
 from retep.gitio import GitError
 from retep.isolation import IsolationError, Workspace
+from retep.jobinput import JobError
 from retep.jobstore import JobStore
 from retep.models import PROFILES, Attempt, Job, JobEvent, JobRequest, Project, Report
 from retep.processes import ProcessRecord
-from retep.redact import is_secret_name, redact
+from retep.redact import redact
 from retep.store import Store
 
 log = logging.getLogger(__name__)
 
 POLL_SECONDS = 0.2  # between looks at the running jobs
 IDLE_SECONDS = 5.0  # the same without any; a new job ends the wait at once
-STOP_SECONDS = 10.0  # longer than a supervisor needs to stop its agent and record that
-LATE_SECONDS = 1.0  # for a supervisor that was started just before Retep itself ended
 MAX_FAILURES = 100  # looks in a row, about 20 s, before a job that fails in Retep is given up
-MAX_SCANNED = 20_000  # entries of a folder project searched for secret files
-MAX_DIFF = 20_000  # characters of earlier changes given to a new session
-MAX_LINE = 300  # characters of an error
 RESUMABLE = ["needs_approval", "interrupted", "failed", "succeeded"]
-# In an attempt's folder: the person asked for it to end. Without it, an attempt that was
-# ended from outside, as when the Mac shuts down, is interrupted and can be resumed.
-STOP_MARK = "stop-requested"
-
-
-class JobError(ValueError):
-    """A request about a job cannot be done. The message is one line, fit to show."""
+# In the job's folder while its worktree is made and not yet recorded.
+COPY_MARK = "making-worktree"
 
 
 @dataclass
@@ -92,15 +81,19 @@ class Runner:
         """Queue a job and return it, and whether it is new. Raises ValueError if refused.
 
         A job whose copy of the project cannot be made is refused too, but stays on record
-        as failed.
+        as failed. A submission that was accepted before is answered with its job, whatever
+        has changed since.
         """
+        earlier = self._jobs.submitted(request)
+        if earlier is not None:
+            return earlier, False
         project = self._project_named(request.project)
         self._check_allowed(project, request.profile)
         agent = _usable_agent(request.agent or self._config.default_agent)
         if project.kind == "folder":
             if request.from_ref is not None:
                 raise JobError(f"{project.name} has no repository to start another version from.")
-            _secret_files(project.path)
+            jobinput.secret_files(project.path)
         job, created = self._jobs.submit(request, project, agent.name, time.time())
         if created:
             with self._lock_of(job.id):
@@ -127,7 +120,7 @@ class Runner:
                 attempt = self._following_of(job).attempt
                 folder = paths.attempt_folder(job_id, attempt.number)
                 if not (folder / "result.json").exists():
-                    (folder / STOP_MARK).touch()
+                    (folder / attemptfiles.STOP_MARK).touch()
                 self._follow(job_id)
             job = self._jobs.job(job_id)
         self._wake.set()
@@ -167,7 +160,8 @@ class Runner:
         self._jobs.job(job_id)
         result = []
         for attempt in self._jobs.attempts(job_id):
-            for record in _read_events(paths.attempt_folder(job_id, attempt.number)):
+            folder = paths.attempt_folder(job_id, attempt.number)
+            for record in attemptfiles.read_events(folder):
                 if record["number"] > after:
                     record.pop("position")
                     result.append(JobEvent(**record))
@@ -215,17 +209,30 @@ class Runner:
     def _give_up(self, job_id: str, reason: Exception) -> None:
         """Free the slot of a job that keeps failing in Retep itself."""
         try:
+            job = self._jobs.job(job_id)
+            error = f"Retep could not handle this job: {attemptfiles.one_line(str(reason))}"
+            files = job.changed_files
+            note = job.note
             attempts = self._jobs.attempts(job_id)
-            if attempts:
+            if job.state == "running" and attempts:
                 number = attempts[-1].number
+                folder = paths.attempt_folder(job_id, number)
                 following = self._followings.get(job_id)
                 supervisor = None
                 if following is not None:
                     supervisor = following.supervisor
                 try:
-                    _end_processes(paths.attempt_folder(job_id, number), supervisor)
+                    attemptfiles.end_processes(folder, supervisor)
+                    # An agent's output file is made as it starts.
+                    if (folder / "output.jsonl").exists():
+                        files, note = _keep_work(job)
                 except Exception:
                     log.exception("the processes of job %s could not be stopped", job_id)
+                    note = "Its processes may not all be stopped, so its changes are not saved."
+                try:
+                    self._note_finish(self._following_of(job), "failed", error)
+                except Exception:
+                    log.exception("the end of job %s could not be noted", job_id)
                 self._jobs.update_attempt(
                     job_id, number, state="finished", finished_at=time.time()
                 )
@@ -233,7 +240,9 @@ class Runner:
                 job_id,
                 ["queued", "running"],
                 "failed",
-                error=f"Retep could not handle this job: {_one_line(str(reason))}",
+                error=error,
+                note=note,
+                changed_files=files,
                 finished_at=time.time(),
                 **_nothing_next(),
             )
@@ -287,7 +296,7 @@ class Runner:
         _check_worktree(job)
         note = None
         attempts = self._jobs.attempts(job.id)
-        if attempts and _session_to_continue(attempts, agent.name) is None:
+        if attempts and jobinput.session_to_continue(attempts, agent.name) is None:
             note = (
                 f"There was no {agent.name} session to continue, so a new one starts from the"
                 " task, the last report and the changes."
@@ -314,7 +323,7 @@ class Runner:
             job.id,
             ["queued"],
             "failed",
-            error=_one_line(str(error)),
+            error=attemptfiles.one_line(str(error)),
             finished_at=time.time(),
             **_nothing_next(),
         )
@@ -324,8 +333,17 @@ class Runner:
         """Make sure a job in a repository has its worktree."""
         if project.kind == "folder" or job.worktree is not None:
             return job
-        workspace = isolation.create(project, job.id, job.from_ref)
-        return self._jobs.update_job(
+        mark = paths.job_folder(job.id) / COPY_MARK
+        if mark.exists():
+            # Retep ended before it could record the copy, so nobody has used it.
+            isolation.discard_unused(project, job.id)
+        mark.touch()
+        try:
+            workspace = isolation.create(project, job.id, job.from_ref)
+        except IsolationError:
+            mark.unlink()  # A refused copy leaves nothing behind.
+            raise
+        job = self._jobs.update_job(
             job.id,
             worktree=workspace.path,
             branch=workspace.branch,
@@ -335,6 +353,8 @@ class Runner:
             git_dir=workspace.git_dir,
             uncommitted=workspace.uncommitted,
         )
+        mark.unlink()
+        return job
 
     def _launch(self, job_id: str) -> None:
         """Start the next attempt of a queued job. The database knows of it first."""
@@ -353,10 +373,10 @@ class Runner:
             denied = []
             if folder is None:
                 folder = project.path
-                denied = _secret_files(folder)
+                denied = jobinput.secret_files(folder)
             attempts = self._jobs.attempts(job_id)
-            session = _session_to_continue(attempts, agent.name)
-            prompt = _prompt(job, project, folder, attempts, session)
+            session = jobinput.session_to_continue(attempts, agent.name)
+            prompt = jobinput.build_prompt(job, project, folder, attempts, session)
             (paths.job_folder(job_id) / "prompt.md").write_text(job.prompt, encoding="utf-8")
         except Exception as error:
             self._fail_queued(job, error)
@@ -381,7 +401,7 @@ class Runner:
             setup = None
             # Setup would change the person's own files in a folder without a worktree.
             if attempt.number == 1 and job.worktree is not None:
-                setup = _setup_launch(self._jobs.permission(project.id)[1])
+                setup = jobinput.setup_launch(self._jobs.permission(project.id)[1])
             contents = {"setup": setup, "agent": asdict(launch), "folder": str(folder)}
             (attempt_folder / "prompt.txt").write_text(prompt, encoding="utf-8")
             (attempt_folder / "launch.json").write_text(json.dumps(contents), encoding="utf-8")
@@ -391,8 +411,9 @@ class Runner:
             self._jobs.update_attempt(job_id, attempt.number, state="running", session_id=session)
         except Exception as error:
             log.exception("job %s could not be launched", job_id)
-            _end_processes(paths.attempt_folder(job_id, attempt.number), following.supervisor)
-            reason = f"The attempt could not be started: {_one_line(str(error))}"
+            folder = paths.attempt_folder(job_id, attempt.number)
+            attemptfiles.end_processes(folder, following.supervisor)
+            reason = f"The attempt could not be started: {attemptfiles.one_line(str(error))}"
             self._record_end(self._jobs.job(job_id), following, "failed", reason, None, False)
 
     # While an attempt runs
@@ -404,10 +425,11 @@ class Runner:
         known = self._followings.get(job.id)
         if known is not None and known.attempt.number == attempt.number:
             return known
-        _drop_unfinished_line(paths.attempt_folder(job.id, attempt.number) / "events.jsonl")
+        latest = paths.attempt_folder(job.id, attempt.number)
+        attemptfiles.drop_unfinished_line(latest / "events.jsonl")
         following = _Following(attempt, None, 0, 0, False, False)
         for earlier in attempts:
-            for record in _read_events(paths.attempt_folder(job.id, earlier.number)):
+            for record in attemptfiles.read_events(paths.attempt_folder(job.id, earlier.number)):
                 following.last_number = record["number"]
                 if earlier.number == attempt.number:
                     following.position = record["position"]
@@ -426,30 +448,30 @@ class Runner:
         following = self._following_of(job)
         folder = paths.attempt_folder(job_id, following.attempt.number)
         # In this order, because a supervisor records the result just before it ends.
-        alive = _is_followed(folder, following.supervisor)
-        result = _read_json(folder / "result.json")
-        if result is None and (folder / STOP_MARK).exists():
+        alive = attemptfiles.is_followed(folder, following.supervisor)
+        result = attemptfiles.read_json(folder / "result.json")
+        if result is None and (folder / attemptfiles.STOP_MARK).exists():
             if following.supervisor is None:
-                _prevent_late_start(folder)
-            _end_processes(folder, following.supervisor)
-            result = _read_json(folder / "result.json")
+                attemptfiles.prevent_late_start(folder)
+            attemptfiles.end_processes(folder, following.supervisor)
+            result = attemptfiles.read_json(folder / "result.json")
         elif result is None and alive:
-            state = _read_json(folder / "process.json")
+            state = attemptfiles.read_json(folder / "process.json")
             if state is not None and state["stage"] == "agent":
                 self._note_setup(following, folder, 0)
                 self._read_output(following, folder, False)
             return
         elif result is None:
-            if following.supervisor is None and _prevent_late_start(folder):
+            if following.supervisor is None and attemptfiles.prevent_late_start(folder):
                 return  # It had started after all. The next look follows it.
-            _end_processes(folder, following.supervisor)
+            attemptfiles.end_processes(folder, following.supervisor)
         self._finish(job, following, folder, result)
 
     def _note_setup(self, following: _Following, folder: Path, exit_code: int | None) -> None:
         """Add the event for the setup command, once, if there was one."""
         if following.setup_noted:
             return
-        launch = _read_json(folder / "launch.json")
+        launch = attemptfiles.read_json(folder / "launch.json")
         if launch is not None and launch["setup"] is not None:
             command = redact(launch["setup"]["command"][-1])
             event = _event("setup", command, {"exit_code": exit_code})
@@ -522,7 +544,7 @@ class Runner:
         """
         stage = None
         exit_code = None
-        recorded = result or _read_json(folder / "process.json")
+        recorded = result or attemptfiles.read_json(folder / "process.json")
         if recorded is not None:
             stage = recorded["stage"]
         if stage == "agent":
@@ -534,8 +556,8 @@ class Runner:
             self._note_setup(following, folder, exit_code)
         report = None
         if stage == "agent" and result is not None:
-            report = _report(following.attempt, folder)
-        state, error = _outcome(folder, result, report)
+            report = attemptfiles.read_report(following.attempt, folder)
+        state, error = attemptfiles.outcome(folder, result, report)
         self._record_end(job, following, state, error, report, stage == "agent")
 
     def _record_end(
@@ -550,20 +572,12 @@ class Runner:
         """Save the work, then the outcome. The job's state comes last, after its events."""
         note = job.note
         files = job.changed_files
-        if agent_ran and job.worktree is not None:
-            try:
-                files = _save_work(job)
-            except (IsolationError, GitError, OSError) as problem:
-                log.exception("the work of job %s could not be saved", job.id)
-                trouble = f"The worktree has changes that are not saved: {_one_line(str(problem))}"
-                note = f"{note} {trouble}" if note else trouble
+        if agent_ran:
+            files, note = _keep_work(job)
         if report is not None:
             file = paths.job_folder(job.id) / "report.json"
             file.write_text(json.dumps(asdict(report), indent=2), encoding="utf-8")
-        if not following.finish_noted:
-            event = _event("finished", error or f"The job is {state}", {"state": state})
-            self._add_events(following, [(event, following.position)])
-            following.finish_noted = True
+        self._note_finish(following, state, error)
         now = time.time()
         self._jobs.update_attempt(
             job.id, following.attempt.number, state="finished", finished_at=now
@@ -580,6 +594,14 @@ class Runner:
         )
         self._followings.pop(job.id, None)
         self._wake.set()
+
+    def _note_finish(self, following: _Following, state: str, error: str | None) -> None:
+        """Add the event for the end of the attempt, once."""
+        if following.finish_noted:
+            return
+        event = _event("finished", error or f"The job is {state}", {"state": state})
+        self._add_events(following, [(event, following.position)])
+        following.finish_noted = True
 
 
 def _nothing_next() -> dict:
@@ -604,193 +626,19 @@ def _check_worktree(job: Job) -> None:
         raise JobError(f"The worktree of job {job.id} is gone, so it cannot go on.")
 
 
-def _setup_launch(command: str | None) -> dict | None:
-    if command is None:
-        return None
-    return asdict(base.Launch(["/bin/sh", "-c", command], base.base_environment()))
-
-
-def _secret_files(folder: Path) -> list[Path]:
-    """Return every file in a folder whose name, or whose folder's name, looks secret."""
-    found = []
-    waiting = [(folder, False)]
-    count = 0
-    while waiting:
-        current, inside_secret = waiting.pop()
-        try:
-            entries = list(os.scandir(current))
-        except (FileNotFoundError, NotADirectoryError):
-            continue  # It went away during the search.
-        except PermissionError:
-            continue  # The agent runs as the same person, so it cannot look either.
-        count += len(entries)
-        if count > MAX_SCANNED:
-            raise JobError(f"{folder} has too many files to check for secrets.")
-        for entry in entries:
-            secret = inside_secret or is_secret_name(entry.name)
-            path = Path(entry.path)
-            if entry.is_dir(follow_symlinks=False):
-                waiting.append((path, secret))
-            elif secret:
-                found.append(path)
-                if entry.is_symlink():
-                    # The same content is also readable under its own, harmless name.
-                    target = path.resolve()
-                    if target != folder.resolve() and target.is_relative_to(folder.resolve()):
-                        found.append(target)
-    return found
-
-
-def _session_to_continue(attempts: list[Attempt], agent: str) -> str | None:
-    """Return the last session, if it is this agent's."""
-    for attempt in reversed(attempts):
-        if attempt.session_id is not None:
-            if attempt.agent == agent:
-                return attempt.session_id
-            return None
-    return None
-
-
-def _prompt(
-    job: Job, project: Project, folder: Path, attempts: list[Attempt], session: str | None
-) -> str:
-    """Return what the next attempt is told."""
-    parts = []
-    if session is None:
-        documents = []
-        for name in KNOWN_NAMES:
-            if (folder / name).is_file():
-                documents.append(name)
-        parts.append(base.build_prompt(job.prompt, project, documents))
-        if attempts:
-            parts.extend(_earlier_work(job))
-    if job.next_profile is not None:
-        parts.append(f"Your request was approved. This run has the profile {job.next_profile}.")
-    if job.next_message is not None:
-        parts.append(job.next_message)
-    elif session is not None:
-        parts.append("Go on with the task from where you stopped.")
-    if session is not None:
-        parts.append("The same rules apply, and the same kind of report ends your work.")
-    return "\n\n".join(parts)
-
-
-def _earlier_work(job: Job) -> list[str]:
-    """Describe what earlier attempts left, for a session that knows nothing of them."""
-    parts = []
-    folder = paths.job_folder(job.id)
-    report = _read_json(folder / "report.json")
-    if report is not None:
-        text = json.dumps(report, indent=2, ensure_ascii=False)
-        parts.append(f"An earlier run of this task ended with this report:\n\n{text}")
+def _keep_work(job: Job) -> tuple[list[str], str | None]:
+    """Save what an agent did. Return the changed files and the job's note, with any trouble."""
+    if job.worktree is None:
+        return job.changed_files, job.note
     try:
-        diff = (folder / "diff.patch").read_text(encoding="utf-8", errors="replace")
-    except FileNotFoundError:
-        diff = ""
-    if diff:
-        shown = redact(diff[:MAX_DIFF])
-        if len(diff) > MAX_DIFF:
-            shown += "\n[the rest is left out]"
-        parts.append(f"Its changes are already in this folder. For information:\n\n{shown}")
-    return parts
-
-
-def _processes(folder: Path) -> tuple[ProcessRecord | None, ProcessRecord | None]:
-    """Return the supervisor and the running program that process.json names."""
-    state = _read_json(folder / "process.json")
-    if state is None:
-        return None, None
-    program = None
-    if state["agent"] is not None:
-        program = ProcessRecord(**state["agent"])
-    return ProcessRecord(**state["supervisor"]), program
-
-
-def _is_followed(folder: Path, supervisor: ProcessRecord | None) -> bool:
-    """Say whether the attempt's supervisor is alive."""
-    if supervisor is None:
-        supervisor = _processes(folder)[0]
-    return supervisor is not None and processes.is_alive(supervisor)
-
-
-def _prevent_late_start(folder: Path) -> bool:
-    """Keep a supervisor nobody has heard of from starting the agent.
-
-    Returns whether it turns out to have started before that.
-    """
-    process = folder / "process.json"
-    launch = folder / "launch.json"
-    if process.exists() or not launch.exists():
-        return False
-    launch.unlink()
-    end = time.monotonic() + LATE_SECONDS
-    while time.monotonic() < end:
-        if process.exists():
-            return True
-        time.sleep(0.05)
-    return False
-
-
-def _end_processes(folder: Path, supervisor: ProcessRecord | None) -> None:
-    """Stop whatever still runs of an attempt.
-
-    stop_tree is also called for a process that has ended, because it may have left others.
-    """
-    if supervisor is None:
-        supervisor = _processes(folder)[0]
-    if supervisor is not None:
-        processes.stop_tree(supervisor, STOP_SECONDS)
-    program = _processes(folder)[1]
-    if program is not None:
-        processes.stop_tree(program)
-
-
-def _report(attempt: Attempt, folder: Path) -> Report | None:
-    """Return the agent's final report, or None without a valid one."""
-    output = folder / "output.jsonl"
-    if not output.exists():
-        return None
-    try:
-        return base.get_agent(attempt.agent).report(output)
-    except Exception:
-        log.exception("the report of job %s could not be read", attempt.job_id)
-        return None
-
-
-def _outcome(folder: Path, result: dict | None, report: Report | None) -> tuple[str, str | None]:
-    """Return the job's state after an attempt, and what went wrong."""
-    if (folder / STOP_MARK).exists():
-        # An agent may still have finished first, and then its report counts.
-        if result is None or result["stopped"] or report is None:
-            return "cancelled", None
-    if result is None:
-        return "interrupted", "Retep lost this attempt before it ended."
-    if result["stopped"]:
-        return "interrupted", "Something other than Retep ended this attempt."
-    if result["stage"] == "setup":
-        return "failed", _failure("The setup command failed", result, folder / "setup.log")
-    if report is None:
-        reason = "The agent ended without a valid report"
-        return "failed", _failure(reason, result, folder / "errors.log")
-    if report.outcome == "done":
-        return "succeeded", None
-    if report.outcome == "needs_approval":
-        return "needs_approval", None
-    return "failed", _one_line(report.reason or report.summary)
-
-
-def _failure(text: str, result: dict, output: Path) -> str:
-    """Add the exit code, and the error or the last line of output, to a sentence."""
-    if result["exit_code"] is not None:
-        text = f"{text} (exit code {result['exit_code']})"
-    detail = result["error"]
-    if detail is None and output.exists():
-        lines = output.read_text(encoding="utf-8", errors="replace").strip().splitlines()
-        if lines:
-            detail = lines[-1]
-    if detail:
-        text = f"{text}: {detail}"
-    return _one_line(text)
+        return _save_work(job), job.note
+    except (IsolationError, GitError, OSError) as problem:
+        log.exception("the work of job %s could not be saved", job.id)
+        reason = attemptfiles.one_line(str(problem))
+        note = f"The worktree has changes that are not saved: {reason}"
+        if job.note:
+            note = f"{job.note} {note}"
+        return job.changed_files, note
 
 
 def _save_work(job: Job) -> list[str]:
@@ -810,41 +658,3 @@ def _save_work(job: Job) -> list[str]:
         title = lines[0][:60]
     isolation.commit(workspace, f"Retep job {job.id}: {title}")
     return isolation.write_diff(workspace, paths.job_folder(job.id) / "diff.patch")
-
-
-def _one_line(text: str) -> str:
-    """Return the first line of a text, fit to show."""
-    lines = redact(text).strip().splitlines()
-    if not lines:
-        return "unknown error"
-    return lines[0][:MAX_LINE]
-
-
-def _read_json(file: Path) -> dict | None:
-    try:
-        return json.loads(file.read_text(encoding="utf-8"))
-    except FileNotFoundError:
-        return None
-
-
-def _read_events(folder: Path) -> list[dict]:
-    """Return the events of an attempt as they were stored, without an unfinished last one."""
-    try:
-        content = (folder / "events.jsonl").read_bytes()
-    except FileNotFoundError:
-        return []
-    result = []
-    # Not splitlines, which would hide whether the last line is complete.
-    for line in content.split(b"\n")[:-1]:
-        result.append(json.loads(line))
-    return result
-
-
-def _drop_unfinished_line(file: Path) -> None:
-    """Remove what a write that was cut off left at the end of a file."""
-    try:
-        content = file.read_bytes()
-    except FileNotFoundError:
-        return
-    if content and not content.endswith(b"\n"):
-        os.truncate(file, content.rfind(b"\n") + 1)

@@ -53,7 +53,6 @@ about an unknown project or job.
 """
 
 import logging
-import sqlite3
 from collections.abc import Callable
 from dataclasses import asdict
 
@@ -218,7 +217,7 @@ def _answer(work: Callable[[], dict]):
         return work()
     except ValueError as error:
         return _refusal(error)
-    except (OSError, sqlite3.Error) as error:
+    except Exception as error:
         log.exception("a request about jobs failed")
         return _refusal(error)
 

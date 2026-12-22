@@ -5,6 +5,7 @@ from fastapi.testclient import TestClient
 
 from retep import daemon, paths, setup_commands
 from retep.config import Config
+from retep.isolation import IsolationError
 from retep.models import Attempt, Checkout, FoundProject, JobEvent, Report
 from retep.runner import JobError
 
@@ -195,6 +196,8 @@ def test_submit_defaults(client, runner, app_folder):
         JobError("Agents are not allowed in app."),
         ValueError("first\nsecond"),
         OSError("No space left on device"),
+        IsolationError("The branch is locked."),
+        RuntimeError("Something unforeseen"),
     ],
 )
 def test_a_refusal_is_400_with_one_line(client, runner, jobs, app_folder, error):

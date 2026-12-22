@@ -304,6 +304,45 @@ def test_existing_branch_is_refused_and_kept(repo):
     assert git(repo, "branch", "--list", "retep/7f3a01") != ""
 
 
+def test_unrecorded_copy_is_removed_and_can_be_made_again(repo):
+    project = make_project(repo)
+    first = isolation.create(project, "7f3a01", None)
+    isolation.discard_unused(project, "7f3a01")
+    assert git(repo, "branch", "--list", "retep/*") == ""
+    assert len(git(repo, "worktree", "list").splitlines()) == 1
+    isolation.discard_unused(project, "7f3a01")  # Nothing is left, which is fine.
+    assert isolation.create(project, "7f3a01", None) == first
+
+
+def test_copy_cut_off_during_the_checkout_is_removed(repo, monkeypatch):
+    commit_file(repo, ".gitattributes", "*.bin filter=fatal\n")
+    commit_file(repo, "large.bin", "x\n")
+    # The filter's parent does the checkout, for the git that makes the worktree.
+    git(repo, "config", "filter.fatal.smudge", "kill -9 $(ps -o ppid= -p $PPID); cat")
+    project = make_project(repo)
+    with monkeypatch.context() as patch:
+        patch.setattr(isolation, "_discard", lambda *args: None)
+        with pytest.raises(IsolationError):
+            isolation.create(project, "7f3a01", None)
+    assert git(repo, "branch", "--list", "retep/*") != ""
+    assert "locked" in git(repo, "worktree", "list", "--porcelain")
+    git(repo, "config", "filter.fatal.smudge", "cat")
+    isolation.discard_unused(project, "7f3a01")
+    copy = isolation.create(project, "7f3a01", None)
+    assert (copy.path / "large.bin").read_text() == "x\n"
+
+
+def test_branch_with_its_own_commits_is_never_discarded(repo):
+    project = make_project(repo)
+    copy = isolation.create(project, "7f3a01", None)
+    (copy.path / "new.txt").write_text("work\n")
+    commit = isolation.commit(copy, "Work")
+    with pytest.raises(IsolationError, match="already exists"):
+        isolation.discard_unused(project, "7f3a01")
+    assert git(repo, "rev-parse", "retep/7f3a01") == commit
+    assert (copy.path / "new.txt").exists()
+
+
 def test_home_repository_is_never_used(tmp_path, monkeypatch):
     home = make_repo(tmp_path / "home")
     monkeypatch.setenv("HOME", str(home))
