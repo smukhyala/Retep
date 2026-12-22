@@ -5,6 +5,7 @@ Helpers are plain functions: `from conftest import git, make_repo, make_project,
 make_context`. What the fake agent can do is described in fake_agent.py.
 """
 
+import os
 import shutil
 import subprocess
 import tempfile
@@ -33,6 +34,16 @@ LEAKY_VARIABLES = [
     "GIT_WORK_TREE",
     "XDG_CONFIG_HOME",
 ]
+
+
+# Tests leave threads behind on purpose, and one may go on after its test's own RETEP_HOME is
+# gone. What it then writes must not reach the person's real ~/.retep.
+AFTER_TESTS = tempfile.mkdtemp(prefix="retep-after-tests-")
+os.environ["RETEP_HOME"] = AFTER_TESTS
+
+
+def pytest_unconfigure():
+    shutil.rmtree(AFTER_TESTS, ignore_errors=True)
 
 
 @pytest.fixture(autouse=True)
