@@ -251,6 +251,39 @@ def test_child_of_a_process_with_a_reused_id_is_spared(start, child_of, tmp_path
     assert is_alive(child) and process.poll() is None
 
 
+def test_stranger_that_ends_while_its_sandbox_is_checked_is_spared(
+    start, child_of, tmp_path, monkeypatch
+):
+    process = start(PARENT, tmp_path / "child", "own-session", "stay")
+    child = child_of()
+    assert os.getsid(child.pid) == child.pid
+    attempt_folder = tmp_path / "attempt"
+    (attempt_folder / processes.SANDBOX_MARK).mkdir(parents=True)
+    can_read = processes._can_read
+    asked = []
+
+    def ends_after_the_first_question(pid, path):
+        answer = can_read(pid, path)
+        if pid == process.pid:
+            if not asked:
+                process.kill()
+                # Not waited for, so that it can still be identified.
+                os.waitid(os.P_PID, pid, os.WEXITED | os.WNOWAIT)
+            asked.append(path)
+        return answer
+
+    monkeypatch.setattr(processes, "_can_read", ends_after_the_first_question)
+    family = processes.Family([], marker=str(attempt_folder.resolve()))
+    try:
+        family.refresh()
+        assert asked
+        assert process.pid not in family.known
+        assert child.pid not in family.known
+    finally:
+        family.close()
+    assert is_alive(child)
+
+
 def test_session_older_than_the_record_is_not_its_own(start):
     process = start(SLEEP)
     member = identify(process.pid)

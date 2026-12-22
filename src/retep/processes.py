@@ -418,10 +418,12 @@ def _marker_of(pid: int) -> str | None:
 
 def _has_sandbox_of(pid: int, attempt_folder: str) -> bool:
     """Say whether a process is in the sandbox of this attempt's agent."""
-    if not _can_read(pid, f"{attempt_folder}/{SANDBOX_MARK}"):
-        return False
     # Without a sandbox, or in one that is not about these files, it can read both.
-    return not _can_read(pid, attempt_folder)
+    if _can_read(pid, attempt_folder):
+        return False
+    # Asked last, because for a process that is ending the answer is always no. In the other
+    # order, any program that ended in between would look like the agent's.
+    return _can_read(pid, f"{attempt_folder}/{SANDBOX_MARK}")
 
 
 def _can_read(pid: int, path: str) -> bool:
