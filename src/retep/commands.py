@@ -20,6 +20,7 @@ from retep import (
     config,
     jobcommands,
     launchd,
+    launcher,
     paths,
     phonecommands,
     render,
@@ -27,17 +28,22 @@ from retep import (
 
 # Adding or relinking a project waits for a refresh, like status --refresh.
 REFRESH_TIMEOUT = 600
+OTHER_CODE = "it runs another version of Retep; run: retep daemon restart"
 NO_ANSWER = "Retep's daemon did not answer in time. It may still be working on the request."
-NO_DAEMON = "Retep's daemon is not answering. Start it with: retep daemon run"
+NO_DAEMON = "Retep's daemon is not answering. Start it with: retep daemon start"
 
 
 @dataclass
 class Command:
-    """A command. run takes (args, as_json), prints, and returns an exit code."""
+    """A command. run takes (args, as_json), prints, and returns an exit code.
+
+    One that needs the daemon has it started first, if it is not running.
+    """
 
     name: str
     help: str
     run: Callable[[list[str], bool], int]
+    needs_daemon: bool = True
 
 
 class UsageError(Exception):
@@ -58,6 +64,8 @@ def dispatch(name: str, args: list[str]) -> int:
         else:
             rest.append(arg)
     try:
+        if command.needs_daemon:
+            launcher.ensure_running()
         return command.run(rest, as_json)
     except UsageError as error:
         _complain(f"Usage: retep {error}")
@@ -68,6 +76,12 @@ def dispatch(name: str, args: list[str]) -> int:
     except client.DaemonUnavailable:
         _complain(NO_DAEMON)
         return 3
+    except launcher.LaunchFailed as error:
+        _complain(str(error))
+        return 3
+    except launcher.NotSetUp as error:
+        _complain(str(error))
+        return 1
     except (client.RequestFailed, config.ConfigError) as error:
         _complain(str(error))
         return 1
@@ -143,7 +157,7 @@ def run_init(args: list[str], as_json: bool) -> int:
     elif _confirm(f"Write these to {target}?", out):
         config.save(current)
         written = True
-        print("Saved. Next: retep daemon run", file=out)
+        print("Saved. Next: retep status --refresh", file=out)
     else:
         print("Nothing was written.", file=out)
     if as_json:
@@ -211,11 +225,14 @@ def run_doctor(args: list[str], as_json: bool) -> int:
             raise client.DaemonUnavailable
         health = client.Client().get("/health")
     except client.DaemonUnavailable:
-        checks.append(_check("daemon", False, "not answering; run: retep daemon run"))
+        checks.append(_check("daemon", False, "not running; the next command that needs it starts it"))
     except client.RequestFailed as error:
         checks.append(_check("daemon", False, str(error)))
     else:
-        checks.append(_check("daemon", True, f"running, pid {health['pid']}"))
+        detail = f"running, pid {health['pid']}"
+        if health.get("code") != launcher.code_version():
+            detail += f"; {OTHER_CODE}"
+        checks.append(_check("daemon", True, detail))
         phone_checks = phonecommands.checks()
 
     # Only the file is looked at: the database belongs to the daemon.
@@ -258,14 +275,17 @@ def run_doctor(args: list[str], as_json: bool) -> int:
 
 
 def run_daemon(args: list[str], as_json: bool) -> int:
-    """Run the daemon, or install or remove its login service.
+    """Say whether the daemon runs, control it, or install or remove its login service.
 
     Ctrl-C while the daemon runs raises KeyboardInterrupt, once the daemon has cleaned up.
     """
-    if len(args) != 1 or args[0] not in ("run", "install", "uninstall"):
-        raise UsageError("daemon run|install|uninstall [--json]")
-    action = args[0]
+    actions = ("status", "start", "stop", "restart", "run", "install", "uninstall")
+    if len(args) > 1 or (args and args[0] not in actions):
+        raise UsageError("daemon [start | stop | restart | run | install | uninstall] [--json]")
+    action = args[0] if args else "status"
     try:
+        if action in ("status", "start", "stop", "restart"):
+            return _control_daemon(action, as_json)
         if action == "run":
             # Imported here so that other commands do not pay for loading the server.
             from retep import daemon
@@ -286,7 +306,12 @@ def run_daemon(args: list[str], as_json: bool) -> int:
 
             def agree(definition: str) -> bool:
                 print(definition, file=out)
-                return _confirm("Install this service and start it now?", out)
+                if not _confirm("Install this service and start it now?", out):
+                    return False
+                # One started by a command would keep the service's own from running.
+                if not launchd.is_loaded():
+                    launcher.stop()
+                return True
 
             installed = launchd.install(agree)
             if installed:
@@ -304,6 +329,27 @@ def run_daemon(args: list[str], as_json: bool) -> int:
     except (OSError, RuntimeError, subprocess.SubprocessError) as error:
         _complain(str(error))
         return 1
+    return 0
+
+
+def _control_daemon(action: str, as_json: bool) -> int:
+    """Start, stop or restart the background daemon, then say whether it runs."""
+    if action == "stop" and launchd.is_loaded():
+        _complain("The login service would start it again. Remove that: retep daemon uninstall")
+        return 1
+    if action in ("stop", "restart"):
+        launcher.stop()
+    if action in ("start", "restart") and not launcher.is_running():
+        launcher.start()
+    pid = None
+    if launcher.is_running():
+        pid = client.Client().get("/health")["pid"]
+    if as_json:
+        _print_json({"running": pid is not None, "pid": pid})
+    elif pid is not None:
+        print(f"Retep is running in the background, pid {pid}.")
+    else:
+        print("Retep is not running. The next command that needs it starts it.")
     return 0
 
 
@@ -355,7 +401,7 @@ def _print_json(value: dict) -> None:
 
 
 COMMANDS: dict[str, Command] = {
-    "init": Command("init", "Approve the folders Retep may look in.", run_init),
+    "init": Command("init", "Approve the folders Retep may look in.", run_init, needs_daemon=False),
     "status": Command(
         "status",
         "Show the current state of projects. Options: --refresh, --explain.",
@@ -398,6 +444,11 @@ COMMANDS: dict[str, Command] = {
         "Keep the Mac awake on power, and while a job runs: on, off.",
         phonecommands.run_awake,
     ),
-    "doctor": Command("doctor", "Check the installation.", run_doctor),
-    "daemon": Command("daemon", "Background service: run, install, uninstall.", run_daemon),
+    "doctor": Command("doctor", "Check the installation.", run_doctor, needs_daemon=False),
+    "daemon": Command(
+        "daemon",
+        "Background service. It starts by itself. Also: start, stop, restart, run, install, uninstall.",
+        run_daemon,
+        needs_daemon=False,
+    ),
 }
