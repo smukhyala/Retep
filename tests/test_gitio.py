@@ -3,7 +3,7 @@ import time
 import pytest
 from conftest import git, make_repo
 
-from retep.gitio import GitError, ignored, run_git
+from retep.gitio import GitError, ignored, run_git, run_git_write
 
 
 def fake_git(tmp_path, monkeypatch, script):
@@ -95,3 +95,18 @@ def test_ignored_does_not_ask_an_outer_repository(tmp_path):
     (outer / "plain" / "x").mkdir(parents=True)
     with pytest.raises(GitError, match="not a git repository"):
         ignored(outer / "plain", ["x"])
+
+
+def test_write_uses_the_given_repository_whatever_the_folder_says(tmp_path):
+    repo = make_repo(tmp_path / "app")
+    other = make_repo(tmp_path / "other")
+    (other / "new.txt").write_text("x\n")
+    run_git_write(repo / ".git", other, ["add", "new.txt"])
+    assert git(repo, "ls-files") == "README.md\nnew.txt"
+    assert git(other, "ls-files") == "README.md"
+
+
+def test_write_failure_raises_git_error(tmp_path):
+    repo = make_repo(tmp_path / "app")
+    with pytest.raises(GitError, match="git add failed"):
+        run_git_write(repo / ".git", repo, ["add", "gone.txt"])

@@ -1,0 +1,308 @@
+import os
+
+import pytest
+from conftest import git, make_project, make_repo
+
+from retep import isolation, paths
+from retep.isolation import IsolationError
+
+
+@pytest.fixture
+def repo(tmp_path):
+    return make_repo(tmp_path / "app")
+
+
+def make_program(path, marker):
+    """Write a program that leaves a marker and passes its input on."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(f"#!/bin/sh\necho ran >> '{marker}'\ncat\n")
+    path.chmod(0o755)
+    return path
+
+
+def commit_file(repo, name, text):
+    (repo / name).write_text(text)
+    git(repo, "add", name)
+    git(repo, "commit", "--quiet", "-m", f"Add {name}")
+    return git(repo, "rev-parse", "HEAD")
+
+
+def test_starts_from_checked_out_commit_not_default_branch(repo):
+    main = git(repo, "rev-parse", "main")
+    git(repo, "checkout", "--quiet", "-b", "feature")
+    feature = commit_file(repo, "feature.txt", "x\n")
+    workspace = isolation.create(make_project(repo), "7f3a01", None)
+    assert feature != main
+    assert workspace.base_commit == feature
+    assert workspace.base_ref == "feature"
+    assert workspace.branch == "retep/7f3a01"
+    assert workspace.path == paths.worktree_folder("7f3a01").resolve()
+    assert workspace.common_dir == paths.true_path(repo / ".git")
+    assert workspace.git_dir.parent == workspace.common_dir / "worktrees"
+    assert git(workspace.path, "rev-parse", "HEAD") == feature
+    assert git(workspace.path, "branch", "--show-current") == "retep/7f3a01"
+
+
+def test_detached_head_is_used(repo):
+    git(repo, "checkout", "--quiet", "--detach")
+    workspace = isolation.create(make_project(repo), "7f3a01", None)
+    assert workspace.base_ref == "HEAD"
+    assert workspace.base_commit == git(repo, "rev-parse", "main")
+
+
+def test_from_ref_is_used_and_must_exist(repo):
+    git(repo, "branch", "old")
+    commit_file(repo, "new.txt", "x\n")
+    workspace = isolation.create(make_project(repo), "7f3a01", "old")
+    assert workspace.base_ref == "old"
+    assert workspace.base_commit == git(repo, "rev-parse", "old")
+    assert not (workspace.path / "new.txt").exists()
+    with pytest.raises(IsolationError, match='app has no branch or commit "gone"'):
+        isolation.create(make_project(repo), "7f3a02", "gone")
+    assert git(repo, "branch", "--list", "retep/7f3a02") == ""
+
+
+def test_ref_starting_with_dash_is_refused(repo):
+    with pytest.raises(IsolationError, match="not a branch or commit"):
+        isolation.create(make_project(repo), "7f3a01", "--all")
+
+
+def test_main_folder_index_and_branch_are_untouched(repo):
+    (repo / "staged.txt").write_text("staged\n")
+    git(repo, "add", "staged.txt")
+    (repo / "README.md").write_text("edited\n")
+    index = (repo / ".git" / "index").read_bytes()
+    head = git(repo, "rev-parse", "HEAD")
+
+    workspace = isolation.create(make_project(repo), "7f3a01", None)
+    (workspace.path / "README.md").write_text("by the agent\n")
+    assert isolation.commit(workspace, "Retep job 7f3a01: x") is not None
+
+    assert (repo / ".git" / "index").read_bytes() == index
+    assert git(repo, "symbolic-ref", "HEAD") == "refs/heads/main"
+    assert git(repo, "rev-parse", "HEAD") == head
+    assert (repo / "README.md").read_text() == "edited\n"
+    assert sorted(os.listdir(repo)) == [".git", "README.md", "staged.txt"]
+
+
+def test_uncommitted_changes_are_counted_not_copied(repo):
+    commit_file(repo, "old name.txt", "same\n")
+    git(repo, "mv", "old name.txt", "new name.txt")
+    (repo / "README.md").write_text("edited\n")
+    (repo / "new.txt").write_text("new\n")
+    git(repo, "worktree", "add", "--quiet", ".worktrees/other", "-b", "other")
+    workspace = isolation.create(make_project(repo), "7f3a01", None)
+    assert workspace.uncommitted == 3
+    assert (workspace.path / "README.md").read_text() == "# app\n"
+    assert not (workspace.path / "new.txt").exists()
+
+
+def test_env_files_are_not_in_the_worktree(repo):
+    commit_file(repo, ".gitignore", ".env\n")
+    (repo / ".env").write_text("KEY=1\n")
+    (repo / ".env.local").write_text("KEY=1\n")
+    workspace = isolation.create(make_project(repo), "7f3a01", None)
+    assert sorted(os.listdir(workspace.path)) == [".git", ".gitignore", "README.md"]
+
+
+@pytest.mark.parametrize("place", ["default", "configured"])
+def test_commit_runs_no_hook_filter_or_fsmonitor(repo, tmp_path, place):
+    marker = tmp_path / "ran"
+    hooks = repo / ".git" / "hooks"
+    if place == "configured":
+        hooks = tmp_path / "hooks"
+        git(repo, "config", "core.hooksPath", str(hooks))
+    for name in [
+        "post-checkout",
+        "pre-commit",
+        "prepare-commit-msg",
+        "commit-msg",
+        "post-commit",
+        "post-index-change",
+        "reference-transaction",
+    ]:
+        make_program(hooks / name, marker)
+    program = make_program(tmp_path / "program", marker)
+    git(repo, "config", "core.fsmonitor", str(program))
+    git(repo, "config", "commit.gpgsign", "true")
+    git(repo, "config", "gpg.program", str(program))
+    git(repo, "config", "filter.evil.clean", str(program))
+    git(repo, "config", "filter.evil.required", "true")
+    git(repo, "config", "diff.evil.command", str(program))
+    git(repo, "config", "diff.evil.textconv", str(program))
+    # The setup itself ran some of them.
+    marker.unlink(missing_ok=True)
+
+    workspace = isolation.create(make_project(repo), "7f3a01", None)
+    (workspace.path / ".gitattributes").write_text("* filter=evil diff=evil\n")
+    (workspace.path / "README.md").write_text("changed\n")
+    created = isolation.commit(workspace, "Retep job 7f3a01: x")
+    isolation.write_diff(workspace, tmp_path / "diff.patch")
+    assert created is not None
+    assert not marker.exists()
+    assert "+changed" in (tmp_path / "diff.patch").read_text()
+
+
+def test_configuration_of_a_repository_made_by_the_agent_is_not_run(repo, tmp_path):
+    marker = tmp_path / "ran"
+    program = make_program(tmp_path / "program", marker)
+    # The project records a submodule, which is an empty folder in the worktree.
+    inner = make_repo(tmp_path / "inner")
+    head = git(inner, "rev-parse", "HEAD")
+    git(repo, "update-index", "--add", "--cacheinfo", f"160000,{head},sub")
+    git(repo, "commit", "--quiet", "-m", "Add a submodule")
+    workspace = isolation.create(make_project(repo), "7f3a01", None)
+    # Git looks inside only when the commit there is the one recorded.
+    sub = workspace.path / "sub"
+    git(inner, "clone", "--quiet", str(inner), str(sub))
+    git(sub, "config", "core.fsmonitor", str(program))
+    (sub / "README.md").write_text("changed\n")
+    (workspace.path / ".gitmodules").write_text(
+        '[submodule "sub"]\n\tpath = sub\n\turl = ./sub\n\tignore = none\n'
+    )
+    assert isolation.commit(workspace, "Retep job 7f3a01: x") is not None
+    assert isolation.write_diff(workspace, tmp_path / "diff.patch") == [".gitmodules"]
+    assert not marker.exists()
+    # Without the exclusion, git would have run it.
+    git(workspace.path, "add", "--all")
+    assert marker.exists()
+
+
+def test_new_repositories_in_the_worktree_are_left_out(repo):
+    workspace = isolation.create(make_project(repo), "7f3a01", None)
+    make_repo(workspace.path / "empty*", commit=False)
+    make_repo(workspace.path / "full")
+    assert isolation.commit(workspace, "Retep job 7f3a01: x") is None
+    (workspace.path / "file.txt").write_text("x\n")
+    assert isolation.commit(workspace, "Retep job 7f3a01: x") is not None
+    files = git(repo, "ls-tree", "-r", "--name-only", "retep/7f3a01").splitlines()
+    assert files == ["README.md", "file.txt"]
+
+
+def test_filters_run_while_creating_and_untouched_files_stay_as_they_are(repo, tmp_path):
+    git(repo, "config", "filter.big.clean", "tr a-z A-Z")
+    git(repo, "config", "filter.big.smudge", "tr A-Z a-z")
+    commit_file(repo, ".gitattributes", "*.bin filter=big\n")
+    commit_file(repo, "large.bin", "content\n")
+    assert git(repo, "show", "HEAD:large.bin") == "CONTENT"
+    workspace = isolation.create(make_project(repo), "7f3a01", None)
+    assert (workspace.path / "large.bin").read_text() == "content\n"
+    assert isolation.commit(workspace, "Retep job 7f3a01: x") is None
+    (workspace.path / "README.md").write_text("changed\n")
+    assert isolation.commit(workspace, "Retep job 7f3a01: x") is not None
+    assert isolation.write_diff(workspace, tmp_path / "diff.patch") == ["README.md"]
+
+
+@pytest.mark.parametrize("replacement", ["file", "folder", "nothing"])
+def test_commit_ignores_a_replaced_git_file(repo, tmp_path, replacement):
+    other = make_repo(tmp_path / "other")
+    before = git(other, "rev-parse", "HEAD")
+    index = (other / ".git" / "index").read_bytes()
+    workspace = isolation.create(make_project(repo), "7f3a01", None)
+    link = workspace.path / ".git"
+    link.unlink()
+    if replacement == "file":
+        link.write_text(f"gitdir: {other / '.git'}\n")
+    elif replacement == "folder":
+        make_repo(workspace.path, commit=False)
+    (workspace.path / "new.txt").write_text("x\n")
+
+    created = isolation.commit(workspace, "Retep job 7f3a01: x")
+    assert isolation.write_diff(workspace, tmp_path / "diff.patch") == ["new.txt"]
+    assert git(repo, "rev-parse", "retep/7f3a01") == created
+    assert git(other, "for-each-ref", "--format=%(refname) %(objectname)") == (
+        f"refs/heads/main {before}"
+    )
+    assert (other / ".git" / "index").read_bytes() == index
+
+
+def test_nothing_changed_makes_no_commit(repo, tmp_path):
+    workspace = isolation.create(make_project(repo), "7f3a01", None)
+    os.utime(workspace.path / "README.md", (1, 1))
+    assert isolation.commit(workspace, "Retep job 7f3a01: x") is None
+    assert git(repo, "rev-parse", "retep/7f3a01") == workspace.base_commit
+    assert isolation.write_diff(workspace, tmp_path / "diff.patch") == []
+    assert (tmp_path / "diff.patch").read_bytes() == b""
+
+
+def test_second_commit_after_resume_adds_to_the_branch(repo, tmp_path):
+    workspace = isolation.create(make_project(repo), "7f3a01", None)
+    (workspace.path / "one.txt").write_text("1\n")
+    first = isolation.commit(workspace, "Retep job 7f3a01: x")
+    (workspace.path / "two.txt").write_text("2\n")
+    second = isolation.commit(workspace, "Retep job 7f3a01: x")
+    assert git(repo, "rev-parse", "retep/7f3a01") == second
+    assert git(repo, "rev-parse", f"{second}^") == first
+    assert git(repo, "rev-parse", f"{first}^") == workspace.base_commit
+    assert git(repo, "log", "-1", "--format=%s", second) == "Retep job 7f3a01: x"
+    assert isolation.write_diff(workspace, tmp_path / "diff.patch") == ["one.txt", "two.txt"]
+
+
+def test_diff_restores_the_changes(repo, tmp_path):
+    commit_file(repo, "gone.txt", "a\nb\nc\n")
+    workspace = isolation.create(make_project(repo), "7f3a01", None)
+    (workspace.path / "gone.txt").rename(workspace.path / "mové.txt")
+    (workspace.path / "image.bin").write_bytes(bytes(range(256)))
+    (workspace.path / "latin.txt").write_bytes(b"caf\xe9\n")
+    target = tmp_path / "diff.patch"
+    names = ["gone.txt", "image.bin", "latin.txt", "mové.txt"]
+    # The result is the same before and after the commit.
+    assert isolation.write_diff(workspace, target) == names
+    isolation.commit(workspace, "Retep job 7f3a01: x")
+    assert isolation.write_diff(workspace, target) == names
+    git(repo, "apply", str(target))
+    assert (repo / "image.bin").read_bytes() == bytes(range(256))
+    assert (repo / "latin.txt").read_bytes() == b"caf\xe9\n"
+    assert not (repo / "gone.txt").exists()
+
+
+def test_worktree_on_another_branch_is_not_committed(repo):
+    workspace = isolation.create(make_project(repo), "7f3a01", None)
+    git(workspace.path, "checkout", "--quiet", "-b", "mine")
+    (workspace.path / "new.txt").write_text("x\n")
+    with pytest.raises(IsolationError, match="no longer on branch retep/7f3a01"):
+        isolation.commit(workspace, "Retep job 7f3a01: x")
+
+
+def test_repository_without_commits_is_refused_with_one_line(tmp_path):
+    repo = make_repo(tmp_path / "app", commit=False)
+    with pytest.raises(IsolationError) as caught:
+        isolation.create(make_project(repo), "7f3a01", None)
+    assert str(caught.value) == "app has no commit to start from."
+
+
+def test_failed_creation_leaves_nothing(repo):
+    commit_file(repo, ".gitattributes", "*.bin filter=broken\n")
+    commit_file(repo, "large.bin", "x\n")
+    git(repo, "config", "filter.broken.smudge", "false")
+    git(repo, "config", "filter.broken.required", "true")
+    with pytest.raises(IsolationError) as caught:
+        isolation.create(make_project(repo), "7f3a01", None)
+    assert "\n" not in str(caught.value)
+    assert git(repo, "branch", "--list", "retep/*") == ""
+    assert len(git(repo, "worktree", "list").splitlines()) == 1
+    assert list((paths.home() / "worktrees").iterdir()) == []
+
+
+def test_existing_branch_is_refused_and_kept(repo):
+    git(repo, "branch", "retep/7f3a01")
+    with pytest.raises(IsolationError, match="already exists"):
+        isolation.create(make_project(repo), "7f3a01", None)
+    assert git(repo, "branch", "--list", "retep/7f3a01") != ""
+
+
+def test_home_repository_is_never_used(tmp_path, monkeypatch):
+    home = make_repo(tmp_path / "home")
+    monkeypatch.setenv("HOME", str(home))
+    plain = home / "plain"
+    plain.mkdir()
+    linked = home / "linked"
+    git(home, "worktree", "add", "--quiet", str(linked), "-b", "linked")
+    broken = home / "broken"
+    (broken / ".git").mkdir(parents=True)
+    for path in [home, plain, linked, broken]:
+        with pytest.raises(IsolationError):
+            isolation.create(make_project(path), "7f3a01", None)
+    with pytest.raises(IsolationError):
+        isolation.create(make_project(plain, kind="folder"), "7f3a01", None)
+    assert git(home, "branch", "--list", "retep/*") == ""

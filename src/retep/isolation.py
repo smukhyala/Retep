@@ -1,9 +1,17 @@
 """Gives each job its own copy of a project, and collects what changed in it."""
 
+import os
+import time
 from dataclasses import dataclass
 from pathlib import Path
 
+from retep import paths
+from retep.gitio import GitError, run_git, run_git_write
 from retep.models import Project
+from retep.redact import redact
+
+STATUS_SECONDS = 60
+GITLINK_MODE = "160000"
 
 
 class IsolationError(Exception):
@@ -29,14 +37,186 @@ class Workspace:
 
 def create(project: Project, job_id: str, from_ref: str | None) -> Workspace:
     """Add a worktree on branch retep/<job_id>, or raise IsolationError."""
-    raise NotImplementedError
+    try:
+        common_dir = _common_dir(project)
+        base_ref, base_commit = _base(project, from_ref)
+        uncommitted = _count_uncommitted(project.path)
+        branch = f"retep/{job_id}"
+        if run_git(project.path, ["for-each-ref", f"refs/heads/{branch}"]):
+            raise IsolationError(f"Branch {branch} already exists.")
+        path = paths.worktree_folder(job_id).resolve()
+        try:
+            args = ["worktree", "add", "--quiet", "--no-track", "-b", branch]
+            args.extend([str(path), base_commit])
+            run_git_write(common_dir, project.path, args)
+            git_dir = Path(_line(path, ["rev-parse", "--absolute-git-dir"]))
+            _settle(git_dir, path)
+        except (GitError, OSError):
+            _discard(common_dir, project.path, path, branch)
+            raise
+    except (GitError, OSError, ValueError) as error:
+        raise IsolationError(f"A copy of {project.name} could not be made: {error}") from error
+    return Workspace(
+        path=path,
+        branch=branch,
+        base_ref=base_ref,
+        base_commit=base_commit,
+        common_dir=common_dir,
+        git_dir=git_dir,
+        uncommitted=uncommitted,
+    )
 
 
 def commit(workspace: Workspace, message: str) -> str | None:
     """Commit everything in the workspace and return the commit, or None without changes."""
-    raise NotImplementedError
+    ref = f"refs/heads/{workspace.branch}"
+    try:
+        # "git commit" could run git status inside a repository that the agent made here,
+        # and with it programs named in that repository's configuration. These cannot.
+        _stage(workspace)
+        parent = _write(workspace, ["rev-parse", "--verify", ref]).strip()
+        old_tree = _write(workspace, ["rev-parse", "--verify", f"{parent}^{{tree}}"]).strip()
+        tree = _write(workspace, ["write-tree"]).strip()
+        if tree == old_tree:
+            return None
+        created = _write(workspace, ["commit-tree", tree, "-p", parent, "-m", message]).strip()
+        _write(workspace, ["update-ref", "-m", "commit by Retep", ref, created, parent])
+    except (GitError, OSError) as error:
+        raise IsolationError(f"The changes could not be committed: {error}") from error
+    return created
 
 
 def write_diff(workspace: Workspace, target: Path) -> list[str]:
     """Write the changes since the base commit to target and return the changed file names."""
-    raise NotImplementedError
+    compare = ["diff-index", "--cached", "--no-ext-diff", "--no-textconv"]
+    try:
+        _stage(workspace)
+        patch = ["--binary", "--find-renames", f"--output={target.absolute()}"]
+        _write(workspace, compare + patch + [workspace.base_commit])
+        listing = _write(
+            workspace, compare + ["--no-renames", "--name-only", "-z", workspace.base_commit]
+        )
+    except (GitError, OSError) as error:
+        raise IsolationError(f"The changes could not be compared: {error}") from error
+    names = []
+    for name in listing.split("\0"):
+        if name:
+            # The database refuses text that is not valid UTF-8.
+            names.append(name.encode("utf-8", "surrogateescape").decode("utf-8", "replace"))
+    return names
+
+
+def _common_dir(project: Project) -> Path:
+    """Return the project's git data, refusing any repository that is not its own."""
+    refusal = f"{project.name} has no git repository of its own."
+    if project.kind != "git" or not (project.path / ".git").exists():
+        raise IsolationError(refusal)
+    top = paths.true_path(Path(_line(project.path, ["rev-parse", "--show-toplevel"])))
+    if top != paths.true_path(project.path):
+        raise IsolationError(refusal)
+    common_dir = _read_common_dir(project.path)
+    home = Path.home()
+    if top == paths.true_path(home):
+        raise IsolationError("The home folder's repository is never used for jobs.")
+    if (home / ".git").exists() and common_dir == _read_common_dir(home):
+        raise IsolationError("The home folder's repository is never used for jobs.")
+    return common_dir
+
+
+def _read_common_dir(path: Path) -> Path:
+    # The answer is relative to path, unless it is absolute.
+    return paths.true_path(path / _line(path, ["rev-parse", "--git-common-dir"]))
+
+
+def _base(project: Project, from_ref: str | None) -> tuple[str, str]:
+    """Return the name and the commit that the copy starts from."""
+    if from_ref is None:
+        try:
+            commit_id = _line(project.path, ["rev-parse", "--verify", "HEAD^{commit}"])
+        except GitError as error:
+            raise IsolationError(f"{project.name} has no commit to start from.") from error
+        # The branch, or "HEAD" when none is checked out.
+        return _line(project.path, ["rev-parse", "--abbrev-ref", "HEAD"]), commit_id
+    shown = redact(" ".join(from_ref.split()))
+    if from_ref.startswith("-"):
+        raise IsolationError(f'"{shown}" is not a branch or commit.')
+    try:
+        commit_id = _line(project.path, ["rev-parse", "--verify", f"{from_ref}^{{commit}}"])
+    except GitError as error:
+        raise IsolationError(f'{project.name} has no branch or commit "{shown}".') from error
+    return from_ref, commit_id
+
+
+def _count_uncommitted(path: Path) -> int:
+    """Count changed and new files. Repositories and worktrees inside path do not count."""
+    args = ["status", "--porcelain", "-z", "--untracked-files=all"]
+    # Looking inside a submodule would run the filters its own configuration names.
+    args.extend(["--ignore-submodules=dirty", "--find-renames=100%"])
+    count = 0
+    entries = iter(run_git(path, args, STATUS_SECONDS).split("\0"))
+    for entry in entries:
+        if not entry or (entry.startswith("?? ") and entry.endswith("/")):
+            continue
+        count += 1
+        if "R" in entry[:2] or "C" in entry[:2]:
+            # The old path follows as a separate entry.
+            next(entries, None)
+    return count
+
+
+def _settle(git_dir: Path, path: Path) -> None:
+    """Make sure that files which a filter wrote do not look changed to a commit without it.
+
+    Git compares the contents of files written in the same second as its index. Once the
+    index is newer than they are, it trusts their recorded size and time.
+    """
+    if run_git_write(git_dir, path, ["ls-files", "--modified", "-z"]):
+        time.sleep(1.1)
+        os.utime(git_dir / "index")
+
+
+def _discard(common_dir: Path, main: Path, path: Path, branch: str) -> None:
+    """Remove what a failed create left. The branch did not exist before it."""
+    for args in [
+        ["worktree", "remove", "--force", str(path)],
+        ["branch", "--quiet", "-D", branch],
+    ]:
+        try:
+            run_git_write(common_dir, main, args)
+        except GitError:
+            pass  # It was not made, or git removed it already.
+    try:
+        path.rmdir()
+    except OSError:
+        pass
+
+
+def _stage(workspace: Workspace) -> None:
+    """Put everything in the workspace into its index, except repositories inside it.
+
+    Git would record those only as a commit ID, fail on one without commits, and run git
+    status inside one already recorded, which can start programs that the agent chose.
+    """
+    head = _write(workspace, ["rev-parse", "--symbolic-full-name", "HEAD"]).strip()
+    if head != f"refs/heads/{workspace.branch}":
+        raise IsolationError(f"The worktree is no longer on branch {workspace.branch}.")
+    args = ["add", "--all", "--", "."]
+    for entry in _write(workspace, ["ls-files", "--stage", "-z"]).split("\0"):
+        # "<mode> <object> <stage>\t<path>"
+        details, _, name = entry.partition("\t")
+        if details.startswith(GITLINK_MODE) and (workspace.path / name / ".git").exists():
+            args.append(f":(exclude,literal){name}")
+    others = ["ls-files", "--others", "--exclude-standard", "-z"]
+    for name in _write(workspace, others).split("\0"):
+        # Only a repository is listed as a folder.
+        if name.endswith("/"):
+            args.append(f":(exclude,literal){name.rstrip('/')}")
+    _write(workspace, args)
+
+
+def _write(workspace: Workspace, args: list[str]) -> str:
+    return run_git_write(workspace.git_dir, workspace.path, args)
+
+
+def _line(path: Path, args: list[str]) -> str:
+    return run_git(path, args).rstrip("\n")
