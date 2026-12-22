@@ -96,7 +96,7 @@ def create_app(
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 
     def current_view() -> status.StatusView:
-        return status.build_status(store, config, time.time(), refresher.running())
+        return status.build_status(store, config, time.time(), refresher.running(), jobs)
 
     @app.exception_handler(RequestValidationError)
     def bad_request(request: Request, error: RequestValidationError) -> JSONResponse:

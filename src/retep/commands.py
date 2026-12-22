@@ -13,7 +13,7 @@ from rich.console import Console
 from rich.table import Table
 from rich.text import Text
 
-from retep import client, codex_cli, config, launchd, paths, render
+from retep import client, codex_cli, config, jobcommands, launchd, paths, render
 
 # Adding or relinking a project waits for a refresh, like status --refresh.
 REFRESH_TIMEOUT = 600
@@ -138,7 +138,11 @@ def run_init(args: list[str], as_json: bool) -> int:
 
 
 def run_projects(args: list[str], as_json: bool) -> int:
-    """List projects, add one, or reconnect one that moved."""
+    """List projects, add or reconnect one, or say whether agents may run in one."""
+    if args and args[0] == "allow":
+        return jobcommands.run_allow(args[1:], as_json)
+    if args and args[0] == "disallow":
+        return jobcommands.run_disallow(args[1:], as_json)
     if not args:
         answer = client.Client().get("/projects")
     elif args[0] == "add" and len(args) == 2:
@@ -148,7 +152,10 @@ def run_projects(args: list[str], as_json: bool) -> int:
         body = {"name": args[1], "path": _absolute(args[2])}
         answer = client.Client().post("/projects/relink", body, timeout=REFRESH_TIMEOUT)
     else:
-        raise UsageError("projects [add <path> | relink <name> <path>] [--json]")
+        raise UsageError(
+            "projects [add <path> | relink <name> <path> | allow <name> [--setup CMD | --no-setup]"
+            " | disallow <name>] [--json]"
+        )
     if as_json:
         _print_json(answer)
         return 0
@@ -323,8 +330,30 @@ COMMANDS: dict[str, Command] = {
     ),
     "projects": Command(
         "projects",
-        "List projects. Also: add <path>, relink <name> <path>.",
+        "List projects. Also: add <path>, relink <name> <path>, allow <name>, disallow <name>.",
         run_projects,
+    ),
+    "run": Command(
+        "run",
+        "Start a job: run <project> <task>. Options: --profile, --from, --agent, --follow.",
+        jobcommands.run_run,
+    ),
+    "jobs": Command("jobs", "List jobs, or show one: jobs <id>.", jobcommands.run_jobs),
+    "logs": Command(
+        "logs",
+        "Show a job's events: logs <id>. Options: --follow, --raw.",
+        jobcommands.run_logs,
+    ),
+    "stop": Command("stop", "Stop a job: stop <id>.", jobcommands.run_stop),
+    "resume": Command(
+        "resume",
+        "Give a job another attempt: resume <id> [message]. Option: --agent.",
+        jobcommands.run_resume,
+    ),
+    "approve": Command(
+        "approve",
+        "Approve or refuse what a job asks for: approve <id>.",
+        jobcommands.run_approve,
     ),
     "doctor": Command("doctor", "Check the installation.", run_doctor),
     "daemon": Command("daemon", "Background service: run, install, uninstall.", run_daemon),

@@ -47,7 +47,7 @@ class Fakes:
         if self.error is not None:
             raise self.error
 
-    def build_status(self, store, config, now, refreshing):
+    def build_status(self, store, config, now, refreshing, job_store=None):
         return status.StatusView(
             generated_at=now,
             refreshed_at=None,
