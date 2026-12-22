@@ -168,3 +168,32 @@ def test_commit_subjects_are_redacted(tmp_path):
     git(repo, "commit", "--quiet", "--allow-empty", "-m", "Add " + secret)
     subject = of_kind(collect(make_project(repo)), "git.commit")[0].value["subject"]
     assert secret not in subject and "[redacted]" in subject
+
+
+def test_worktrees_inside_the_project_are_not_uncommitted_files(tmp_path):
+    repo = make_repo(tmp_path / "repo")
+    hidden = repo / ".worktrees" / "a b"
+    deeper = repo / ".claude" / "worktrees" / "x"
+    git(repo, "worktree", "add", "--quiet", "-b", "one", str(hidden))
+    git(repo, "worktree", "add", "--quiet", "-b", "two", str(deeper))
+    # Only the first is a known checkout: git's own list must cover the other.
+    checkouts = [
+        Checkout(path=repo, is_main=True, last_active=time.time()),
+        Checkout(path=hidden, is_main=False, last_active=time.time()),
+    ]
+    facts = collect(make_project(repo, checkouts=checkouts))
+    assert of_kind(facts, "git.head")[0].value["dirty"] == 0
+    assert of_kind(facts, "git.worktree")[0].value["dirty"] == 0
+
+
+def test_worktree_nested_in_another_worktree_is_not_an_uncommitted_file(tmp_path):
+    project = project_with_worktrees(tmp_path, [1])
+    tree = project.checkouts[1].path
+    git(project.path, "worktree", "add", "--quiet", "-b", "inner", str(tree / "inner"))
+    assert of_kind(collect(project), "git.worktree")[0].value["dirty"] == 1
+
+
+def test_unrelated_nested_repository_is_an_uncommitted_entry(tmp_path):
+    repo = make_repo(tmp_path / "repo")
+    make_repo(repo / "vendor")
+    assert collect(make_project(repo))[0].value["dirty"] == 1

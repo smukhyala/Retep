@@ -66,6 +66,7 @@ def _read_status(path: Path) -> dict:
     args = ["status", "--porcelain=v2", "--branch", "--untracked-files=all", "-z"]
     value = {"branch": None, "commit": None, "dirty": 0, "unpushed": None}
     entries = iter(run_git(path, args).split("\0"))
+    worktrees = None
     for entry in entries:
         if entry.startswith("# branch.oid "):
             commit = entry.split(" ")[2]
@@ -76,13 +77,31 @@ def _read_status(path: Path) -> dict:
         elif entry.startswith("# branch.ab "):
             # "# branch.ab +<ahead> -<behind>", present only when the upstream exists.
             value["unpushed"] = int(entry.split(" ")[2])
-        elif entry.startswith(("1 ", "u ", "? ")):
+        elif entry.startswith(("1 ", "u ")):
+            value["dirty"] += 1
+        elif entry.startswith("? "):
+            # Git lists an untracked folder, ending "/", only when it is a repository
+            # of its own. This repository's linked worktrees are not changes to it.
+            if entry.endswith("/"):
+                if worktrees is None:
+                    worktrees = _read_worktree_paths(path)
+                if (path / entry[2:]).resolve() in worktrees:
+                    continue
             value["dirty"] += 1
         elif entry.startswith("2 "):
             value["dirty"] += 1
             # A rename is followed by its old path as a separate field.
             next(entries, None)
     return value
+
+
+def _read_worktree_paths(path: Path) -> set[Path]:
+    """Return every working folder git has registered for this repository."""
+    folders = set()
+    for field in run_git(path, ["worktree", "list", "--porcelain", "-z"]).split("\0"):
+        if field.startswith("worktree "):
+            folders.add(Path(field.removeprefix("worktree ")).resolve())
+    return folders
 
 
 def _read_commits(path: Path) -> list[dict]:
