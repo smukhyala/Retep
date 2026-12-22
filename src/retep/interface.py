@@ -85,6 +85,8 @@ class Interface:
     def run(self) -> int:
         """Show the overview, then read commands until the person leaves."""
         self.show_home()
+        # Once before the prompt, so that it opens with the right bar and completions.
+        self.state.look(with_projects=True)
         self.state.start()
         try:
             return repl.run_prompt(self._read, {"home": self._clear_and_show_home})

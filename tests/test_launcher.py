@@ -1,6 +1,8 @@
 """Commands start the daemon by themselves. Real processes, on a temporary machine."""
 
+import fcntl
 import os
+import plistlib
 import signal
 import subprocess
 import time
@@ -10,7 +12,7 @@ import pytest
 from conftest import make_repo
 from machine import RETEP, Machine, wait_until
 
-from retep import client, commands, launchd, launcher, paths
+from retep import client, commands, launchd, launcher, paths, processes
 from retep import config as settings
 from retep.config import Config
 
@@ -155,7 +157,14 @@ def test_kick_needs_an_installed_service(tmp_path):
     assert not launchd.kick(folder=tmp_path, run=run)
     assert not launchd.is_loaded(folder=tmp_path, run=run)
     assert asked == []
-    (tmp_path / f"{launchd.LABEL}.plist").write_text("x")
+    file = tmp_path / f"{launchd.LABEL}.plist"
+    file.write_text("x")
+    assert not launchd.kick(folder=tmp_path, run=run)
+    # One that serves another folder cannot help here.
+    file.write_bytes(plistlib.dumps({"EnvironmentVariables": {"RETEP_HOME": "/elsewhere"}}))
+    assert not launchd.kick(folder=tmp_path, run=run)
+    assert asked == []
+    file.write_bytes(launchd.plist())
     assert launchd.kick(folder=tmp_path, run=run)
     assert launchd.is_loaded(folder=tmp_path, run=run)
     assert asked == ["kickstart", "print"]
@@ -174,3 +183,50 @@ def test_doctor_names_a_daemon_with_other_code(monkeypatch, capsys):
     monkeypatch.setattr(commands.phonecommands, "checks", lambda: [])
     commands.dispatch("doctor", [])
     assert "another version of Retep; run: retep daemon restart" in capsys.readouterr().out
+
+
+def test_a_job_cannot_start_the_daemon(machine):
+    """It would be the job's own process, and end with it."""
+    machine.environment[processes.MARKER] = "/some/attempt"
+    result = machine.cli("projects")
+    del machine.environment[processes.MARKER]
+    assert result.returncode == 3
+    assert "a job cannot start it" in result.stderr
+    assert machine.json("daemon")["running"] is False
+
+
+def test_restart_keeps_the_daemon_when_the_settings_are_broken(machine):
+    pid = machine.json("daemon", "start")["pid"]
+    with settings.file().open("a") as file:
+        file.write("max_jobs = = 3\n")
+    result = machine.cli("daemon", "restart")
+    assert result.returncode == 1 and "config.toml" in result.stderr
+    assert pid_of(machine) == pid
+
+
+def test_commands_wait_for_a_daemon_that_is_still_ending(machine):
+    """Its lock is held after its socket has closed, for as long as cleaning up takes."""
+    lock = machine.retep_home / "daemon.lock"
+    with lock.open("a") as handle:
+        fcntl.flock(handle, fcntl.LOCK_EX)
+        command = [str(RETEP), "projects"]
+        waiting = subprocess.Popen(
+            command, env=machine.environment, cwd=machine.base, stderr=subprocess.PIPE, text=True,
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+        )
+        time.sleep(7)
+        assert waiting.poll() is None
+    errors = waiting.communicate(timeout=30)[1]
+    assert waiting.returncode == 0, errors
+    assert errors.strip() == "Starting Retep in the background."
+
+
+def test_trouble_with_starting_is_one_line(machine):
+    log = machine.retep_home / "daemon.log"
+    log.touch()
+    log.chmod(0o400)
+    result = machine.cli("projects")
+    log.chmod(0o600)
+    assert result.returncode == 3
+    assert result.stderr.splitlines()[-1].startswith("The daemon could not be started: ")
+    assert "Traceback" not in result.stderr

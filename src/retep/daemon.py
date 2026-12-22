@@ -223,7 +223,7 @@ def serve() -> None:
                 listener.close()
                 path.unlink(missing_ok=True)
     except AlreadyRunning:
-        raise SystemExit("The Retep daemon is already running.") from None
+        raise SystemExit(launcher.ALREADY_RUNNING) from None
 
 
 def _serve_with_jobs(store: Store, config: Config, listener: socket.socket) -> None:

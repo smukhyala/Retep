@@ -25,7 +25,7 @@ There is no service to start. The first command that needs the daemon starts it 
 `retep` alone opens the interface: an overview, then a prompt that stays open.
 
 - Type `/` to see the commands. Tab completes projects, jobs and options. The slash may be left out.
-- A task needs no quotation marks: `/run engine Fix the parser, it's slow --profile read`.
+- A task needs no quotation marks: `/run engine Fix the parser, it's slow --profile read`. Options count only before and after it. If the task itself ends in one, put it in quotation marks.
 - The bar at the bottom counts running jobs and those that need you. When a job ends, a line above the prompt says so, with the command that shows it.
 - Up brings back earlier lines, also from other days. They are kept in `~/.retep/history`.
 - `/home` shows the overview again. `/exit` or Ctrl-D leaves; Retep and its jobs keep running.

@@ -6,6 +6,7 @@ import os
 import pty
 import re
 import select
+import shlex
 import stat
 import struct
 import sys
@@ -46,20 +47,43 @@ def job(job_id, state, **changes):
 @pytest.mark.parametrize(
     "line, words",
     [
-        ("/run app Fix Bob's and Al's tests", ["/run", "app", "Fix", "Bob's", "and", "Al's", "tests"]),
-        ("/run app don't stop --follow", ["/run", "app", "don't", "stop", "--follow"]),
-        ('/run app "Say hi" --profile read', ["/run", "app", "Say hi", "--profile", "read"]),
-        ('/run app rename "a" to "b"', ["/run", "app", "rename", '"a"', "to", '"b"']),
-        ('/run app "a" becomes "b"', ["/run", "app", '"a"', "becomes", '"b"']),
-        ('/run "My App" it\'s old', ["/run", "My App", "it's", "old"]),
-        ("/run 'My App' go", ["/run", "My App", "go"]),
-        ("/run --profile read app go", ["/run", "--profile", "read", "app", "go"]),
-        ("/run --agent=claude app go", ["/run", "--agent=claude", "app", "go"]),
-        ("/run app go --profile  read", ["/run", "app", "go", "--profile", "read"]),
-        ("/run app", ["/run", "app"]),
-        ("/run", ["/run"]),
-        ("/resume 7f3a01 it's fine", ["/resume", "7f3a01", "it's", "fine"]),
-        ("retep run app go", ["run", "app", "go"]),
+        ("/run app Fix Bob's and Al's tests", ["app", "Fix Bob's and Al's tests"]),
+        ("/run app don't stop --follow", ["app", "don't stop", "--follow"]),
+        ('/run app "Say hi" --profile read', ["app", "Say hi", "--profile", "read"]),
+        ('/run app rename "a" to "b"', ["app", 'rename "a" to "b"']),
+        ('/run app "a" becomes "b"', ["app", '"a" becomes "b"']),
+        ("/run \"My App\" it's old", ["My App", "it's old"]),
+        ("/run My\\ App go", ["My App", "go"]),
+        (f"/run {shlex.quote("bob's app")} go", ["bob's app", "go"]),
+        ("/run --profile read app go", ["--profile", "read", "app", "go"]),
+        ("/run app --profile read go", ["app", "--profile", "read", "go"]),
+        ("/run --agent=claude app go", ["--agent=claude", "app", "go"]),
+        ("/run app go --from 'main' --profile=\"read\"", ["app", "go", "--from", "main", "--profile=read"]),
+        ("/run app look around\n--profile read", ["app", "look around", "--profile", "read"]),
+        ("/run app look around\t--profile  read \n", ["app", "look around", "--profile", "read"]),
+        # In the middle, they belong to the task.
+        ("/run app Add a --json flag to it", ["app", "Add a --json flag to it"]),
+        ("/run app Document the --follow option", ["app", "Document the --follow option"]),
+        ("/run app Remove --agent claude from the docs", ["app", "Remove --agent claude from the docs"]),
+        ("/run app Explain what --verbose does -- now", ["app", "Explain what --verbose does -- now"]),
+        ('/run app "Explain --follow"', ["app", "Explain --follow"]),
+        ('/run app "Explain --profle"', ["app", "Explain --profle"]),
+        ("/run app go --profile", ["app", "go --profile"]),
+        ("/run app", ["app"]),
+        ("/run", []),
+        ("uv run retep run app go", ["app", "go"]),
+    ],
+)
+def test_a_task_needs_no_quotation_marks(line, words):
+    assert repl.split_line(line)[1:] == words
+
+
+@pytest.mark.parametrize(
+    "line, words",
+    [
+        ("/resume 7f3a01 it's fine", ["/resume", "7f3a01", "it's fine"]),
+        ("/resume 7f3a01 it needs --json too", ["/resume", "7f3a01", "it needs --json too"]),
+        ("/resume 7f3a01 --agent claude", ["/resume", "7f3a01", "--agent", "claude"]),
         ("uv run retep jobs 7f3a01", ["jobs", "7f3a01"]),
         ("/projects add '/a b/c'", ["/projects", "add", "/a b/c"]),
         ("  ", []),
@@ -69,10 +93,35 @@ def test_lines_are_split_as_a_person_means_them(line, words):
     assert repl.split_line(line) == words
 
 
+@pytest.mark.parametrize("line", ["/run app look --profle read", "/run bob's app go", "/run app go --from 'x"])
+def test_a_line_that_may_mean_something_else_is_refused(line):
+    if "--from" in line:
+        # Not an option without its closing mark, so it stays visible in the task.
+        assert repl.split_line(line)[-1] == "go --from 'x"
+        return
+    with pytest.raises(ValueError):
+        repl.split_line(line)
+
+
 def test_a_task_of_several_lines_is_kept_exactly():
     task = "Do this:\n  - one  thing\n  - it's two"
-    words = repl.split_line("/run app " + task)
-    assert " ".join(words[2:]) == task
+    assert repl.split_line("/run app " + task)[2] == task
+
+
+def test_the_task_reaches_the_daemon_whole(monkeypatch, capsys):
+    from retep import commands
+
+    sent = []
+
+    class Refusing:
+        def post(self, path, body=None, timeout=0):
+            sent.append(body)
+            raise client.RequestFailed("asked")
+
+    monkeypatch.setattr(client, "Client", Refusing)
+    for task in ["Add a --json flag", "Use --follow here", "a  b -- c"]:
+        commands.dispatch("run", repl.split_line(f"/run app {task} --profile read")[1:])
+        assert (sent[-1]["prompt"], sent[-1]["profile"]) == (task, "read")
 
 
 class Known:
@@ -315,6 +364,8 @@ def test_a_session_in_a_terminal(machine):
         terminal.wait_for("succeeded · engine · Write apples, it's quick")
         terminal.type("jobs\r")
         terminal.wait_for("Write apples, it's quick")
+        terminal.type("/daemon run\r")
+        terminal.wait_for("In the interface: /daemon start.")
         terminal.type("/projects allow engine\r")
         terminal.wait_for("[y/N]")
         terminal.type("n\r")

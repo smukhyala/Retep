@@ -117,7 +117,7 @@ def uninstall(*, folder: Path | None = None, run: Runner | None = None) -> None:
 
 def is_loaded(*, folder: Path | None = None, run: Runner | None = None) -> bool:
     """Say whether the service is installed and launchd starts it again whenever it ends."""
-    if not _plist_path(folder).is_file():
+    if not _serves_this_home(folder):
         return False
     if run is None:
         run = run_launchctl
@@ -126,11 +126,23 @@ def is_loaded(*, folder: Path | None = None, run: Runner | None = None) -> bool:
 
 def kick(*, folder: Path | None = None, run: Runner | None = None) -> bool:
     """Start the installed service now. Return False if it is not installed or not loaded."""
-    if not _plist_path(folder).is_file():
+    if not _serves_this_home(folder):
         return False
     if run is None:
         run = run_launchctl
     return run(["kickstart", _target()]).returncode == 0
+
+
+def _serves_this_home(folder: Path | None) -> bool:
+    """Say whether a service is installed, and for the same RETEP_HOME as this process."""
+    try:
+        definition = plistlib.loads(_plist_path(folder).read_bytes())
+        served = definition.get("EnvironmentVariables", {}).get("RETEP_HOME")
+    except (OSError, plistlib.InvalidFileException, ValueError, AttributeError):
+        return False
+    if served is None:
+        served = Path.home() / ".retep"
+    return Path(served).resolve() == paths.location().resolve()
 
 
 def _stop_earlier(run: Runner) -> None:

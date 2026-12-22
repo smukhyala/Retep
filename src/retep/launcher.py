@@ -17,12 +17,12 @@ import sys
 import time
 from pathlib import Path
 
-from retep import client, config, launchd, paths
+from retep import client, config, launchd, paths, processes
 
 START_SECONDS = 30
 STOP_SECONDS = 30
-# How long another daemon, started at the same moment, gets to open its socket.
-OTHER_SECONDS = 5
+# What a daemon says last when another one was quicker.
+ALREADY_RUNNING = "The Retep daemon is already running."
 POLL_SECONDS = 0.05
 # Set to anything, no command starts the daemon by itself.
 OFF_SWITCH = "RETEP_NO_AUTOSTART"
@@ -68,61 +68,103 @@ def listens(path: Path) -> bool:
 
 def start() -> None:
     """Start the daemon and return once it listens."""
+    if os.environ.get(processes.MARKER):
+        # It would belong to that job, and end with it.
+        raise LaunchFailed("Retep's daemon is not running, and a job cannot start it.")
     if config.load() is None:
         raise NotSetUp("Retep is not set up yet. Run: retep init")
     print("Starting Retep in the background.", file=sys.stderr, flush=True)
     log = paths.home() / "daemon.log"
     end = time.monotonic() + START_SECONDS
-    if launchd.kick():
-        while time.monotonic() < end:
+    try:
+        if launchd.kick():
+            _wait_until_running(end)
+        else:
+            _start_process(log, end)
+    except (OSError, launchd.LaunchdError) as error:
+        raise LaunchFailed(f"The daemon could not be started: {error}") from error
+    if not is_running():
+        raise LaunchFailed(f"The daemon did not start in time. See {log}")
+
+
+def _start_process(log: Path, end: float) -> None:
+    """Start the daemon as a process of its own, and return once it listens or time is up."""
+    while time.monotonic() < end and not is_running():
+        if _is_held():
+            # An earlier daemon is still cleaning up, or another command has just started one.
+            time.sleep(POLL_SECONDS)
+            continue
+        with log.open("ab") as output:
+            before = os.fstat(output.fileno()).st_size
+            process = subprocess.Popen(
+                [str(launchd.program()), "daemon", "run"],
+                stdin=subprocess.DEVNULL,
+                stdout=output,
+                stderr=output,
+                cwd=paths.home(),
+                env=_environment(),
+                # Closing the terminal, or Ctrl-C in it, must not reach the daemon.
+                start_new_session=True,
+            )
+        while time.monotonic() < end and process.poll() is None:
             if is_running():
                 return
             time.sleep(POLL_SECONDS)
-        raise LaunchFailed(f"The login service did not start in time. See {log}")
+        if time.monotonic() < end and not is_running():
+            reason = _last_line(log, before)
+            if reason != ALREADY_RUNNING:
+                raise LaunchFailed(f"The daemon did not start: {reason}")
 
-    with log.open("ab") as output:
-        # Append mode reports position 0 until the first write.
-        before = os.fstat(output.fileno()).st_size
-        process = subprocess.Popen(
-            [str(launchd.program()), "daemon", "run"],
-            stdin=subprocess.DEVNULL,
-            stdout=output,
-            stderr=output,
-            cwd=paths.home(),
-            env=_environment(),
-            # Closing the terminal, or Ctrl-C in it, must not reach the daemon.
-            start_new_session=True,
-        )
-    while time.monotonic() < end:
-        if is_running():
-            return
-        if process.poll() is not None:
-            # It also ends when another command started one at the same moment.
-            end = min(end, time.monotonic() + OTHER_SECONDS)
-            while time.monotonic() < end:
-                if is_running():
-                    return
-                time.sleep(POLL_SECONDS)
-            raise LaunchFailed(f"The daemon did not start: {_last_line(log, before)}")
+
+def _wait_until_running(end: float) -> None:
+    while time.monotonic() < end and not is_running():
         time.sleep(POLL_SECONDS)
-    raise LaunchFailed(f"The daemon did not start in time. See {log}")
 
 
 def stop() -> bool:
     """End the daemon and wait until it has cleaned up. Return False if none was running."""
-    if not is_running():
-        return False
-    pid = client.Client().get("/health")["pid"]
-    try:
-        os.kill(pid, signal.SIGTERM)
-    except ProcessLookupError:
-        return False
+    found = False
+    stopped = None
     end = time.monotonic() + STOP_SECONDS
     while time.monotonic() < end:
-        if _has_ended(pid):
+        if not _is_held():
+            return found
+        found = True
+        # One that is starting does not listen yet, and one that is ending no longer does.
+        pid = _pid()
+        if stopped is None and pid is not None:
+            stopped = pid
+            try:
+                os.kill(pid, signal.SIGTERM)
+            except ProcessLookupError:
+                pass
+        elif pid is not None and pid != stopped:
+            # The login service has started the next one.
             return True
         time.sleep(POLL_SECONDS)
-    raise LaunchFailed(f"The daemon, process {pid}, did not stop in time.")
+    raise LaunchFailed("The daemon did not stop in time.")
+
+
+def _pid() -> int | None:
+    """Return the process ID of the daemon that answers, or None."""
+    if not is_running():
+        return None
+    try:
+        return client.Client().get("/health")["pid"]
+    except (client.DaemonUnavailable, client.RequestFailed):
+        return None
+
+
+def _is_held() -> bool:
+    """Say whether a daemon holds its lock, which it does from its start until it has ended."""
+    try:
+        with open(paths.location() / "daemon.lock", "r+") as handle:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except FileNotFoundError:
+        return False
+    except BlockingIOError:
+        return True
+    return False
 
 
 def code_version() -> str:
@@ -133,19 +175,6 @@ def code_version() -> str:
         digest.update(str(file.relative_to(folder)).encode() + b"\0")
         digest.update(file.read_bytes() + b"\0")
     return digest.hexdigest()[:16]
-
-
-def _has_ended(pid: int) -> bool:
-    """Say whether that daemon has let go of its lock. A login service may hold it again."""
-    try:
-        with open(paths.home() / "daemon.lock", "a") as handle:
-            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:
-        try:
-            return client.Client().get("/health")["pid"] != pid
-        except (client.DaemonUnavailable, client.RequestFailed):
-            return False
-    return True
 
 
 def _environment() -> dict[str, str]:

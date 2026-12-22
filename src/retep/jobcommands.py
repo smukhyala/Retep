@@ -338,6 +338,7 @@ def _print_request(job: dict, report: dict, out) -> None:
 def _print_started(job: dict) -> None:
     job_id = render.clean(job["id"])
     print(f"Job {job_id} is {render.state_name(job['state'])}.")
+    print(f"Runs: {render.clean(job['agent'])}, with the profile {render.clean(job['profile'])}")
     if job["base_commit"] is not None:
         start = render.clean(job["base_commit"])[:12]
         if job["base_ref"] is not None:

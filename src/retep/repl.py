@@ -1,5 +1,6 @@
 """Reads commands line by line. interface adds everything a terminal can show around them."""
 
+import difflib
 import re
 import shlex
 import sys
@@ -7,8 +8,13 @@ from collections.abc import Callable
 
 from retep import commands
 
-# These end in the person's own words, in which an apostrophe is no quotation mark.
-FREE_TEXT = ("run", "resume")
+# These end in the person's own words, in which an apostrophe is no quotation mark. With
+# each go its options, and whether they take a value.
+FREE_TEXT = {
+    "run": {"--profile": True, "--from": True, "--agent": True, "--follow": False, "--json": False},
+    "resume": {"--agent": True, "--json": False},
+}
+SHELL_WORD = r"""(?:\\.|"(?:\\.|[^"\\])*"|'[^']*'|[^\s"'\\])+"""
 
 
 def run_prompt(
@@ -53,6 +59,9 @@ def run_prompt(
         try:
             if extra and name in extra:
                 extra[name]()
+            elif extra and name == "daemon" and words[1:2] == ["run"]:
+                # Stopping that daemon would end the interface, which is the same process.
+                print("In the interface: /daemon start. To see its log: retep daemon run, in a shell.")
             elif words[0].startswith("/") or name in commands.COMMANDS:
                 commands.dispatch(name, words[1:])
             else:
@@ -68,38 +77,88 @@ def run_prompt(
 def split_line(line: str) -> list[str]:
     """Split a line into the command and its arguments, as a shell would.
 
-    The task of /run and the message of /resume are kept as they are typed, unless they are
-    in quotation marks as a whole. A line copied from the shell may start with "retep".
+    The task of /run and the message of /resume are kept exactly as typed, as one argument.
+    Options are read only before and after them, never in their middle. Quotation marks
+    around the whole text are dropped, and then nothing in it is an option. A line copied
+    from the shell may start with "retep".
     """
     line = re.sub(r"^\s*(uv run )?retep\s+", "", line).strip()
-    pieces = line.split(None, 2)
-    if not pieces or pieces[0].removeprefix("/") not in FREE_TEXT:
+    command = re.match(r"\S*", line).group()
+    options = FREE_TEXT.get(command.removeprefix("/"))
+    if options is None:
         return shlex.split(line)
-    words = [pieces[0]]
-    rest = line[len(pieces[0]) :].strip()
-    # The project, which may be quoted, or the job. Options may come before it.
-    while rest:
-        match = re.match(r"""("[^"]*"|'[^']*'|\S+)(\s+|$)""", rest)
-        word = match.group(1)
-        rest = rest[match.end() :]
-        words.extend(shlex.split(word) if word[0] in "\"'" else [word])
-        if not word.startswith("--"):
-            break
-        if "=" not in word and word != "--follow" and rest:
-            value, _, rest = rest.partition(" ")
-            words.append(value)
-    whole = re.match(r"""(["'])(.*)\1((?:\s+--\S.*)?)$""", rest, re.DOTALL)
-    if whole and whole.group(1) not in whole.group(2):
-        words.append(whole.group(2))
-        words.extend(whole.group(3).split())
-    elif rest:
-        # Single spaces, so that joining the words again gives back the very same text.
-        after_option = False
-        for word in rest.split(" "):
-            if word or not after_option:
-                words.append(word)
-                after_option = word.startswith("--")
+    words = [command]
+    rest = line[len(command) :].lstrip()
+    # Options may stand on both sides of the project or job.
+    rest = _take_options(rest, options, words)
+    if rest:
+        name, rest = _take_word(rest)
+        words.append(name)
+        rest = _take_options(rest, options, words)
+    text, after = _split_end(rest, options)
+    if text:
+        quoted = re.fullmatch(r"""(["'])(.*)\1""", text, re.DOTALL)
+        if quoted and quoted.group(1) not in quoted.group(2):
+            text = quoted.group(2)
+        else:
+            _refuse_misspelled(text, options)
+        words.append(text)
+    _take_options(after, options, words)
     return words
+
+
+def _take_options(rest: str, options: dict[str, bool], words: list[str]) -> str:
+    """Move the options at the start of rest to words, and return what follows them."""
+    while True:
+        match = re.match(r"(--[\w-]+)(=|\s+|$)", rest)
+        if match is None or match.group(1) not in options:
+            return rest
+        name = match.group(1)
+        after = rest[match.end() :]
+        if not options[name]:
+            if match.group(2) == "=":
+                return rest
+            words.append(name)
+        elif match.group(2) == "=" and after[:1].strip():
+            value, after = _take_word(after)
+            words.append(f"{name}={value}")
+        elif after and not after.startswith("--") and match.group(2) != "=":
+            value, after = _take_word(after)
+            words.extend([name, value])
+        else:
+            # Its value is missing, which the command itself explains.
+            words.append(name)
+        rest = after
+
+
+def _take_word(rest: str) -> tuple[str, str]:
+    """Return the first word by the shell's rules for quoting, and what follows it."""
+    match = re.match(SHELL_WORD + r"(?=\s|$)", rest)
+    if match is None:
+        raise ValueError("No closing quotation")
+    return shlex.split(match.group())[0], rest[match.end() :].lstrip()
+
+
+def _split_end(rest: str, options: dict[str, bool]) -> tuple[str, str]:
+    """Split rest into the free text and the unbroken run of options that ends it."""
+    choices = []
+    for name, has_value in options.items():
+        choices.append(re.escape(name) + (rf"(?:=|\s+){SHELL_WORD}" if has_value else ""))
+    run = re.search(rf"(?:(?:^|\s+)(?:{'|'.join(choices)}))+$", rest)
+    if run is None:
+        return rest, ""
+    return rest[: run.start()], run.group().lstrip()
+
+
+def _refuse_misspelled(text: str, options: dict[str, bool]) -> None:
+    """Stop at what is almost an option: "--profle read" must not start an editing job."""
+    for word in re.findall(r"(?:^|\s)(--[\w-]+)", text):
+        close = difflib.get_close_matches(word, options, n=1, cutoff=0.75)
+        if word not in options and close:
+            raise ValueError(
+                f"there is no option {word}, but there is {close[0]}. If it belongs to the"
+                " text, put the whole text in quotation marks"
+            )
 
 
 def _read_plain(message: str) -> str:
