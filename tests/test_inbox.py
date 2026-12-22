@@ -294,6 +294,24 @@ def test_cancel_that_comes_back_does_not_stop_a_resumed_job(phone):
     assert list(phone.channel.results) == [f"{job.id}.md"]
 
 
+def test_cancel_id_used_again_for_another_job_is_reported(phone):
+    phone.channel.put("a.json", submit_text())
+    phone.channel.put("b.json", submit_text("submit-0002"))
+    phone.inbox.start()
+    phone.look()
+    first, second = phone.all_jobs()
+    phone.channel.put("c.json", cancel_text("submit-0001"))
+    phone.look()
+    assert "refused-cancel-0001.md" not in phone.channel.results
+    phone.channel.put("d.json", cancel_text("submit-0002"))
+    phone.look()
+    assert phone.jobs.job(first.id).state == "cancelled"
+    assert phone.jobs.job(second.id).state == "queued"
+    assert phone.channel.files == {}
+    text = phone.channel.results["refused-cancel-0001.md"]
+    assert "already used to cancel submit-0001" in text
+
+
 def test_cancel_that_fails_is_tried_again(phone):
     phone.channel.put("a.json", submit_text())
     phone.inbox.start()
@@ -581,6 +599,26 @@ def test_deleted_result_is_not_written_again(phone):
     assert list(phone.channel.results) == [f"{job.id}.md"]
 
 
+def test_deleted_result_stays_deleted_in_another_time_zone(phone, monkeypatch):
+    try:
+        monkeypatch.setenv("TZ", "UTC")
+        time.tzset()
+        phone.channel.put("a.json", submit_text())
+        phone.inbox.start()
+        phone.look()
+        assert len(phone.channel.results) == 1
+        phone.inbox.close()
+        phone.channel.results.clear()
+        monkeypatch.setenv("TZ", "Asia/Tokyo")
+        time.tzset()
+        phone.restart()
+        phone.look()
+        assert phone.channel.results == {}
+    finally:
+        monkeypatch.undo()
+        time.tzset()
+
+
 def test_result_changes_with_state(phone):
     phone.channel.put("a.json", submit_text())
     phone.inbox.start()
@@ -596,6 +634,63 @@ def test_result_changes_with_state(phone):
     phone.look()
     assert "All tests pass." in phone.channel.results[name]
     assert phone.channel.published == [name, name, name]
+
+
+def hang_next(monkeypatch, channel, method):
+    """Make the next call of this method hang before it does anything.
+
+    Returns the events that it hangs, that it may go on, and that it has returned.
+    """
+    original = getattr(channel, method)
+    hanging = threading.Event()
+    go_on = threading.Event()
+    returned = threading.Event()
+
+    def late(*values):
+        if hanging.is_set():
+            return original(*values)
+        hanging.set()
+        go_on.wait(10)
+        original(*values)
+        returned.set()
+
+    monkeypatch.setattr(channel, method, late)
+    return hanging, go_on, returned
+
+
+def test_result_written_late_by_a_channel_left_behind_is_made_good(phone, monkeypatch):
+    monkeypatch.setattr(inboxes, "CLOSE_SECONDS", 0.05)
+    phone.channel.put("a.json", submit_text())
+    phone.inbox.start()
+    phone.look()
+    [job] = phone.all_jobs()
+    name = f"{job.id}.md"
+    hanging, go_on, returned = hang_next(monkeypatch, phone.channel, "publish")
+    phone.jobs.move(job.id, ["queued"], "running")
+    assert hanging.wait(5)
+    phone.inbox.use(FOLDER)
+    phone.jobs.move(job.id, ["running"], "succeeded")
+    until(lambda: "succeeded" in phone.channel.results[name])
+    go_on.set()
+    assert returned.wait(5)
+    until(lambda: "succeeded" in phone.channel.results[name])
+    phone.look()
+    assert "succeeded" in phone.channel.results[name]
+
+
+def test_projects_written_late_by_a_channel_left_behind_are_made_good(phone, monkeypatch):
+    monkeypatch.setattr(inboxes, "CLOSE_SECONDS", 0.05)
+    phone.inbox.start()
+    phone.look()
+    hanging, go_on, returned = hang_next(monkeypatch, phone.channel, "publish_projects")
+    phone.jobs.allow(phone.ids["private"], None)
+    assert hanging.wait(5)
+    phone.inbox.use(FOLDER)
+    phone.jobs.disallow(phone.ids["app"])
+    until(lambda: phone.channel.projects == ["private"])
+    go_on.set()
+    assert returned.wait(5)
+    until(lambda: phone.channel.projects == ["private"])
 
 
 def test_only_phone_jobs_have_results(phone):
@@ -661,6 +756,60 @@ def test_retries_come_after_5_10_20_and_60_seconds(phone, monkeypatch):
     assert phone.inbox._visit(session) == inboxes.LOOK_SECONDS
     phone.channel.error = "away"
     assert phone.inbox._visit(session) == 5
+
+
+def test_look_that_fails_inside_retep_is_shown(phone, monkeypatch):
+    session = inboxes._Session(FOLDER, phone.channel)
+
+    def broken(origin):
+        raise OSError("disk I/O error")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(phone.jobs, "jobs_from", broken)
+        assert phone.inbox._visit(session) == inboxes.LOOK_SECONDS
+        assert "disk I/O error" in session.error
+    assert phone.inbox._visit(session) == inboxes.LOOK_SECONDS
+    assert session.error is None
+
+
+def test_order_that_fails_inside_retep_is_shown(phone):
+    session = inboxes._Session(FOLDER, phone.channel)
+    phone.channel.put("a.json", submit_text())
+    phone.runner.trouble = OSError("disk full")
+    phone.inbox._visit(session)
+    assert "disk full" in session.error
+    phone.runner.trouble = None
+    phone.inbox._visit(session)
+    assert session.error is None
+
+
+@pytest.mark.parametrize("method", ["remove", "set_aside"])
+def test_locked_file_does_not_slow_down_the_others(phone, monkeypatch, method):
+    monkeypatch.setattr(inboxes, "RETRY_SECONDS", [60.0])
+    monkeypatch.setattr(inboxes, "UNREADABLE_SECONDS", 0)
+    session = inboxes._Session(FOLDER, phone.channel)
+
+    def locked(message):
+        raise ChannelError("a.json is locked.")
+
+    monkeypatch.setattr(phone.channel, method, locked)
+    phone.channel.put("a.json", submit_text() if method == "remove" else "{")
+    for _ in range(3):
+        assert phone.inbox._visit(session) == inboxes.LOOK_SECONDS
+        assert session.error == "a.json is locked."
+
+
+def test_refusal_that_cannot_be_published_counts_as_unreachable(phone, monkeypatch):
+    monkeypatch.setattr(inboxes, "RETRY_SECONDS", [60.0])
+    session = inboxes._Session(FOLDER, phone.channel)
+
+    def full(name, text):
+        raise ChannelError("iCloud is full.")
+
+    monkeypatch.setattr(phone.channel, "publish", full)
+    phone.channel.put("a.json", submit_text(project="private"))
+    assert phone.inbox._visit(session) == 60
+    assert "a.json" in phone.channel.files
 
 
 def test_folder_that_cannot_be_opened_is_tried_again(phone, monkeypatch):
@@ -752,6 +901,16 @@ def test_use_turns_on_and_off(phone):
     time.sleep(0.1)
     assert "b.json" in phone.channel.files
     assert phone.config.inbox is None
+
+
+def test_projects_are_written_again_when_a_folder_was_made_anew(phone):
+    phone.inbox.start()
+    phone.look()
+    phone.inbox.use(None)
+    phone.channel = MemoryChannel()
+    phone.inbox.use(FOLDER)
+    phone.look()
+    assert phone.channel.projects == ["app"]
 
 
 def test_use_keeps_what_it_had_when_the_folder_fails_or_hangs(phone, monkeypatch):

@@ -5,6 +5,7 @@ link or loads an image that it names.
 """
 
 import time
+from collections.abc import Callable
 
 from retep.models import Job
 from retep.redact import redact
@@ -14,9 +15,12 @@ MAX_FILES = 100
 COMMIT_LENGTH = 12
 
 
-def render(job: Job) -> str:
-    """Return the text of results/<job-id>.md, which depends only on the job."""
-    parts = [f"# Job {job.id}: {state_name(job.state)}", "\n".join(_facts(job))]
+def render(job: Job, clock: Callable = time.localtime) -> str:
+    """Return the text of results/<job-id>.md, which depends only on the job and the time zone.
+
+    With time.gmtime as the clock, it depends only on the job.
+    """
+    parts = [f"# Job {job.id}: {state_name(job.state)}", "\n".join(_facts(job, clock))]
     _add_section(parts, "Task", job.prompt)
     report = job.report
     if report is not None:
@@ -59,21 +63,21 @@ def render_unreadable(name: str, problem: str) -> str:
     return "\n\n".join(parts) + "\n"
 
 
-def _facts(job: Job) -> list[str]:
+def _facts(job: Job, clock: Callable) -> list[str]:
     lines = [
         f"- Project: {redact(clean(job.project_name))}",
         f"- Agent: {clean(job.agent)}, profile {clean(job.profile)}",
-        f"- Submitted: {_date(job.created_at)}",
+        f"- Submitted: {_date(job.created_at, clock)}",
     ]
     if job.finished_at is not None:
-        lines.append(f"- Finished: {_date(job.finished_at)}")
+        lines.append(f"- Finished: {_date(job.finished_at, clock)}")
     if job.base_commit is not None:
         lines.append(f"- Started from commit: {clean(job.base_commit)[:COMMIT_LENGTH]}")
     return lines
 
 
-def _date(at: float) -> str:
-    return time.strftime("%Y-%m-%d %H:%M", time.localtime(at))
+def _date(at: float, clock: Callable) -> str:
+    return time.strftime("%Y-%m-%d %H:%M", clock(at))
 
 
 def _add_section(parts: list[str], title: str, text: str) -> None:
