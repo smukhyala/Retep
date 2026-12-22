@@ -134,7 +134,7 @@ A phone job cannot start from the work of an earlier job while that work is only
 - **Check:** The file leaves `inbox` once the awake Mac has seen it. A file named after the job's ID appears in `results`, and changes as the job goes on. On the Mac, `uv run retep jobs` lists the job.
 - **If it was refused:** `results` has a file starting with `refused-` that says why.
 - **If it cannot be read:** Retep tries for ten minutes. Then it moves the file to `inbox/unreadable` and says so in `results`.
-- **If nothing happens:** Do not send it again at once. The Mac may be asleep, or iCloud slow. Every run of the shortcut makes a new ID, so a second run is a second job. Copying or renaming the same file is harmless.
+- **If nothing happens:** Do not send it again at once. The Mac may be asleep, or iCloud slow. If 20 phone jobs are already queued or running, further ones wait in `inbox` until one ends. Every run of the shortcut makes a new ID, so a second run is a second job. Copying or renaming the same file is harmless.
 - **Undo:** Delete the shortcut, and the `Retep test` folder in the Files app, which holds the tasks you typed. `uv run retep inbox off` stops the Mac from taking jobs, but not those it has taken.
 
 ### "Retep cancel"

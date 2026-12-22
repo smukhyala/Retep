@@ -256,6 +256,36 @@ def test_job_waits_while_its_cancel_fails(phone, monkeypatch):
     assert phone.jobs.job_of("icloud:submit-0002").id == job.id
 
 
+def test_further_jobs_stay_in_the_inbox_while_too_many_wait(phone, monkeypatch):
+    monkeypatch.setattr(inboxes, "MOST_WAITING", 2)
+    for number in range(1, 4):
+        phone.channel.put(f"{number}.json", submit_text(f"submit-000{number}"))
+    phone.inbox.start()
+    phone.look()
+    assert len(phone.all_jobs()) == 2
+    assert list(phone.channel.files) == ["3.json"]
+    assert "2 phone jobs are queued or running." in phone.inbox.state()["error"]
+
+    # A cancel still gets through, and makes room.
+    phone.channel.put("c.json", cancel_text("submit-0001"))
+    phone.look()
+    phone.look()
+    assert phone.channel.files == {}
+    assert len(phone.all_jobs()) == 3
+    assert phone.inbox.state()["error"] is None
+
+
+def test_same_file_again_is_not_held_back_while_too_many_wait(phone, monkeypatch):
+    monkeypatch.setattr(inboxes, "MOST_WAITING", 1)
+    phone.channel.put("a.json", submit_text())
+    phone.inbox.start()
+    phone.look()
+    phone.channel.put("a 2.json", submit_text())
+    phone.look()
+    assert phone.channel.files == {}
+    assert len(phone.all_jobs()) == 1
+
+
 @pytest.mark.parametrize("by", ["submission", "job"])
 def test_cancel_running_job(phone, by):
     phone.channel.put("a.json", submit_text())

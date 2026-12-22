@@ -47,6 +47,7 @@ UNREADABLE_SECONDS = 600.0  # iCloud may still be bringing the rest of a file
 SLOW_SECONDS = 15.0  # a call that takes longer is shown as an error
 PREPARE_SECONDS = 60.0  # macOS may be asking the person for permission
 CLOSE_SECONDS = 4.0
+MOST_WAITING = 20  # phone jobs queued or running; each has a copy of its project
 CANCELLED = "It was cancelled before it started."
 # Recorded under the ID of a cancel that was carried out, so that the same file does nothing
 # when it comes back after the job was resumed. It names the target, because the same ID with
@@ -381,6 +382,7 @@ class Inbox:
         try:
             if self._jobs.submitted(request) is None:
                 self._check_phone_may(request)
+                self._check_room()
                 self._runner.submit(request)
             return None
         except SubmissionCancelled:
@@ -401,6 +403,18 @@ class Inbox:
         if not agent.confined:
             raise ValueError(
                 f"{agent.name} can read outside its project, so it takes no jobs from the phone."
+            )
+
+    def _check_room(self) -> None:
+        """Raise EntryError, which leaves the file for a later look, if too many jobs wait."""
+        unfinished = 0
+        for job in self._jobs.jobs_in(["queued", "running"]):
+            if job.origin == ORIGIN:
+                unfinished += 1
+        if unfinished >= MOST_WAITING:
+            raise EntryError(
+                f"{unfinished} phone jobs are queued or running."
+                " Further ones stay in the inbox until one ends."
             )
 
     def _cancel(self, session: _Session, order: Cancel) -> None:
