@@ -1,0 +1,373 @@
+import stat
+import threading
+import time
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+
+from retep import config as settings
+from retep import daemon, paths, refresh, status
+from retep.collectors import sessions
+from retep.config import Config
+from retep.models import Checkout, Fact, FoundProject
+from retep.reasoner import base as reasoners
+
+
+@pytest.fixture(autouse=True)
+def fakes(monkeypatch):
+    """Replace refresh, session folders, build_status and keep_cited."""
+    state = Fakes()
+    monkeypatch.setattr(refresh, "refresh", state.refresh)
+    monkeypatch.setattr(sessions, "session_dirs", lambda codex, claude, since: [])
+    monkeypatch.setattr(status, "build_status", state.build_status)
+    monkeypatch.setattr(reasoners, "keep_cited", fake_keep_cited)
+    return state
+
+
+class Fakes:
+    def __init__(self):
+        self.calls = 0
+        self.entered = threading.Event()
+        self.release = threading.Event()
+        self.release.set()
+        self.error = None
+        self.seen_extra = []
+        self.active = []
+        self.running = []
+        self.names = {}
+
+    def refresh(self, config, store, session_dirs):
+        self.calls += 1
+        self.seen_extra.append(list(config.extra))
+        self.entered.set()
+        assert self.release.wait(10)
+        if self.error is not None:
+            raise self.error
+
+    def build_status(self, store, config, now, refreshing):
+        return status.StatusView(
+            generated_at=now,
+            refreshed_at=None,
+            refreshing=refreshing,
+            active=self.active,
+            quiet=[],
+            missing=[],
+            running=self.running,
+            errors=[],
+            project_names=self.names,
+        )
+
+
+def fake_keep_cited(statements, facts):
+    known = set()
+    for fact in facts:
+        known.add(fact.id)
+    kept = []
+    for statement in statements:
+        if set(statement.fact_ids) & known:
+            kept.append(statement)
+    return kept
+
+
+class FakeReasoner(reasoners.Reasoner):
+    name = "codex"
+
+    def __init__(self, statements=None, error=None):
+        self.statements = statements or []
+        self.error = error
+        self.facts = None
+        self.project_names = None
+
+    def explain(self, facts, project_names):
+        self.facts = facts
+        self.project_names = project_names
+        if self.error is not None:
+            raise self.error
+        return self.statements
+
+
+def use_reasoner(monkeypatch, reasoner):
+    monkeypatch.setitem(reasoners._reasoners, "codex", reasoner)
+
+
+def make_client(store, config=None):
+    if config is None:
+        config = Config(roots=[], exclude=[])
+    return TestClient(daemon.create_app(store, config))
+
+
+def in_thread(function):
+    result = []
+    thread = threading.Thread(target=lambda: result.append(function()), daemon=True)
+    thread.start()
+    return thread, result
+
+
+def make_fact(number, project_id, value=None):
+    return Fact(
+        id=f"git.commit:{project_id}:{number}",
+        project_id=project_id,
+        collector="git",
+        kind="git.commit",
+        value=value or {"subject": "work"},
+        source="git log",
+        observed_at=1.0,
+    )
+
+
+def add_projects(fakes, count):
+    for number in range(count):
+        project_id = f"id{number}"
+        name = f"project{number}"
+        fakes.names[project_id] = name
+        view = status.ProjectView(
+            name=name, kind="git", path="/x", last_active=100.0 - number,
+            facts=[make_fact(0, project_id)],
+        )
+        fakes.active.append(view)
+
+
+def test_health_and_status(store):
+    client = make_client(store)
+    assert client.get("/health").json()["ok"] is True
+    answer = client.get("/status").json()
+    assert answer["refreshed_at"] is None
+    assert answer["refreshing"] is False
+
+
+def test_status_returns_during_refresh(store, fakes):
+    fakes.release.clear()
+    client = make_client(store)
+    thread, result = in_thread(lambda: client.post("/refresh"))
+    assert fakes.entered.wait(5)
+    started = time.monotonic()
+    answer = client.get("/status")
+    assert time.monotonic() - started < 1
+    assert answer.json()["refreshing"] is True
+    fakes.release.set()
+    thread.join(5)
+    assert result[0].status_code == 200
+    assert result[0].json()["refreshing"] is False
+
+
+def test_two_refreshes_share_one_run(store, fakes):
+    fakes.release.clear()
+    client = make_client(store)
+    first, first_result = in_thread(lambda: client.post("/refresh"))
+    assert fakes.entered.wait(5)
+    second, second_result = in_thread(lambda: client.post("/refresh"))
+    time.sleep(0.3)
+    assert second.is_alive()
+    fakes.release.set()
+    first.join(5)
+    second.join(5)
+    assert first_result[0].status_code == 200
+    assert second_result[0].status_code == 200
+    assert fakes.calls == 1
+
+
+def test_failed_refresh_answers_400_with_one_line(store, fakes):
+    fakes.error = RuntimeError("disk\nfull")
+    answer = make_client(store).post("/refresh")
+    assert answer.status_code == 400
+    assert answer.json()["detail"] == "The refresh failed: disk full"
+
+
+def test_startup_and_periodic_refresh(store, fakes):
+    config = Config(roots=[], exclude=[], refresh_seconds=0.05)
+    with make_client(store, config):
+        deadline = time.monotonic() + 5
+        while fakes.calls < 3 and time.monotonic() < deadline:
+            time.sleep(0.01)
+    assert fakes.calls >= 3
+
+
+def test_add_saves_an_extra_path_not_a_root(store, fakes, tmp_path):
+    client = make_client(store)
+    answer = client.post("/projects", json={"path": str(tmp_path)})
+    assert answer.status_code == 200
+    assert answer.json() == {"projects": []}
+    client.post("/projects", json={"path": str(tmp_path)})
+    saved = settings.load()
+    assert saved.extra == [tmp_path.resolve()]
+    assert saved.roots == []
+    assert fakes.seen_extra[0] == [tmp_path.resolve()]
+
+
+def test_add_keeps_edits_made_to_config_while_running(store, fakes, tmp_path):
+    config = Config(roots=[tmp_path / "old-root"], exclude=[])
+    settings.save(config)
+    client = make_client(store, config)
+    edited = Config(
+        roots=[tmp_path / "new-root"],
+        exclude=[tmp_path / "private"],
+        refresh_seconds=60,
+        active_days=3,
+        extra=[tmp_path / "hand-added"],
+    )
+    settings.save(edited)
+    folder = tmp_path / "added"
+    folder.mkdir()
+    assert client.post("/projects", json={"path": str(folder)}).status_code == 200
+    edited.extra.append(folder.resolve())
+    assert settings.load() == edited
+    assert config == edited
+
+
+def test_add_leaves_an_unreadable_config_alone(store, fakes, tmp_path):
+    broken = paths.home() / "config.toml"
+    broken.write_text("roots = [", encoding="utf-8")
+    answer = make_client(store).post("/projects", json={"path": str(tmp_path)})
+    assert answer.status_code == 400
+    assert answer.json()["detail"].startswith("config.toml could not be read")
+    assert broken.read_text(encoding="utf-8") == "roots = ["
+    assert fakes.calls == 0
+
+
+def test_add_waits_for_a_refresh_that_sees_the_new_path(store, fakes, tmp_path):
+    fakes.release.clear()
+    client = make_client(store)
+    first, _ = in_thread(lambda: client.post("/refresh"))
+    assert fakes.entered.wait(5)
+    second, result = in_thread(lambda: client.post("/projects", json={"path": str(tmp_path)}))
+    time.sleep(0.3)
+    fakes.release.set()
+    first.join(5)
+    second.join(5)
+    assert result[0].status_code == 200
+    assert fakes.seen_extra == [[], [tmp_path.resolve()]]
+
+
+@pytest.mark.parametrize("body", [{"path": "relative"}, {"path": "/no/such/folder"}, {}])
+def test_add_refuses_bad_requests(store, body):
+    answer = make_client(store).post("/projects", json=body)
+    assert answer.status_code == 400
+    assert answer.json()["detail"]
+    assert settings.load() is None
+
+
+def test_projects_and_relink(store, tmp_path):
+    checkout = Checkout(path=tmp_path / "app", is_main=True, last_active=1.0)
+    found = FoundProject("key", "git", tmp_path / "app", None, [checkout])
+    store.sync_projects([found])
+    client = make_client(store)
+    listed = client.get("/projects").json()["projects"]
+    assert listed[0]["name"] == "app"
+    assert listed[0]["checkouts"] == 1
+    assert listed[0]["missing"] is False
+    answer = client.post("/projects/relink", json={"name": "nope", "path": "/x"})
+    assert answer.status_code == 400
+    assert answer.json()["detail"] == "There is no project named nope."
+
+
+def test_explain_sends_only_15_projects_and_keeps_cited(store, fakes, monkeypatch):
+    add_projects(fakes, 17)
+    running = make_fact(9, "id0")
+    fakes.running = [running, make_fact(9, "id16")]
+    reasoner = FakeReasoner(
+        statements=[
+            reasoners.Statement("cited", ["git.commit:id0:0"]),
+            reasoners.Statement("invented", ["nope"]),
+        ]
+    )
+    use_reasoner(monkeypatch, reasoner)
+    answer = make_client(store).post("/explain").json()
+    assert answer == {
+        "statements": [{"text": "cited", "fact_ids": ["git.commit:id0:0"]}],
+        "error": None,
+    }
+    assert len(reasoner.project_names) == 15
+    assert "id15" not in reasoner.project_names
+    sent = []
+    for fact in reasoner.facts:
+        sent.append(fact.id)
+    assert len(sent) == 16
+    assert running.id in sent
+    assert "git.commit:id15:0" not in sent
+
+
+def test_explain_redacts_facts(store, fakes, monkeypatch):
+    add_projects(fakes, 1)
+    secret = "sk-" + "a" * 30
+    original = make_fact(1, "id0", {"subject": secret, "list": [secret], "n": 3})
+    fakes.active[0].facts = [original]
+    reasoner = FakeReasoner()
+    use_reasoner(monkeypatch, reasoner)
+    make_client(store).post("/explain")
+    assert reasoner.facts[0].value == {"subject": "[redacted]", "list": ["[redacted]"], "n": 3}
+    assert original.value["subject"] == secret
+
+
+@pytest.mark.parametrize(
+    "error, message",
+    [
+        (reasoners.ReasonerError("Codex is not installed."), "Codex is not installed."),
+        (RuntimeError("boom"), "The summary failed: boom"),
+    ],
+)
+def test_reasoner_failure_is_a_message_not_a_500(store, fakes, monkeypatch, error, message):
+    add_projects(fakes, 1)
+    use_reasoner(monkeypatch, FakeReasoner(error=error))
+    answer = make_client(store).post("/explain")
+    assert answer.status_code == 200
+    assert answer.json() == {"statements": [], "error": message}
+
+
+def start_serving(monkeypatch):
+    servers = []
+    make_server = daemon._make_server
+
+    def capture(app):
+        servers.append(make_server(app))
+        return servers[0]
+
+    monkeypatch.setattr(daemon, "_make_server", capture)
+    thread = threading.Thread(target=daemon.serve, daemon=True)
+    thread.start()
+    deadline = time.monotonic() + 5
+    while not (servers and servers[0].started) and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert servers and servers[0].started
+    return servers[0], thread
+
+
+def ask_health():
+    transport = httpx.HTTPTransport(uds=str(paths.socket_path()))
+    with httpx.Client(transport=transport, base_url="http://retep") as client:
+        return client.get("/health").json()
+
+
+def test_socket_is_private(short_home, monkeypatch):
+    settings.save(Config(roots=[], exclude=[]))
+    server, thread = start_serving(monkeypatch)
+    try:
+        assert stat.S_IMODE(paths.socket_path().stat().st_mode) == 0o600
+        assert ask_health()["ok"] is True
+    finally:
+        server.should_exit = True
+        thread.join(10)
+    assert not thread.is_alive()
+    assert not paths.socket_path().exists()
+
+
+def test_stale_socket_is_replaced_but_live_daemon_is_not(short_home, monkeypatch):
+    settings.save(Config(roots=[], exclude=[]))
+    stale = daemon.bind_socket(paths.socket_path())
+    stale.close()
+    assert paths.socket_path().exists()
+    server, thread = start_serving(monkeypatch)
+    try:
+        with pytest.raises(SystemExit, match="already running"):
+            daemon.serve()
+        with pytest.raises(daemon.AlreadyRunning):
+            daemon.bind_socket(paths.socket_path())
+        assert ask_health()["ok"] is True
+    finally:
+        server.should_exit = True
+        thread.join(10)
+
+
+def test_serve_without_config_says_to_run_init(short_home):
+    with pytest.raises(SystemExit, match="retep init"):
+        daemon.serve()
