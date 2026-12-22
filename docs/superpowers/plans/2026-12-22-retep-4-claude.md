@@ -23,6 +23,8 @@
 - **C4:** A temporary folder with a path longer than 33 characters is refused. Claude Code then gives commands the folder that all its sessions share.
 - **C5:** The log shows commands without how they ended, because the output gives that in a line that does not name the command.
 
+- **C6:** Background commands are off, because the end of one starts another turn with its own report. If there are several reports, a later "done" does not replace an earlier one.
+
 ## Known limits
 
 - Unattended, Claude Code refuses some compound commands that it cannot check. The agent then uses simpler ones.

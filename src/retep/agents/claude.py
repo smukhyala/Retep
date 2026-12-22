@@ -88,6 +88,8 @@ class ClaudeAgent(Agent):
         environment = base_environment()
         environment["CLAUDE_CODE_TMPDIR"] = str(temporary)
         environment["CLAUDE_CODE_DISABLE_AUTO_MEMORY"] = "1"
+        # The end of a background command starts another turn, with a report of its own.
+        environment["CLAUDE_CODE_DISABLE_BACKGROUND_TASKS"] = "1"
         # A program that changes itself would no longer be the one whose limits were tried.
         environment["DISABLE_AUTOUPDATER"] = "1"
         environment["GIT_CONFIG_GLOBAL"] = "/dev/null"
@@ -127,22 +129,26 @@ class ClaudeAgent(Agent):
         return session
 
     def report(self, output: Path) -> Report | None:
-        """Return the report of the last result, or None without a valid one."""
+        """Return the report, or None if the run failed or its last result has no valid one.
+
+        A run can have several results. A later "done" does not replace an earlier report.
+        """
         found = None
+        last = None
         try:
             with output.open(encoding="utf-8", errors="replace") as lines:
                 for line in lines:
                     data = parse_object(line)
-                    if data.get("type") == "result":
-                        found = data
+                    if data.get("type") != "result":
+                        continue
+                    last = _report_of(data)
+                    if last is not None and (found is None or last.outcome != "done"):
+                        found = last
         except OSError:
             return None
-        if found is None or found.get("is_error") is not False:
+        if last is None:
             return None
-        report = found.get("structured_output")
-        if type(report) is not dict:
-            return None
-        return parse_report(report)
+        return found
 
 
 def _refuse_pattern(path: Path) -> None:
@@ -150,6 +156,15 @@ def _refuse_pattern(path: Path) -> None:
         if character in str(path):
             message = f"{path} cannot be closed to the agent, because its path contains"
             raise ValueError(f'{message} "{character}".')
+
+
+def _report_of(result: dict) -> Report | None:
+    if result.get("is_error") is not False:
+        return None
+    report = result.get("structured_output")
+    if type(report) is not dict:
+        return None
+    return parse_report(report)
 
 
 def _said(content: list) -> list[ParsedEvent]:
@@ -186,7 +201,12 @@ def _ended(data: dict) -> list[ParsedEvent]:
     events = []
     if data.get("is_error") is not False:
         # Such as a sign-in that ran out, or a used-up allowance.
-        events.append(ParsedEvent("message", bounded(data["result"]), {}))
+        text = data.get("result")
+        if type(text) is not str:
+            # Such as too many turns, where there is only a list of errors, or not even that.
+            text = "; ".join(str(error) for error in data.get("errors") or [])
+        text = text or f"Claude Code ended with {data.get('subtype')}."
+        events.append(ParsedEvent("message", bounded(text), {}))
     usage = data["usage"]
     read = 0
     for name in ["input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"]:

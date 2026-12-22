@@ -167,7 +167,11 @@ def test_environment_holds_no_secrets(program, agent, request_for, monkeypatch):
     assert launch.environment["DISABLE_AUTOUPDATER"] == "1"
     assert launch.environment["GIT_CONFIG_GLOBAL"] == "/dev/null"
     hidden = settings(launch.command)["sandbox"]["credentials"]["envVars"]
-    assert hidden == [{"name": "CLAUDE_CODE_MESSAGING_TOKEN", "mode": "deny"}]
+    assert hidden == [
+        {"name": "CLAUDE_CODE_MESSAGING_TOKEN", "mode": "deny"},
+        {"name": "CLAUDE_CODE_MESSAGING_SOCKET", "mode": "deny"},
+    ]
+    assert launch.environment["CLAUDE_CODE_DISABLE_BACKGROUND_TASKS"] == "1"
 
 
 @pytest.mark.parametrize(
@@ -286,6 +290,16 @@ def test_failure_of_the_run_is_said(agent):
     assert usage.kind == "usage"
 
 
+def test_failure_without_a_text_is_said(agent):
+    data = json.loads(result(is_error=True, subtype="error_max_turns", errors=["Too many turns."]))
+    del data["result"]
+    [message, usage] = agent.read_line(json.dumps(data))
+    assert message.text == "Too many turns." and usage.kind == "usage"
+    del data["errors"]
+    [message, usage] = agent.read_line(json.dumps(data))
+    assert message.text == "Claude Code ended with error_max_turns."
+
+
 def test_secrets_are_removed_from_events(agent):
     secret = "sk-" + "a1B2" * 8
     [event] = agent.read_line(said({"type": "text", "text": f"The key is {secret}"}))
@@ -299,6 +313,16 @@ def test_report_is_that_of_the_last_result(agent, tmp_path):
     assert agent.report(output) == Report(
         "needs_approval", "Fixed the bug.", "edit+network", "Pip."
     )
+
+
+def test_later_done_does_not_replace_a_report(agent, tmp_path):
+    output = tmp_path / "output.jsonl"
+    trivial = result(structured_output=dict(REPORT, summary="ok"))
+    output.write_text(result() + "\n" + trivial)
+    assert agent.report(output).summary == "Fixed the bug."
+    blocked = result(structured_output=dict(REPORT, outcome="blocked", reason="No access."))
+    output.write_text(blocked + "\n" + trivial)
+    assert agent.report(output).outcome == "blocked"
 
 
 @pytest.mark.parametrize(

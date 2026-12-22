@@ -90,3 +90,4 @@ The tests use temporary folders and a fake Codex, so they cost nothing and leave
 ## Design
 
 - [Design](docs/superpowers/specs/2026-12-21-retep-design.md)
+- [Decisions made while building](docs/decisions.md)

@@ -33,8 +33,8 @@ SYSTEM_FOLDERS = [
 ]
 # The limits were tried with this version. An older one ignores settings it does not know.
 OLDEST = (2, 1, 355)
-# This would let a command send messages to the running session.
-HIDDEN_VARIABLES = ["CLAUDE_CODE_MESSAGING_TOKEN"]
+# These would let a command send messages to the running session.
+HIDDEN_VARIABLES = ["CLAUDE_CODE_MESSAGING_TOKEN", "CLAUDE_CODE_MESSAGING_SOCKET"]
 
 
 def find_claude() -> Path | None:
