@@ -207,7 +207,7 @@ def run_approve(args: list[str], as_json: bool) -> int:
     shown = daemon_client.get(_job_path(args[0]))
     job = shown["job"]
     if job["state"] != "needs_approval":
-        message = f"Job {job['id']} is not waiting for approval: it is {job['state']}."
+        message = f"Job {job['id']} is not waiting for approval: it is {render.state_name(job['state'])}."
         print(render.clean(message), file=sys.stderr)
         return 1
     out = sys.stderr if as_json else sys.stdout
@@ -275,7 +275,7 @@ def _print_request(job: dict, report: dict, out) -> None:
 
 def _print_started(job: dict) -> None:
     job_id = render.clean(job["id"])
-    print(f"Job {job_id} is {render.clean(job['state'])}.")
+    print(f"Job {job_id} is {render.state_name(job['state'])}.")
     if job["base_commit"] is not None:
         start = render.clean(job["base_commit"])[:12]
         if job["base_ref"] is not None:
@@ -289,7 +289,7 @@ def _print_started(job: dict) -> None:
 
 
 def _print_state(job: dict) -> None:
-    print(render.clean(f"Job {job['id']}: {job['state']}"))
+    print(render.clean(f"Job {job['id']}: {render.state_name(job['state'])}"))
 
 
 def _print_events(events: list[dict]) -> None:
@@ -322,7 +322,7 @@ def _follow(daemon_client, job_id: str, as_json: bool) -> int:
         _print_stopped_watching(job_id)
         return 0
     if not as_json:
-        print(render.clean(f"Job {job_id}: {answer['state']}"))
+        print(render.clean(f"Job {job_id}: {render.state_name(answer['state'])}"))
     return 0
 
 

@@ -11,7 +11,7 @@ import pytest
 from fastapi.testclient import TestClient
 from typer.testing import CliRunner
 
-from retep import cli, client, daemon, jobcommands, paths, status
+from retep import cli, client, daemon, jobcommands, paths
 from retep.config import Config
 from retep.jobstore import PATH_FIELDS
 from retep.models import Checkout, FoundProject, JobRequest, Report
@@ -139,13 +139,14 @@ def test_a_waiting_job_is_listed_shown_and_approved(daemon_client, jobs, project
         assert text in one
     assert "[red]Fix[2J it" in one
     assert "[red]Fix[2J it" in shell("logs", job.id)
-    assert "[red]Fix[2J it" in shell("logs", job.id, "--follow")
+    followed = shell("logs", job.id, "--follow")
+    assert "[red]Fix[2J it" in followed and f"Job {job.id}: needs approval" in followed
 
     answer = shell("approve", job.id[:3], typed="approve\n")
 
     assert daemon_client.posted == [f"/jobs/{job.id}/approve"]
     assert f"Job {job.id}: queued" in answer
-    assert status.JOB_STATES[0] not in shell("jobs", job.id)
+    assert "· queued" in shell("jobs", job.id)
 
 
 def test_raw_logs_come_from_the_folder_of_each_attempt(daemon_client, jobs, project):
