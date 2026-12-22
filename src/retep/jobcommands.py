@@ -2,44 +2,420 @@
 
 commands.COMMANDS lists them. `projects allow` and `projects disallow` are reached through
 commands.run_projects, which passes on the arguments after that word.
+
+commands imports this module to build its table, so this module imports commands only
+inside functions.
+
+What the daemon sends back is untrusted: it is printed only through render.clean, or
+laid out by jobrender.
 """
+
+import json
+import sys
+import time
+from pathlib import Path
+from urllib.parse import quote
+
+from rich.console import Console
+
+from retep import client, jobrender, render
+
+POLL_SECONDS = 1.0
+# A job in another state gets no more events until it is resumed.
+ACTIVE_STATES = ("queued", "running")
 
 
 def run_allow(args: list[str], as_json: bool) -> int:
     """projects allow <name> [--setup CMD | --no-setup]: ask, then let agents run there."""
-    raise NotImplementedError
+    usage = "projects allow <name> [--setup CMD | --no-setup] [--json]"
+    words, options = _parse(args, ["--setup"], ["--no-setup"], usage)
+    if len(words) != 1 or len(options) > 1:
+        raise _usage(usage)
+    given = options.get("--setup")
+    if given is not None and not given.strip():
+        raise _usage(usage)
+    daemon_client = client.Client()
+    setup = daemon_client.get("/projects/setup?name=" + quote(words[0], safe=""))
+    # With --json, stdout carries only the JSON answer.
+    out = sys.stderr if as_json else sys.stdout
+
+    if "--setup" in options:
+        command = given
+    elif "--no-setup" in options:
+        command = None
+    elif setup["allowed"]:
+        command = setup["setup_command"]
+    else:
+        command = setup["proposed"]
+    # What is shown must be exactly what will run.
+    if command is not None and render.clean(command) != command:
+        print("The setup command must be one line of plain text.", file=sys.stderr)
+        return 1
+
+    print(f"Project: {render.clean(setup['name'])}", file=out)
+    print(f"Folder:  {render.clean(setup['path'])}", file=out)
+    if setup["kind"] == "folder":
+        print("This folder has no repository, so jobs there can only read it.", file=out)
+    if command is None:
+        print("Setup command: none", file=out)
+    else:
+        print(f"Setup command: {command}", file=out)
+        print("It runs with network access before each agent starts.", file=out)
+    if setup["allowed"]:
+        print("Agents are already allowed here.", file=out)
+    proposed = setup["proposed"]
+    if proposed is not None and proposed != command:
+        print(f"Retep would propose: {render.clean(proposed)}", file=out)
+
+    if not _commands()._confirm("Let agents run in this project?", out):
+        print("Nothing was changed.", file=out)
+        if as_json:
+            _print_json({"changed": False})
+        return 0
+    body = {"name": words[0], "setup_command": command}
+    answer = daemon_client.post("/projects/allow", body)
+    if as_json:
+        _print_json(answer)
+    else:
+        print(f"Agents may now run in {render.clean(answer['name'])}.")
+    return 0
 
 
 def run_disallow(args: list[str], as_json: bool) -> int:
     """projects disallow <name>: refuse future jobs there."""
-    raise NotImplementedError
+    if len(args) != 1:
+        raise _usage("projects disallow <name> [--json]")
+    answer = client.Client().post("/projects/disallow", {"name": args[0]})
+    if as_json:
+        _print_json(answer)
+    else:
+        print(f"New jobs in {render.clean(answer['name'])} will be refused.")
+    return 0
 
 
 def run_run(args: list[str], as_json: bool) -> int:
     """run <project> <task> [--profile P] [--from REF] [--agent A] [--follow]: start a job."""
-    raise NotImplementedError
+    usage = "run <project> <task> [--profile P] [--from REF] [--agent A] [--follow] [--json]"
+    words, options = _parse(args, ["--profile", "--from", "--agent"], ["--follow"], usage)
+    if len(words) < 2:
+        raise _usage(usage)
+    task = " ".join(words[1:])
+    if not task.strip():
+        raise _usage(usage)
+    body = {
+        "project": words[0],
+        "prompt": task,
+        "profile": options.get("--profile", "edit"),
+        "agent": options.get("--agent"),
+        "from_ref": options.get("--from"),
+        "origin": "cli",
+        "submission_id": None,
+    }
+    daemon_client = client.Client()
+    answer = daemon_client.post("/jobs", body)
+    job = answer["job"]
+    follow = "--follow" in options
+    if as_json:
+        if follow:
+            # One object per line: the job first, then its events.
+            print(json.dumps(answer), flush=True)
+        else:
+            _print_json(answer)
+    else:
+        _print_started(job)
+    if follow:
+        return _follow(daemon_client, job["id"], as_json)
+    return 0
 
 
 def run_jobs(args: list[str], as_json: bool) -> int:
     """jobs [<id>]: list jobs, or show one."""
-    raise NotImplementedError
+    if len(args) > 1:
+        raise _usage("jobs [<id>] [--json]")
+    if args:
+        answer = client.Client().get(_job_path(args[0]))
+    else:
+        answer = client.Client().get("/jobs")
+    if as_json:
+        _print_json(answer)
+    elif args:
+        Console().print(jobrender.render_job(answer["job"], time.time()))
+    elif answer["jobs"]:
+        Console().print(jobrender.render_jobs(answer["jobs"], time.time()))
+    else:
+        print("No jobs yet. Start one with: retep run <project> <task>")
+    return 0
 
 
 def run_logs(args: list[str], as_json: bool) -> int:
     """logs <id> [--follow] [--raw]: show what happened in a job."""
-    raise NotImplementedError
+    usage = "logs <id> [--follow] [--raw] [--json]"
+    words, options = _parse(args, [], ["--follow", "--raw"], usage)
+    if len(words) != 1:
+        raise _usage(usage)
+    daemon_client = client.Client()
+    if "--raw" in options:
+        return _raw(daemon_client, words[0], "--follow" in options)
+    if "--follow" in options:
+        return _follow(daemon_client, words[0], as_json)
+    answer = daemon_client.get(_job_path(words[0]) + "/events?after=0")
+    if as_json:
+        _print_json(answer)
+    elif answer["events"]:
+        _print_events(answer["events"])
+    else:
+        print("No events yet.")
+    return 0
 
 
 def run_stop(args: list[str], as_json: bool) -> int:
     """stop <id>: stop a job."""
-    raise NotImplementedError
+    if len(args) != 1:
+        raise _usage("stop <id> [--json]")
+    answer = client.Client().post(_job_path(args[0]) + "/stop")
+    if as_json:
+        _print_json(answer)
+    else:
+        _print_state(answer["job"])
+    return 0
 
 
 def run_resume(args: list[str], as_json: bool) -> int:
     """resume <id> [message] [--agent A]: give a job another attempt."""
-    raise NotImplementedError
+    usage = "resume <id> [message] [--agent A] [--json]"
+    words, options = _parse(args, ["--agent"], [], usage)
+    if not words:
+        raise _usage(usage)
+    message = " ".join(words[1:])
+    if not message.strip():
+        message = None
+    body = {"message": message, "agent": options.get("--agent")}
+    answer = client.Client().post(_job_path(words[0]) + "/resume", body)
+    if as_json:
+        _print_json(answer)
+    else:
+        _print_state(answer["job"])
+    return 0
 
 
 def run_approve(args: list[str], as_json: bool) -> int:
     """approve <id>: show what a job asks for, then approve or refuse it."""
-    raise NotImplementedError
+    if len(args) != 1:
+        raise _usage("approve <id> [--json]")
+    daemon_client = client.Client()
+    job = daemon_client.get(_job_path(args[0]))["job"]
+    if job["state"] != "needs_approval":
+        message = f"Job {job['id']} is not waiting for approval: it is {job['state']}."
+        print(render.clean(message), file=sys.stderr)
+        return 1
+    out = sys.stderr if as_json else sys.stdout
+    report = job["report"] or {}
+    requested = report.get("requested_profile")
+    _print_request(job, report, out)
+
+    if not _has_terminal():
+        print("Approval needs a terminal. Nothing was changed.", file=sys.stderr)
+        return 1
+    if requested is None:
+        print("Retep cannot grant this: only you can do it.", file=out)
+        print(f"Once done, continue with: retep resume {render.clean(job['id'])}", file=out)
+        question = "Type refuse to end the job, or press Enter to leave it: "
+    else:
+        question = "Type approve or refuse, or press Enter to leave it: "
+    answer = _ask(question, out)
+
+    # The whole word is asked for, so that a stray key grants and ends nothing.
+    if answer == "refuse":
+        action = "refuse"
+    elif answer == "approve" and requested is not None:
+        action = "approve"
+    else:
+        print("Nothing was changed.", file=out)
+        if as_json:
+            _print_json({"changed": False})
+        return 0
+    # By the job's whole ID, so that it is the job that was shown.
+    result = daemon_client.post(_job_path(job["id"]) + "/" + action)
+    if as_json:
+        _print_json(result)
+    else:
+        _print_state(result["job"])
+    return 0
+
+
+def _print_request(job: dict, report: dict, out) -> None:
+    requested = report.get("requested_profile")
+    print(f"Job {render.clean(job['id'])} in {render.clean(job['project_name'])}", file=out)
+    print(f"Task:    {render.clean(job['prompt'])}", file=out)
+    if requested is None:
+        print("Asks for something no profile covers.", file=out)
+    else:
+        now = render.clean(job["profile"])
+        print(f"Asks for: {render.clean(requested)} (the job has {now})", file=out)
+        print("It is granted to one more attempt only.", file=out)
+    print(f"Reason:  {render.clean(report.get('reason') or 'none given')}", file=out)
+    if report.get("summary"):
+        print(f"So far:  {render.clean(report['summary'])}", file=out)
+
+
+def _print_started(job: dict) -> None:
+    job_id = render.clean(job["id"])
+    print(f"Job {job_id} is {render.clean(job['state'])}.")
+    if job["base_commit"] is not None:
+        start = render.clean(job["base_commit"])[:12]
+        if job["base_ref"] is not None:
+            start = f"{render.clean(job['base_ref'])} at {start}"
+        print(f"Starts from: {start}")
+    if job["uncommitted"]:
+        print(
+            f"Warning: uncommitted changes in the main folder ({job['uncommitted']})"
+            " are not included."
+        )
+
+
+def _print_state(job: dict) -> None:
+    print(render.clean(f"Job {job['id']}: {job['state']}"))
+
+
+def _print_events(events: list[dict]) -> None:
+    console = Console()
+    for event in events:
+        console.print(jobrender.render_event(event))
+
+
+def _follow(daemon_client, job_id: str, as_json: bool) -> int:
+    """Print events as they come, until the job gets no more. Ctrl-C only stops watching."""
+    path = _job_path(job_id)
+    after = 0
+    try:
+        while True:
+            answer = daemon_client.get(f"{path}/events?after={after}")
+            events = answer["events"]
+            if events:
+                after = events[-1]["number"]
+                if as_json:
+                    for event in events:
+                        print(json.dumps(event))
+                else:
+                    _print_events(events)
+                sys.stdout.flush()
+            # The state was read before the events, so none are left behind.
+            if answer["state"] not in ACTIVE_STATES:
+                break
+            time.sleep(POLL_SECONDS)
+    except KeyboardInterrupt:
+        _print_stopped_watching(job_id)
+        return 0
+    if not as_json:
+        print(render.clean(f"Job {job_id}: {answer['state']}"))
+    return 0
+
+
+def _raw(daemon_client, job_id: str, follow: bool) -> int:
+    """Print the agent's own output, from the files of every attempt."""
+    path = _job_path(job_id)
+    # How far each attempt's file has been printed.
+    offsets = {}
+    try:
+        while True:
+            # Asked before reading, so an ended job's files are complete when read.
+            answer = daemon_client.get(path)
+            active = follow and answer["job"]["state"] in ACTIVE_STATES
+            for attempt in answer["attempts"]:
+                number = attempt["number"]
+                output = Path(answer["folder"]) / "attempts" / str(number) / "output.jsonl"
+                offsets[number] = _print_lines(output, offsets.get(number, 0), active)
+            sys.stdout.flush()
+            if not active:
+                return 0
+            time.sleep(POLL_SECONDS)
+    except KeyboardInterrupt:
+        _print_stopped_watching(job_id)
+        return 0
+
+
+def _print_lines(output: Path, offset: int, growing: bool) -> int:
+    """Print the file's lines from offset on, and return how far that reached.
+
+    While the file is growing, a line without its end is left for later.
+    """
+    try:
+        with output.open("rb") as file:
+            file.seek(offset)
+            for line in file:
+                if growing and not line.endswith(b"\n"):
+                    break
+                offset += len(line)
+                text = line.decode("utf-8", errors="replace").rstrip("\r\n")
+                print(render.clean(text))
+    except FileNotFoundError:
+        # The attempt has not started writing.
+        pass
+    except OSError as error:
+        print(render.clean(f"Cannot read {output}: {error.strerror}."), file=sys.stderr)
+    return offset
+
+
+def _print_stopped_watching(job_id: str) -> None:
+    message = f"Stopped watching. Job {job_id} is not affected; to end it: retep stop {job_id}"
+    print(render.clean(message), file=sys.stderr)
+
+
+def _job_path(job_id: str) -> str:
+    """Return the route of a job. Anything but letters and digits could name another route."""
+    if not job_id.isalnum():
+        raise client.RequestFailed(f"There is no job {job_id}.")
+    return "/jobs/" + job_id
+
+
+def _has_terminal() -> bool:
+    return sys.stdin.isatty()
+
+
+def _ask(question: str, out) -> str:
+    """Ask on out and return the answer in lower case. No answer at all is an empty one."""
+    print(question, end="", file=out, flush=True)
+    try:
+        answer = input()
+    except (EOFError, KeyboardInterrupt):
+        print(file=out)
+        return ""
+    return answer.strip().lower()
+
+
+def _parse(
+    args: list[str], valued: list[str], switches: list[str], usage: str
+) -> tuple[list[str], dict]:
+    """Split arguments into plain words and options, given as `--name value` or `--name=value`."""
+    words = []
+    options = {}
+    waiting = list(args)
+    while waiting:
+        arg = waiting.pop(0)
+        if not arg.startswith("--"):
+            words.append(arg)
+            continue
+        name, equals, value = arg.partition("=")
+        if name in switches and not equals:
+            options[name] = True
+        elif name in valued and equals:
+            options[name] = value
+        elif name in valued and waiting:
+            options[name] = waiting.pop(0)
+        else:
+            raise _usage(usage)
+    return words, options
+
+
+def _commands():
+    from retep import commands
+
+    return commands
+
+
+def _usage(text: str) -> Exception:
+    return _commands().UsageError(text)
+
+
+def _print_json(value: dict) -> None:
+    _commands()._print_json(value)
