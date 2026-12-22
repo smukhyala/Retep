@@ -53,6 +53,35 @@ def test_version_1_database_is_migrated_with_its_projects(retep_home):
     jobs.close()
 
 
+def test_version_two_database_is_upgraded_with_its_jobs(retep_home):
+    make_version_1()
+    connection = sqlite3.connect(paths.db_path())
+    for statement in schema.MIGRATIONS[1]:
+        connection.execute(statement)
+    connection.execute(
+        "INSERT INTO jobs (id, project_id, project_name, prompt, agent, profile, origin,"
+        " machine, state, created_at, submission_id, submission_hash)"
+        " VALUES ('7f3a01', 'p1', 'app', 'do it', 'fake', 'edit', 'cli',"
+        " 'local', 'succeeded', 3.0, 's1', 'hash')"
+    )
+    connection.execute("INSERT INTO permissions VALUES ('p1', 'make')")
+    connection.execute("PRAGMA user_version = 2")
+    connection.commit()
+    connection.close()
+    assert "inbox" not in tables()
+
+    jobs = JobStore(paths.db_path())
+
+    job = jobs.job("7f3a01")
+    assert (job.prompt, job.state, job.created_at) == ("do it", "succeeded", 3.0)
+    assert jobs.permission("p1") == (True, "make")
+    assert jobs.cancel_submission("s1", 9.0) == job
+    assert jobs.cancel_submission("s2", 9.0) is None
+    assert jobs.published("7f3a01.md") is None
+    jobs.close()
+    assert {"inbox", "published"} <= tables()
+
+
 def test_failed_migration_changes_nothing(retep_home, monkeypatch):
     make_version_1()
     before = tables()

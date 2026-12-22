@@ -33,6 +33,10 @@ class DuplicateSubmission(ValueError):
     """A submission ID was used again for something else."""
 
 
+class SubmissionCancelled(ValueError):
+    """A submission was cancelled before it made a job."""
+
+
 class JobStore:
     """The job tables of the database at path. Safe to share between threads.
 
@@ -99,12 +103,14 @@ class JobStore:
         """Queue a job and return it, and whether it is new.
 
         The same submission ID with the same request returns the job it made before. With
-        another request it raises DuplicateSubmission.
+        another request it raises DuplicateSubmission. A submission that was cancelled before
+        raises SubmissionCancelled, and one that was refused ValueError with the reason.
         """
         with self._writing():
             earlier = self.submitted(request)
             if earlier is not None:
                 return earlier, False
+            self._check_not_stopped(request.submission_id)
             job = Job(
                 id=self._new_id(),
                 project_id=project.id,
@@ -123,6 +129,56 @@ class JobStore:
             values["submission_hash"] = _content_hash(request)
             self._insert("jobs", values)
             return job, True
+
+    def cancel_submission(self, submission_id: str, now: float) -> Job | None:
+        """Return the job that a submission made, or see to it that it never makes one.
+
+        The job itself is not stopped.
+        """
+        with self._writing():
+            job = self._job_of(submission_id)
+            if job is None:
+                self._stop_submission(submission_id, "cancelled", None, now)
+            return job
+
+    def refuse_submission(self, submission_id: str, reason: str, now: float) -> None:
+        """See to it that a submission never makes a job, and keep the first reason.
+
+        Changes nothing if it made a job or was cancelled.
+        """
+        with self._writing():
+            if self._job_of(submission_id) is None:
+                self._stop_submission(submission_id, "refused", reason, now)
+
+    def refusal(self, submission_id: str) -> str | None:
+        """Return why a submission was refused, or None if it was not."""
+        with self._lock:
+            row = self._connection.execute(
+                "SELECT reason FROM inbox WHERE submission_id = ? AND state = 'refused'"
+                " AND submission_id NOT IN"
+                " (SELECT submission_id FROM jobs WHERE submission_id IS NOT NULL)",
+                (submission_id,),
+            ).fetchone()
+        if row is None:
+            return None
+        return row["reason"]
+
+    def published(self, name: str) -> str | None:
+        """Return the digest of what was last published under this name, or None."""
+        with self._lock:
+            row = self._connection.execute(
+                "SELECT digest FROM published WHERE name = ?", (name,)
+            ).fetchone()
+        if row is None:
+            return None
+        return row["digest"]
+
+    def note_published(self, name: str, digest: str) -> None:
+        """Remember what was published under this name."""
+        with self._writing():
+            self._connection.execute(
+                "INSERT OR REPLACE INTO published VALUES (?, ?)", (name, digest)
+            )
 
     def job(self, id_or_prefix: str) -> Job:
         """Return the job with this ID, or the only one whose ID starts this way."""
@@ -153,6 +209,14 @@ class JobStore:
         with self._lock:
             rows = self._connection.execute(
                 f"SELECT * FROM jobs WHERE state IN ({marks}) ORDER BY created_at, rowid", states
+            ).fetchall()
+        return _to_jobs(rows)
+
+    def jobs_from(self, origin: str) -> list[Job]:
+        """Return every job with this origin, oldest first."""
+        with self._lock:
+            rows = self._connection.execute(
+                "SELECT * FROM jobs WHERE origin = ? ORDER BY created_at, rowid", (origin,)
             ).fetchall()
         return _to_jobs(rows)
 
@@ -267,6 +331,32 @@ class JobStore:
         self._connection.execute(
             f"INSERT INTO {table} ({names}) VALUES ({marks})", list(values.values())
         )
+
+    def _job_of(self, submission_id: str) -> Job | None:
+        row = self._connection.execute(
+            "SELECT * FROM jobs WHERE submission_id = ?", (submission_id,)
+        ).fetchone()
+        if row is None:
+            return None
+        return _to_job(row)
+
+    def _stop_submission(
+        self, submission_id: str, state: str, reason: str | None, now: float
+    ) -> None:
+        """Record why a submission makes no job. What was recorded first stays."""
+        self._connection.execute(
+            "INSERT OR IGNORE INTO inbox VALUES (?, ?, ?, ?)", (submission_id, state, reason, now)
+        )
+
+    def _check_not_stopped(self, submission_id: str | None) -> None:
+        row = self._connection.execute(
+            "SELECT state, reason FROM inbox WHERE submission_id = ?", (submission_id,)
+        ).fetchone()
+        if row is None:
+            return
+        if row["state"] == "cancelled":
+            raise SubmissionCancelled(f"Submission {submission_id} was cancelled.")
+        raise ValueError(row["reason"])
 
     def _whole_job(self, job_id: str) -> Job:
         row = self._connection.execute("SELECT * FROM jobs WHERE id = ?", (job_id,)).fetchone()

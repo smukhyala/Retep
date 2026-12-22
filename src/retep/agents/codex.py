@@ -28,6 +28,7 @@ class CodexAgent(Agent):
     """Runs Codex under a strict permission profile, without the personal configuration."""
 
     name = "codex"
+    confined = True
 
     def available(self) -> str | None:
         """Return None, or one line saying that Codex is not installed."""

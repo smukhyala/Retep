@@ -18,6 +18,11 @@ def test_registered_agent_is_returned_and_its_name_is_unique(fake_agent):
         base.register(fake_agent)
 
 
+def test_only_an_agent_that_says_so_is_confined(fake_agent):
+    assert base.get_agent("codex").confined is True
+    assert fake_agent.confined is False
+
+
 def test_unknown_agent_is_an_error():
     with pytest.raises(ValueError, match="nope"):
         base.get_agent("nope")

@@ -1,5 +1,6 @@
 import re
 import shutil
+import sqlite3
 import threading
 from dataclasses import replace
 from pathlib import Path
@@ -10,7 +11,7 @@ from conftest import git, make_project, make_repo
 from retep import paths
 from retep.config import Config
 from retep.discovery import discover
-from retep.jobstore import DuplicateSubmission, JobStore
+from retep.jobstore import DuplicateSubmission, JobStore, SubmissionCancelled
 from retep.models import Checkout, FoundProject, JobRequest, Report
 
 PROJECT = make_project(Path("/p/app"))
@@ -153,6 +154,112 @@ def test_two_threads_submitting_one_id_create_one_job(jobs, shared):
         created += is_new
     assert len(ids) == 1 and created == 1
     assert len(jobs.jobs()) == 1
+
+
+def test_cancel_before_submit_blocks_the_job(jobs):
+    assert jobs.cancel_submission("s1", 5.0) is None
+    assert jobs.cancel_submission("s1", 6.0) is None
+    for _ in range(2):
+        with pytest.raises(SubmissionCancelled, match="s1"):
+            submit(jobs, submission_id="s1")
+    assert jobs.jobs() == []
+    assert jobs.refusal("s1") is None
+    # Another submission is not affected.
+    submit(jobs, submission_id="s2")
+
+
+def test_cancel_after_submit_returns_the_job(jobs):
+    job = submit(jobs, submission_id="s1")
+    assert jobs.cancel_submission("s1", 20.0) == job
+    # Nothing was recorded against the submission: it still answers with its job.
+    assert submit(jobs, submission_id="s1") == job
+
+
+def test_refused_submission_stays_refused(jobs):
+    jobs.refuse_submission("s1", "app is not allowed.", 5.0)
+    jobs.refuse_submission("s1", "Another reason.", 6.0)
+    assert jobs.cancel_submission("s1", 7.0) is None
+    jobs.close()
+    reopened = JobStore(paths.db_path())
+    assert reopened.refusal("s1") == "app is not allowed."
+    with pytest.raises(ValueError, match="^app is not allowed.$") as caught:
+        submit(reopened, submission_id="s1")
+    assert caught.type is ValueError
+    assert reopened.jobs() == []
+    assert reopened.refusal("unknown") is None
+    reopened.close()
+
+
+def test_cancelled_submission_cannot_become_refused(jobs):
+    jobs.cancel_submission("s1", 5.0)
+    jobs.refuse_submission("s1", "Too late.", 6.0)
+    assert jobs.refusal("s1") is None
+    with pytest.raises(SubmissionCancelled):
+        submit(jobs, submission_id="s1")
+
+
+def test_refusing_a_submission_that_has_a_job_changes_nothing(jobs):
+    job = submit(jobs, submission_id="s1")
+    jobs.refuse_submission("s1", "Too late.", 20.0)
+    assert jobs.refusal("s1") is None
+    assert submit(jobs, submission_id="s1") == job
+
+
+def test_job_wins_over_a_row_in_the_inbox(jobs):
+    job = submit(jobs, submission_id="s1")
+    connection = sqlite3.connect(paths.db_path())
+    connection.execute("INSERT INTO inbox VALUES ('s1', 'refused', 'A reason.', 5.0)")
+    connection.commit()
+    connection.close()
+    assert submit(jobs, submission_id="s1") == job
+    assert jobs.cancel_submission("s1", 20.0) == job
+    assert jobs.refusal("s1") is None
+
+
+def test_submit_and_cancel_racing_leave_one_outcome(jobs):
+    other = JobStore(paths.db_path())
+    for number in range(30):
+        name = f"s{number}"
+
+        def work(which, name=name):
+            if which == 0:
+                try:
+                    return "submit", submit(jobs, submission_id=name)
+                except SubmissionCancelled:
+                    return "submit", None
+            return "cancel", other.cancel_submission(name, 10.0)
+
+        results, errors = in_threads(2, work)
+        assert errors == []
+        outcome = dict(results)
+        # Either both know the job, or there is none and never will be.
+        assert outcome["submit"] == outcome["cancel"]
+        if outcome["submit"] is None:
+            with pytest.raises(SubmissionCancelled):
+                submit(jobs, submission_id=name)
+        else:
+            assert submit(jobs, submission_id=name) == outcome["submit"]
+    other.close()
+
+
+def test_jobs_are_found_by_origin(jobs):
+    first = submit(jobs, now=1.0, origin="icloud")
+    submit(jobs, now=2.0)
+    second = submit(jobs, now=3.0, origin="icloud")
+    assert jobs.jobs_from("icloud") == [first, second]
+    assert jobs.jobs_from("other") == []
+
+
+def test_published_results_are_remembered(jobs):
+    assert jobs.published("7f3a01.md") is None
+    jobs.note_published("7f3a01.md", "one")
+    jobs.note_published("7f3a01.md", "two")
+    jobs.note_published("projects.txt", "three")
+    jobs.close()
+    reopened = JobStore(paths.db_path())
+    assert reopened.published("7f3a01.md") == "two"
+    assert reopened.published("projects.txt") == "three"
+    reopened.close()
 
 
 def test_attempts_are_numbered_and_updated(jobs):
