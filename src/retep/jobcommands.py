@@ -61,7 +61,11 @@ def run_allow(args: list[str], as_json: bool) -> int:
         print("Setup command: none", file=out)
     else:
         print(f"Setup command: {command}", file=out)
-        print("It runs with network access before each agent starts.", file=out)
+        print(
+            "It runs before a job's first attempt, with network access and outside the"
+            " agent's limits.",
+            file=out,
+        )
     if setup["allowed"]:
         print("Agents are already allowed here.", file=out)
     proposed = setup["proposed"]

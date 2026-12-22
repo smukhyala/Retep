@@ -4,7 +4,7 @@ A local layer that discovers the state of my projects, helps me decide what to w
 
 Retep connects agents rather than being one. Projects, job history and remote access stay with Retep when an agent or model is swapped out.
 
-**Status:** `retep status` works on real projects: 29 repositories, one with about 295 worktrees, refresh in under 10 seconds. Background jobs are being added. Phone access comes later.
+**Status:** `retep status` works on real projects: 29 repositories, one with about 295 worktrees, refresh in under 10 seconds. Background jobs with Codex work from the terminal, tested end to end with a stand-in for Codex. Claude Code and phone access come later.
 
 ## Setup
 
@@ -46,6 +46,22 @@ Every command takes `--json`. `retep` alone opens a prompt where the same comman
 Commands exit with 0 on success, 1 when something failed, 2 for wrong arguments and 3 when the daemon is not running. `status --explain` needs the Codex CLI, signed in; everything else works without it.
 
 Everything Retep stores is in `~/.retep`; set `RETEP_HOME` to move it. Settings are in `config.toml` there. Restart the daemon after editing them.
+
+## Jobs
+
+```sh
+uv run retep projects allow engine                   # once per project
+uv run retep run engine "Fix the failing parser test"
+uv run retep jobs                                    # find the job's ID
+uv run retep logs <id> --follow
+```
+
+- In a repository, each job works in its own worktree on the branch `retep/<id>`. It starts from the last commit, so uncommitted changes are not included. Retep commits the result there, and never pushes, merges or touches your main folder.
+- A folder without a repository allows only `--profile read`.
+- Two jobs run at once and the rest wait. Change `max_jobs` in `config.toml` for more.
+- A job keeps running when you close the terminal or restart the daemon. Retep never starts the same attempt twice.
+- An agent cannot ask while it works. A job that needs more stops and appears under NEEDS YOU; `approve` grants the request for one attempt.
+- The setup command runs before a job's first attempt only, and it does so with network access and outside the agent's sandbox.
 
 ## Tests
 
