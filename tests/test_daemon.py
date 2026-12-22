@@ -195,6 +195,36 @@ def test_add_saves_an_extra_path_not_a_root(store, fakes, tmp_path):
     assert fakes.seen_extra[0] == [tmp_path.resolve()]
 
 
+def test_add_keeps_edits_made_to_config_while_running(store, fakes, tmp_path):
+    config = Config(roots=[tmp_path / "old-root"], exclude=[])
+    settings.save(config)
+    client = make_client(store, config)
+    edited = Config(
+        roots=[tmp_path / "new-root"],
+        exclude=[tmp_path / "private"],
+        refresh_seconds=60,
+        active_days=3,
+        extra=[tmp_path / "hand-added"],
+    )
+    settings.save(edited)
+    folder = tmp_path / "added"
+    folder.mkdir()
+    assert client.post("/projects", json={"path": str(folder)}).status_code == 200
+    edited.extra.append(folder.resolve())
+    assert settings.load() == edited
+    assert config == edited
+
+
+def test_add_leaves_an_unreadable_config_alone(store, fakes, tmp_path):
+    broken = paths.home() / "config.toml"
+    broken.write_text("roots = [", encoding="utf-8")
+    answer = make_client(store).post("/projects", json={"path": str(tmp_path)})
+    assert answer.status_code == 400
+    assert answer.json()["detail"].startswith("config.toml could not be read")
+    assert broken.read_text(encoding="utf-8") == "roots = ["
+    assert fakes.calls == 0
+
+
 def test_add_waits_for_a_refresh_that_sees_the_new_path(store, fakes, tmp_path):
     fakes.release.clear()
     client = make_client(store)

@@ -172,7 +172,10 @@ def create_app(store: Store, config: Config) -> FastAPI:
         if not given.is_dir():
             return _refusal(f"{body.path} is not a folder.")
         with adding:
-            _add_extra(config, given.resolve())
+            try:
+                _add_extra(config, given.resolve())
+            except ValueError as error:
+                return _refusal(f"config.toml could not be read: {_one_line(error)}")
         try:
             refresher.run(after_now=True)
         except Exception as error:
@@ -299,13 +302,25 @@ def _session_dirs() -> list[Path]:
 
 
 def _add_extra(config: Config, folder: Path) -> None:
-    for existing in config.extra:
+    """Add a folder to the settings on disk, keeping edits the user made by hand."""
+    latest = settings.load()
+    if latest is None:
+        latest = config
+    known = False
+    for existing in latest.extra:
         if existing.resolve() == folder:
-            return
-    extra = list(config.extra)
-    extra.append(folder)
-    config.extra = extra
-    settings.save(config)
+            known = True
+    if not known:
+        extra = list(latest.extra)
+        extra.append(folder)
+        latest.extra = extra
+        settings.save(latest)
+    # The refresher shares this object. Exclusions go first, so they apply soonest.
+    config.exclude = latest.exclude
+    config.roots = latest.roots
+    config.extra = latest.extra
+    config.refresh_seconds = latest.refresh_seconds
+    config.active_days = latest.active_days
 
 
 def _project_list(store: Store) -> dict:
