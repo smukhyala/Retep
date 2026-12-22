@@ -21,7 +21,7 @@ There are two ways in. You can set up either one alone.
 - Turning on Remote Login, and signing in with a key from the phone.
 - Revoking a phone.
 
-Two parts were checked. Retep's own commands and the format of its files are tested with an ordinary folder in place of iCloud Drive, and with a stand-in for Codex. The settings file in step 4 is valid for the OpenSSH of macOS 26.7, and its values win over the ones macOS ships. That was tried on a copy, without turning anything on.
+Two parts were checked. Retep's own commands and the format of its files are tested with an ordinary folder in place of iCloud Drive. That includes a few jobs with the real Codex. The settings file in step 4 is valid for the OpenSSH of macOS 26.7, and its values win over the ones macOS ships. That was tried on a copy, without turning anything on.
 
 ## Before you start
 
