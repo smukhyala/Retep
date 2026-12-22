@@ -113,10 +113,14 @@ def test_stop_leaves_no_process(machine, daemon_restarted):
     for record in records:
         assert processes.is_alive(record)
     # The check for leftovers after each test sees all of them.
-    seen = set()
-    for process in machine.job_processes():
-        seen.add(process.pid)
-    assert seen == machine.recorded()
+    def sees_exactly_these():
+        seen = set()
+        for process in machine.job_processes():
+            seen.add(process.pid)
+        return seen == machine.recorded()
+
+    # Waiting, because a daemon that has just started runs git, which comes and goes.
+    wait_until(sees_exactly_these)
 
     stopped = machine.cli("stop", job_id)
 
