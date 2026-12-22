@@ -11,6 +11,24 @@ from retep.redact import redact
 REPOSITORY_VARIABLES = ["GIT_COMMON_DIR", "GIT_DIR", "GIT_INDEX_FILE", "GIT_WORK_TREE"]
 # Enough for checking out a large project.
 WRITE_SECONDS = 300
+# Every hook that a local command can run.
+HOOK_EVENTS = [
+    "applypatch-msg",
+    "commit-msg",
+    "post-applypatch",
+    "post-checkout",
+    "post-commit",
+    "post-index-change",
+    "post-merge",
+    "post-rewrite",
+    "pre-applypatch",
+    "pre-auto-gc",
+    "pre-commit",
+    "pre-merge-commit",
+    "pre-rebase",
+    "prepare-commit-msg",
+    "reference-transaction",
+]
 
 
 class GitError(Exception):
@@ -22,7 +40,7 @@ def run_git(path: Path, args: list[str], timeout: float = 10) -> str:
     deadline = time.monotonic() + timeout
     settings = {}
     if args[0] == "status":
-        settings = _without_filters(["-C", str(path)], timeout)
+        settings = _variables(_filters_off(["-C", str(path)], timeout))
     remaining = max(0.01, deadline - time.monotonic())
     result = _run(["-C", str(path)], args, remaining, settings, "replace")
     if result.returncode != 0:
@@ -39,10 +57,17 @@ def run_git_write(git_dir: Path, work_tree: Path, args: list[str]) -> str:
     where = ["-C", str(work_tree), "--git-dir", str(git_dir), "--work-tree", str(work_tree)]
     for setting in ["core.hooksPath=/dev/null", "commit.gpgsign=false", "submodule.recurse=false"]:
         where.extend(["-c", setting])
-    settings = {}
+    # core.hooksPath does not stop hooks that the configuration defines. Git 2.55 can switch
+    # them off by event, also those that only a new worktree sees through a conditional
+    # include. Git 2.54 can do it only by name.
+    for event in HOOK_EVENTS:
+        where.extend(["-c", f"hook.{event}.enabled=false"])
+    pairs = []
+    for name in _configured_names("hook", where, WRITE_SECONDS):
+        pairs.append((f"hook.{name}.enabled", "false"))
     if args[0] != "worktree":
-        settings = _without_filters(where, WRITE_SECONDS)
-    result = _run(where, args, WRITE_SECONDS, settings, "surrogateescape")
+        pairs.extend(_filters_off(where, WRITE_SECONDS))
+    result = _run(where, args, WRITE_SECONDS, _variables(pairs), "surrogateescape")
     if result.returncode != 0:
         raise _failure(args[0], result)
     return result.stdout
@@ -68,32 +93,47 @@ def ignored(path: Path, names: list[str], timeout: float = 10) -> set[str]:
     return found
 
 
-def _without_filters(where: list[str], timeout: float) -> dict[str, str]:
-    """Return environment variables that switch off every filter the repository can use.
+def _filters_off(where: list[str], timeout: float) -> list[tuple[str, str]]:
+    """Return the settings that switch off every filter the repository can use.
 
     To compare a changed file, git status runs the clean and process commands named in
     the configuration, which a repository brings with it.
     """
+    pairs = []
+    for name in _configured_names("filter", where, timeout):
+        for key, value in [("clean", ""), ("process", ""), ("required", "false")]:
+            pairs.append((f"filter.{name}.{key}", value))
+    return pairs
+
+
+def _configured_names(section: str, where: list[str], timeout: float) -> list[str]:
+    """Return each name that the configuration has as section.<name>.<key>."""
     # surrogateescape keeps undecodable names exact, so they too are switched off.
-    args = ["config", "--name-only", "-z", "--get-regexp", r"^filter\."]
+    args = ["config", "--name-only", "-z", "--get-regexp", rf"^{section}\."]
     result = _run(where, args, timeout, {}, "surrogateescape")
-    # Exit code 1 means that no filter is configured.
+    # Exit code 1 means that nothing is configured.
     if result.returncode not in (0, 1):
         raise _failure("config", result)
     names = []
     for key in result.stdout.split("\0"):
-        if key.startswith("filter."):
-            name = key.removeprefix("filter.").rpartition(".")[0]
-            if name and name not in names:
-                names.append(name)
-    # Variables, because git splits a "-c" argument at the first "=", also inside a name.
+        # A key without a name, such as hook.jobs, has no second dot. A name can be empty.
+        name, dot, _ = key.removeprefix(f"{section}.").rpartition(".")
+        if dot and name not in names:
+            names.append(name)
+    return names
+
+
+def _variables(pairs: list[tuple[str, str]]) -> dict[str, str]:
+    """Return environment variables that give git these settings.
+
+    Not "-c", because git splits its argument at the first "=", also inside a name.
+    """
     settings = {}
     number = 0
-    for name in names:
-        for key, value in [("clean", ""), ("process", ""), ("required", "false")]:
-            settings[f"GIT_CONFIG_KEY_{number}"] = f"filter.{name}.{key}"
-            settings[f"GIT_CONFIG_VALUE_{number}"] = value
-            number += 1
+    for key, value in pairs:
+        settings[f"GIT_CONFIG_KEY_{number}"] = key
+        settings[f"GIT_CONFIG_VALUE_{number}"] = value
+        number += 1
     settings["GIT_CONFIG_COUNT"] = str(number)
     return settings
 

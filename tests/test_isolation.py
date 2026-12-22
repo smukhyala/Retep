@@ -105,22 +105,25 @@ def test_env_files_are_not_in_the_worktree(repo):
     assert sorted(os.listdir(workspace.path)) == [".git", ".gitignore", "README.md"]
 
 
-@pytest.mark.parametrize("place", ["default", "configured"])
+HOOKS = [
+    "post-checkout",
+    "pre-commit",
+    "prepare-commit-msg",
+    "commit-msg",
+    "post-commit",
+    "post-index-change",
+    "reference-transaction",
+]
+
+
+@pytest.mark.parametrize("place", ["default", "configured", "named", "conditional"])
 def test_commit_runs_no_hook_filter_or_fsmonitor(repo, tmp_path, place):
     marker = tmp_path / "ran"
     hooks = repo / ".git" / "hooks"
     if place == "configured":
         hooks = tmp_path / "hooks"
         git(repo, "config", "core.hooksPath", str(hooks))
-    for name in [
-        "post-checkout",
-        "pre-commit",
-        "prepare-commit-msg",
-        "commit-msg",
-        "post-commit",
-        "post-index-change",
-        "reference-transaction",
-    ]:
+    for name in HOOKS:
         make_program(hooks / name, marker)
     program = make_program(tmp_path / "program", marker)
     git(repo, "config", "core.fsmonitor", str(program))
@@ -130,6 +133,16 @@ def test_commit_runs_no_hook_filter_or_fsmonitor(repo, tmp_path, place):
     git(repo, "config", "filter.evil.required", "true")
     git(repo, "config", "diff.evil.command", str(program))
     git(repo, "config", "diff.evil.textconv", str(program))
+    if place in ("named", "conditional"):
+        # Since git 2.54, the configuration itself can define hooks.
+        target = repo / ".git" / "config"
+        if place == "conditional":
+            # Only a command in the new worktree sees these.
+            target = tmp_path / "included"
+            git(repo, "config", "includeIf.onbranch:retep/**.path", str(target))
+        git(repo, "config", "--file", str(target), "hook.evil.command", str(program))
+        for name in HOOKS:
+            git(repo, "config", "--file", str(target), "--add", "hook.evil.event", name)
     # The setup itself ran some of them.
     marker.unlink(missing_ok=True)
 

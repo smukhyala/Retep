@@ -110,3 +110,18 @@ def test_write_failure_raises_git_error(tmp_path):
     repo = make_repo(tmp_path / "app")
     with pytest.raises(GitError, match="git add failed"):
         run_git_write(repo / ".git", repo, ["add", "gone.txt"])
+
+
+@pytest.mark.parametrize("name", ["evil", "a=b.c", ""])
+def test_write_switches_configured_hooks_off_by_name(tmp_path, monkeypatch, name):
+    repo = make_repo(tmp_path / "app")
+    marker = tmp_path / "ran"
+    # Git 2.54 has no switch by event.
+    monkeypatch.setattr("retep.gitio.HOOK_EVENTS", [])
+    git(repo, "config", "hook.jobs", "1")
+    git(repo, "config", f"hook.{name}.command", f"touch '{marker}'; true")
+    git(repo, "config", f"hook.{name}.event", "reference-transaction")
+    run_git_write(repo / ".git", repo, ["update-ref", "refs/heads/one", "HEAD"])
+    assert not marker.exists()
+    git(repo, "update-ref", "refs/heads/two", "HEAD")
+    assert marker.exists()
