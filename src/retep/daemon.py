@@ -17,6 +17,7 @@ A request that cannot be done answers 400 with {"detail": "<one line to show>"}.
 import fcntl
 import logging
 import os
+import signal
 import socket
 import threading
 import time
@@ -207,7 +208,7 @@ def create_app(store: Store, config: Config) -> FastAPI:
             return {"statements": [], "error": _one_line(error)}
         except Exception as error:
             log.exception("explain failed")
-            return {"statements": [], "error": f"The summary failed: {_one_line(error)}"}
+            return {"statements": [], "error": _one_line(error)}
         return {"statements": answer, "error": None}
 
     return app
@@ -220,7 +221,7 @@ def serve() -> None:
         raise SystemExit("Retep is not set up. Run `retep init` first.")
     path = paths.socket_path()
     try:
-        with _only_daemon():
+        with _clean_up_on_terminate(), _only_daemon():
             listener = bind_socket(path)
             try:
                 store = Store(paths.db_path())
@@ -279,6 +280,33 @@ def _only_daemon() -> Iterator[None]:
         except BlockingIOError:
             raise AlreadyRunning("daemon.lock is held") from None
         yield
+
+
+@contextmanager
+def _clean_up_on_terminate() -> Iterator[None]:
+    """Let serve() close the store and socket on SIGTERM, then end the process.
+
+    uvicorn sends itself the signal again after it has shut down, which by default
+    would end the process before serve() has cleaned up.
+    """
+    if threading.current_thread() is not threading.main_thread():
+        # Only the main thread may set signal handlers.
+        yield
+        return
+    received = []
+
+    def leave(number: int, frame) -> None:
+        received.append(number)
+        raise SystemExit(0)
+
+    previous = signal.signal(signal.SIGTERM, leave)
+    try:
+        yield
+    finally:
+        signal.signal(signal.SIGTERM, previous)
+        if received:
+            # A normal exit would first wait for every collector still in the queue.
+            signal.raise_signal(signal.SIGTERM)
 
 
 def _make_server(app: FastAPI) -> uvicorn.Server:

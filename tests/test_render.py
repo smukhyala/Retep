@@ -190,7 +190,7 @@ def test_citations_are_short_and_named():
     assert "based on: meshcam git.commit, meshcam git.head, Baleen docs.task\n" in text
 
 
-def test_explanation_is_a_separate_inferred_section_with_citations():
+def test_inferred_section_is_separate_and_labelled():
     view = status_view(active=[project("meshcam", [head()])])
     result = {
         "statements": [{"text": "The tree is clean.", "fact_ids": ["git.head:p1:1", "gone:p9:1"]}],

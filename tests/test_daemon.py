@@ -326,7 +326,7 @@ def test_explain_redacts_facts(store, fakes, monkeypatch):
     "error, message",
     [
         (reasoners.ReasonerError("Codex is not installed."), "Codex is not installed."),
-        (RuntimeError("boom"), "The summary failed: boom"),
+        (RuntimeError("boom"), "boom"),
     ],
 )
 def test_reasoner_failure_is_a_message_not_a_500(store, fakes, monkeypatch, error, message):

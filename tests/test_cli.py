@@ -172,7 +172,7 @@ def test_explain_prints_facts_first_then_summary(fake):
         client.DaemonUnavailable("codex timed out"),
     ],
 )
-def test_failed_summary_still_shows_facts(fake, answer):
+def test_failure_or_timeout_still_shows_facts(fake, answer):
     fake.answers["/explain"] = answer
     result = shell("status", "--explain")
     lines = result.output.strip().splitlines()

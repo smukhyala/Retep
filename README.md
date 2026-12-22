@@ -4,7 +4,7 @@ A local layer that discovers the state of my projects, helps me decide what to w
 
 Retep connects agents rather than being one. Projects, job history and remote access stay with Retep when an agent or model is swapped out.
 
-**Status:** `retep status` is being built. Running jobs and phone access come later.
+**Status:** `retep status` is built and tested on temporary projects, but has not been tried on real ones yet. Running jobs and phone access come later.
 
 ## Setup
 
@@ -35,7 +35,17 @@ Every command takes `--json`. `retep` alone opens a prompt where the same comman
 | `doctor` | Check the installation, changing nothing |
 | `daemon run`, `install`, `uninstall` | Run the background service, or manage it at login |
 
+Commands exit with 0 on success, 1 when something failed, 2 for wrong arguments and 3 when the daemon is not running. `status --explain` needs the Codex CLI, signed in; everything else works without it.
+
 Everything Retep stores is in `~/.retep`; set `RETEP_HOME` to move it. Settings are in `config.toml` there. Restart the daemon after editing them.
+
+## Tests
+
+```sh
+uv run pytest -q
+```
+
+The tests use temporary folders and a fake Codex, so they cost nothing and leave real projects alone.
 
 ## Design
 
