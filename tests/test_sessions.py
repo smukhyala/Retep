@@ -6,34 +6,12 @@ from pathlib import Path
 import pytest
 from conftest import make_context, make_project
 
-from retep import discovery
 from retep.collectors import base
 from retep.collectors.sessions import SessionsCollector, session_dirs
 from retep.config import Config
 from retep.models import Checkout
 
 DAY = 86400
-
-
-def _project_for_stand_in(path, projects):
-    best = None
-    best_depth = -1
-    for project in projects:
-        for checkout in project.checkouts:
-            depth = len(checkout.path.parts)
-            if path.is_relative_to(checkout.path) and depth > best_depth:
-                best = project
-                best_depth = depth
-    return best
-
-
-@pytest.fixture(autouse=True)
-def project_for(monkeypatch):
-    """Use the real project_for once discovery implements it, a stand-in until then."""
-    try:
-        discovery.project_for(Path("/"), [])
-    except NotImplementedError:
-        monkeypatch.setattr(discovery, "project_for", _project_for_stand_in)
 
 
 @pytest.fixture
@@ -145,6 +123,25 @@ def test_session_in_excluded_folder_is_ignored(tmp_path, homes):
     assert collect(homes, [make_project(project)], config) == []
 
 
+def test_session_in_a_project_added_from_an_excluded_folder_counts(tmp_path, homes):
+    project = folder(tmp_path / "old" / "p")
+    codex_session(homes[0], "a.jsonl", project)
+    config = Config(roots=[], exclude=[tmp_path / "old"], extra=[project])
+
+    assert len(collect(homes, [make_project(project)], config)) == 1
+
+
+def test_session_in_a_deleted_folder_still_counts_for_its_project(tmp_path, homes):
+    project = folder(tmp_path / "p")
+    codex_session(homes[0], "a.jsonl", project / "deleted")
+
+    facts = collect(homes, [make_project(project, "p1")])
+
+    assert len(facts) == 1
+    assert facts[0].project_id == "p1"
+    assert session_dirs(homes[0], homes[1], 0.0) == []
+
+
 def test_malformed_session_file_is_skipped(tmp_path, homes):
     project = folder(tmp_path / "p")
     codex = homes[0] / "sessions/2026/12/21"
@@ -220,3 +217,13 @@ def test_registered_collector_reads_the_current_home(tmp_path):
             registered = collector
 
     assert len(registered.collect(make_context([make_project(project)]))) == 2
+
+
+def test_registered_collector_follows_the_agents_own_variables(tmp_path, homes, monkeypatch):
+    project = folder(tmp_path / "p")
+    codex_session(homes[0], "a.jsonl", project)
+    claude_session(homes[1], "b.jsonl", project)
+    monkeypatch.setenv("CODEX_HOME", str(homes[0]))
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(homes[1]))
+
+    assert len(SessionsCollector().collect(make_context([make_project(project)]))) == 2

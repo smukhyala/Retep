@@ -1,6 +1,9 @@
 """Tests for the docs collector."""
 
 import os
+import time
+
+import pytest
 
 from retep.collectors.base import Context
 from retep.collectors.docs import DocsCollector
@@ -23,10 +26,10 @@ def make_project(path, project_id="p1"):
     )
 
 
-def collect(project, others=()):
+def collect(project, others=(), exclude=()):
     projects = [project]
     projects.extend(others)
-    context = Context(config=Config(roots=[], exclude=[]), projects=projects, now=NOW)
+    context = Context(config=Config(roots=[], exclude=list(exclude)), projects=projects, now=NOW)
     return DocsCollector().collect(project, context)
 
 
@@ -90,8 +93,16 @@ def test_docs_limits_tasks_in_total_and_headings_per_file(tmp_path):
             lines.append(f"- [ ] {name} task {number}")
         (project.path / name).write_text("\n".join(lines))
     facts = collect(project)
-    assert len(of_kind(facts, "docs.task")) == 10
-    assert len(of_kind(facts, "docs.heading")) == 20
+    tasks = texts(facts, "docs.task")
+    assert len(tasks) == 10
+    assert tasks[0] == "README.md task 0"
+    assert tasks[9] == "README.md task 9"
+    headings = texts(facts, "docs.heading")
+    assert len(headings) == 20
+    assert headings[0] == "README.md 0"
+    assert headings[9] == "README.md 9"
+    assert headings[10] == "TASKS.md 0"
+    assert headings[19] == "TASKS.md 9"
 
 
 def test_docs_skips_fenced_code_blocks(tmp_path):
@@ -150,3 +161,63 @@ def test_docs_leaves_a_nested_project_to_itself(tmp_path):
     nested = make_project(project.path / "docs", "p2")
     (nested.path / "README.md").write_text("# nested\n")
     assert collect(project, [nested]) == []
+
+
+def test_docs_inline_backticks_do_not_open_a_block(tmp_path):
+    project = make_project(tmp_path / "app")
+    (project.path / "README.md").write_text("```make test``` runs it\n# Next\n- [ ] ship\n")
+    facts = collect(project)
+    assert texts(facts, "docs.heading") == ["Next"]
+    assert texts(facts, "docs.task") == ["ship"]
+
+
+def test_docs_skips_blocks_inside_list_items(tmp_path):
+    project = make_project(tmp_path / "app")
+    (project.path / "README.md").write_text(
+        "10. Example:\n\n     ```md\n     - [ ] example\n     ```\n- [ ] real\n"
+    )
+    assert texts(collect(project), "docs.task") == ["real"]
+
+
+def test_docs_heading_keeps_hashes_that_belong_to_it(tmp_path):
+    project = make_project(tmp_path / "app")
+    (project.path / "README.md").write_text("# C#\n# F# notes #\n# ##\n")
+    assert texts(collect(project), "docs.heading") == ["C#", "F# notes"]
+
+
+def test_docs_is_fast_on_long_runs_of_spaces(tmp_path):
+    project = make_project(tmp_path / "app")
+    gap = " " * 90_000
+    (project.path / "README.md").write_text(f"# a{gap}b\n- [ ]{gap}\n")
+    started = time.monotonic()
+    assert len(collect(project)) == 1
+    assert time.monotonic() - started < 2
+
+
+def test_docs_reads_a_linked_document_once(tmp_path):
+    project = make_project(tmp_path / "app")
+    (project.path / "docs").mkdir()
+    (project.path / "docs" / "README.md").write_text("- [ ] once\n")
+    (project.path / "README.md").symlink_to(project.path / "docs" / "README.md")
+    assert texts(collect(project), "docs.task") == ["once"]
+
+
+def test_docs_unreadable_document_does_not_hide_the_others(tmp_path):
+    project = make_project(tmp_path / "app")
+    locked = project.path / "AGENTS.md"
+    locked.write_text("# locked\n")
+    locked.chmod(0)
+    with pytest.raises(PermissionError):
+        collect(project)
+    (project.path / "TASKS.md").write_text("- [ ] open\n")
+    assert texts(collect(project), "docs.task") == ["open"]
+
+
+def test_docs_leaves_excluded_paths_alone(tmp_path):
+    project = make_project(tmp_path / "app")
+    (project.path / "docs").mkdir()
+    (project.path / "docs" / "README.md").write_text("# private\n")
+    (project.path / "STATUS.md").symlink_to(project.path / "docs" / "README.md")
+    (project.path / "README.md").write_text("# public\n")
+    facts = collect(project, exclude=[project.path / "docs"])
+    assert texts(facts, "docs.heading") == ["public"]

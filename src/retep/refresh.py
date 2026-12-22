@@ -1,5 +1,6 @@
 """Runs discovery and collectors, and stores the results."""
 
+import json
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -69,7 +70,8 @@ def _message(error: Exception) -> str:
 
 def _redact_fact(fact: Fact) -> None:
     fact.source = redact(fact.source)
-    fact.value = _redacted(fact.value)
+    # The round trip leaves only plain JSON types, so no string can escape redaction.
+    fact.value = _redacted(json.loads(json.dumps(fact.value)))
 
 
 def _redacted(value):

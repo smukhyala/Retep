@@ -4,6 +4,7 @@ Only the working folder and the file's modification time are taken from a sessio
 """
 
 import json
+import os
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -24,13 +25,14 @@ class _Session:
 
 
 def session_dirs(codex_home: Path, claude_home: Path, since: float) -> list[Path]:
-    """Return the working folders of sessions active since a time, without duplicates."""
+    """Return the existing folders of sessions active since a time, without duplicates."""
     folders = []
     seen = set()
     for session in _sessions(codex_home, claude_home, since):
         if session.folder not in seen:
             seen.add(session.folder)
-            folders.append(session.folder)
+            if _is_dir(session.folder):
+                folders.append(session.folder)
     return folders
 
 
@@ -40,18 +42,21 @@ class SessionsCollector(MachineCollector):
     name = "sessions"
 
     def __init__(self, codex_home: Path | None = None, claude_home: Path | None = None):
-        """A home left as None means the one in the user's home folder."""
+        """A home left as None is the agent's own: its environment variable or its default."""
         self.codex_home = codex_home
         self.claude_home = claude_home
 
     def collect(self, context: Context) -> list[Fact]:
-        """Return session.recent facts: the latest per agent and folder, in a project."""
+        """Return session.recent facts: the latest per agent and folder, in a project.
+
+        The folder may have been deleted since. The session still counts for its project.
+        """
         codex_home = self.codex_home
         if codex_home is None:
-            codex_home = Path.home() / ".codex"
+            codex_home = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
         claude_home = self.claude_home
         if claude_home is None:
-            claude_home = Path.home() / ".claude"
+            claude_home = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
         since = context.now - context.config.active_days * SECONDS_PER_DAY
 
         facts = []
@@ -62,10 +67,10 @@ class SessionsCollector(MachineCollector):
             if key in seen:
                 continue
             seen.add(key)
-            if _is_excluded(session.folder, context.config.exclude):
-                continue
             project = discovery.project_for(session.folder, context.projects)
             if project is None:
+                continue
+            if discovery.is_excluded(session.folder, project, context.config):
                 continue
             counts[project.id] = counts.get(project.id, 0) + 1
             fact = Fact(
@@ -109,7 +114,7 @@ def _sessions(codex_home: Path, claude_home: Path, since: float) -> list[_Sessio
 
 
 def _folder(file: Path, line_limit: int, read_cwd) -> Path | None:
-    """Return the first existing folder named in the file's first lines, or None."""
+    """Return the first absolute folder named in the file's first lines, or None."""
     with file.open(encoding="utf-8", errors="replace") as lines:
         for _ in range(line_limit):
             line = lines.readline()
@@ -117,7 +122,7 @@ def _folder(file: Path, line_limit: int, read_cwd) -> Path | None:
                 break
             try:
                 folder = Path(read_cwd(json.loads(line)))
-                if folder.is_absolute() and folder.is_dir():
+                if folder.is_absolute():
                     return folder.resolve()
             except (AttributeError, KeyError, TypeError, ValueError, RecursionError):
                 continue
@@ -134,11 +139,12 @@ def _claude_cwd(record: dict) -> str:
     return record["cwd"]
 
 
-def _is_excluded(folder: Path, exclude: list[Path]) -> bool:
-    for excluded in exclude:
-        if folder.is_relative_to(excluded.resolve()):
-            return True
-    return False
+def _is_dir(folder: Path) -> bool:
+    """Like Path.is_dir, but a path that may not be looked at is not a folder."""
+    try:
+        return folder.is_dir()
+    except OSError:
+        return False
 
 
 register(SessionsCollector())

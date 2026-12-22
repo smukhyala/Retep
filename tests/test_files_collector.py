@@ -155,7 +155,8 @@ def test_scan_that_stops_early_says_so(tmp_path, monkeypatch):
     facts = collect(make_project(root))
     truncated = of_kind(facts, "files.truncated")
 
-    assert paths_of(facts, "files.recent") == ["f0.py", "f1.py", "f2.py"]
+    # Which three is up to the file system.
+    assert len(of_kind(facts, "files.recent")) == 3
     assert len(truncated) == 1
     assert truncated[0].value == {"limit": 3}
     assert truncated[0].id == "files.truncated:project-1:0"
@@ -190,3 +191,52 @@ def test_secrets_in_file_names_are_redacted(tmp_path):
 def test_missing_project_folder_is_an_error(tmp_path):
     with pytest.raises(FileNotFoundError):
         collect(make_project(tmp_path / "gone"))
+
+
+def test_tool_caches_and_finder_files_are_skipped(tmp_path):
+    root = tmp_path / "app"
+    write(root / "main.py")
+    write(root / ".DS_Store")
+    for name in [".mypy_cache", ".pytest_cache", ".ruff_cache"]:
+        write(root / name / "entry.json")
+
+    assert paths_of(collect(make_project(root)), "files.recent") == ["main.py"]
+
+
+def test_exclusions_cover_single_files_and_are_resolved(tmp_path):
+    root = tmp_path / "app"
+    write(root / "open.py")
+    write(root / "closed.py")
+    write(root / "closed" / "a.py")
+    link = tmp_path / "link"
+    link.symlink_to(root)
+    config = Config(roots=[], exclude=[link / "closed.py", link / "closed"])
+
+    facts = collect(make_project(root), config=config)
+
+    assert paths_of(facts, "files.recent") == ["open.py"]
+
+
+def test_unreadable_subfolder_does_not_hide_the_rest(tmp_path):
+    root = tmp_path / "app"
+    write(root / "main.py")
+    locked = write(root / "locked" / "a.py").parent
+    locked.chmod(0)
+    try:
+        facts = collect(make_project(root))
+    finally:
+        locked.chmod(0o700)
+    assert paths_of(facts, "files.recent") == ["main.py"]
+
+
+def test_shallow_files_come_first_when_the_scan_stops(tmp_path, monkeypatch):
+    root = tmp_path / "app"
+    write(root / "a" / "deep1.py")
+    write(root / "a" / "deep2.py")
+    write(root / "z.py")
+    monkeypatch.setattr(files, "MAX_ENTRIES", 2)
+
+    facts = collect(make_project(root))
+
+    assert paths_of(facts, "files.recent") == ["z.py"]
+    assert len(of_kind(facts, "files.truncated")) == 1

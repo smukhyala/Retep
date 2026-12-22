@@ -72,6 +72,20 @@ def project_for(path: Path, projects: list[Project]) -> Project | None:
     return best
 
 
+def is_excluded(folder: Path, project: Project, config: Config) -> bool:
+    """Say whether folder is in an excluded part of its project.
+
+    An exclusion around the whole project does not count: the user added that project by name.
+    """
+    for path in config.exclude:
+        excluded = _resolve(path.expanduser())
+        if excluded is None or project.path.is_relative_to(excluded):
+            continue
+        if folder.is_relative_to(excluded):
+            return True
+    return False
+
+
 @dataclass
 class _GitDirs:
     """Where one working folder keeps its git data."""
@@ -190,9 +204,11 @@ class _Search:
 
     def add_session_folder(self, folder: Path) -> None:
         """Add the project an agent session ran in, when the walk did not find it."""
+        if folder in self.roots:
+            return
         root = None
         for candidate in self.roots:
-            if candidate != folder and folder.is_relative_to(candidate):
+            if folder.is_relative_to(candidate):
                 if root is None or candidate.is_relative_to(root):
                     root = candidate
         if root is None or self.is_excluded(folder) or not _is_dir(folder):

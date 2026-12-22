@@ -1,15 +1,18 @@
 import hashlib
+import json
 import os
 import threading
 import time
 from pathlib import Path
 
+import psutil
 import pytest
 
 import retep.refresh
 from conftest import git, make_repo
 from retep.collectors import base as collectors_base
 from retep.collectors.base import MachineCollector, ProjectCollector, register
+from retep.collectors.sessions import session_dirs
 from retep.config import Config
 from retep.gitio import GitError
 from retep.models import Checkout, Fact, FoundProject
@@ -183,6 +186,24 @@ def test_fact_text_is_redacted(store, tmp_path, monkeypatch, empty_registry):
     assert store.facts()[0].value == {"text": "key [redacted]"}
 
 
+def test_nested_values_and_sources_are_redacted(store, tmp_path, monkeypatch, empty_registry):
+    fake_discovery(monkeypatch, [tmp_path / "one"])
+    secret = "ghp_" + "a" * 36
+
+    class Leaky(FakeProjectCollector):
+        def collect(self, project, context):
+            facts = super().collect(project, context)
+            facts[0].value = {"list": [{"deep": secret}], "tuple": (secret,)}
+            facts[0].source = "/logs/" + secret
+            return facts
+
+    register(Leaky("alpha"))
+    run(store)
+    fact = store.facts()[0]
+    assert fact.value == {"list": [{"deep": "[redacted]"}], "tuple": ["[redacted]"]}
+    assert fact.source == "/logs/[redacted]"
+
+
 def test_unstorable_facts_are_recorded_as_an_error(
     store, tmp_path, monkeypatch, empty_registry
 ):
@@ -204,21 +225,76 @@ def snapshot(folder: Path) -> dict:
     return result
 
 
-@pytest.mark.skip(reason="needs the real discovery and collectors")
-def test_refresh_leaves_projects_untouched(store, tmp_path):
+class FakeAgentProcess:
+    """Stands for a running agent, so the test does not look at this Mac's processes."""
+
+    pid = 11
+
+    def __init__(self, folder):
+        self.folder = folder
+
+    def name(self):
+        return "codex"
+
+    def create_time(self):
+        return time.time()
+
+    def cwd(self):
+        return str(self.folder)
+
+
+def write_codex_session(name, folder):
+    path = Path.home() / ".codex/sessions/2026/12/21" / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    record = {"type": "session_meta", "payload": {"cwd": str(folder)}}
+    path.write_text(json.dumps(record) + "\n")
+
+
+def test_refresh_leaves_projects_untouched(store, tmp_path, monkeypatch):
+    """Real discovery and every real collector, over temporary projects and sessions."""
     root = tmp_path / "projects"
     project = make_repo(root / "demo")
     (project / "TASKS.md").write_text("- [ ] write the report\n")
-    git(project, "worktree", "add", "--quiet", "-b", "side", str(root / "demo-side"))
-    (root / "demo-side" / "new.txt").write_text("uncommitted\n")
+    (project / "train.log").write_text("epoch 1\n")
+    side = root / "demo-side"
+    git(project, "worktree", "add", "--quiet", "-b", "side", str(side))
+    (side / "new.txt").write_text("uncommitted\n")
+    scratch = root / "scratch"
+    scratch.mkdir()
+    write_codex_session("side.jsonl", side)
+    write_codex_session("scratch.jsonl", scratch)
+    monkeypatch.setattr(psutil, "process_iter", lambda: iter([FakeAgentProcess(side)]))
     # A changed time on an unchanged file tempts git status to rewrite its index.
     os.utime(project / "README.md", (time.time() - 60, time.time() - 60))
     before = snapshot(root)
 
-    refresh(Config(roots=[root], exclude=[]), store, [])
+    config = Config(roots=[root], exclude=[])
+    folders = session_dirs(Path.home() / ".codex", Path.home() / ".claude", 0.0)
+    refresh(config, store, folders)
 
     assert snapshot(root) == before
     assert store.errors() == []
-    found = kinds(store)
-    assert "git.head" in found
-    assert "docs.task" in found
+    ids = {}
+    for found in store.projects():
+        ids[found.name] = found.id
+    assert sorted(ids) == ["demo", "scratch"]
+    values = {}
+    for fact in store.facts():
+        values.setdefault((fact.project_id, fact.kind), []).append(fact.value)
+    demo = ids["demo"]
+    head = values[(demo, "git.head")][0]
+    assert head["branch"] == "main"
+    assert head["dirty"] == 2
+    assert head["worktrees"] == 1
+    worktree = values[(demo, "git.worktree")][0]
+    assert worktree["branch"] == "side"
+    assert worktree["dirty"] == 1
+    assert values[(demo, "git.commit")][0]["subject"] == "Initial commit"
+    assert values[(demo, "docs.task")][0]["text"] == "write the report"
+    assert values[(demo, "files.output")][0]["path"] == "train.log"
+    # Work in a linked worktree belongs to its repository's project.
+    assert values[(demo, "session.recent")][0]["folder"] == str(side)
+    assert values[(demo, "process.running")][0]["agent"] == "codex"
+    # A folder known only from a session is a project, and has no git facts.
+    assert (ids["scratch"], "session.recent") in values
+    assert (ids["scratch"], "git.head") not in values

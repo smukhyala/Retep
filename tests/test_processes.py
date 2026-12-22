@@ -4,29 +4,10 @@ import subprocess
 import sys
 
 import psutil
-import pytest
 from conftest import make_context, make_project
 
-from retep import discovery
 from retep.collectors import processes
-
-
-def closest_project(path, projects):
-    best = None
-    best_length = 0
-    for project in projects:
-        for checkout in project.checkouts:
-            inside = path == checkout.path or checkout.path in path.parents
-            if inside and len(checkout.path.parts) > best_length:
-                best = project
-                best_length = len(checkout.path.parts)
-    return best
-
-
-@pytest.fixture(autouse=True)
-def fake_project_for(monkeypatch):
-    """Discovery is written elsewhere, so containment is faked here."""
-    monkeypatch.setattr(discovery, "project_for", closest_project)
+from retep.config import Config
 
 
 class FakeProcess:
@@ -167,3 +148,11 @@ def test_facts_have_the_agreed_shape(tmp_path, monkeypatch):
         "folder": str(tmp_path),
         "agent": "codex",
     }
+
+
+def test_process_in_an_excluded_folder_is_ignored(tmp_path, monkeypatch):
+    fakes = [FakeProcess(11, "codex", 0.0, tmp_path / "old" / "deep")]
+    monkeypatch.setattr(psutil, "process_iter", lambda: iter(fakes))
+    config = Config(roots=[], exclude=[tmp_path / "old"])
+    context = make_context([make_project(tmp_path)], now=1000.0, config=config)
+    assert processes.ProcessesCollector().collect(context) == []

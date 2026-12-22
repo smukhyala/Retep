@@ -2,6 +2,7 @@
 
 import os
 from collections import deque
+from itertools import islice
 from pathlib import Path
 
 from retep.collectors.base import Context, ProjectCollector, register
@@ -15,6 +16,8 @@ MAX_RECENT = 20
 MAX_OUTPUTS = 10
 OUTPUT_SUFFIXES = (".log", ".csv")
 OUTPUT_DIRS = frozenset(["logs", "results", "outputs", "runs"])
+# Written by tools, not by people. They would crowd out real edits.
+NOISE_NAMES = frozenset([".DS_Store", ".mypy_cache", ".pytest_cache", ".ruff_cache"])
 
 
 class FilesCollector(ProjectCollector):
@@ -24,7 +27,7 @@ class FilesCollector(ProjectCollector):
 
     def collect(self, project: Project, context: Context) -> list[Fact]:
         """Return the project's files.* facts."""
-        found, truncated = _walk(project.path, _closed_folders(project, context))
+        found, truncated = _walk(project.path, _closed_paths(project, context))
 
         recent = []
         outputs = []
@@ -70,9 +73,12 @@ class FilesCollector(ProjectCollector):
         )
 
 
-def _closed_folders(project: Project, context: Context) -> set[Path]:
-    """Return the folders the walk must not enter: exclusions and other projects."""
-    closed = set(context.config.exclude)
+def _closed_paths(project: Project, context: Context) -> set[Path]:
+    """Return the paths the walk must leave out: exclusions and other projects."""
+    closed = set()
+    for path in context.config.exclude:
+        # Discovery resolves project paths, so exclusions must be resolved to match.
+        closed.add(path.expanduser().resolve())
     for other in context.projects:
         if other.id == project.id:
             continue
@@ -94,7 +100,8 @@ def _walk(top: Path, closed: set[Path]) -> tuple[list[tuple[str, float, int]], b
     while waiting:
         folder = waiting.popleft()
         try:
-            entries = _entries(folder)
+            # One more than is still allowed, to tell a full scan from a stopped one.
+            entries = _entries(folder, MAX_ENTRIES - seen + 1)
         except OSError:
             if folder == top:
                 raise
@@ -103,11 +110,13 @@ def _walk(top: Path, closed: set[Path]) -> tuple[list[tuple[str, float, int]], b
             if seen >= MAX_ENTRIES:
                 return found, True
             seen += 1
-            if is_secret_name(entry.name):
+            if entry.name in NOISE_NAMES or is_secret_name(entry.name):
                 continue
             path = folder / entry.name
+            if path in closed:
+                continue
             if entry.is_dir(follow_symlinks=False):
-                if _may_enter(path, closed):
+                if _may_enter(path):
                     waiting.append(path)
             elif entry.is_file(follow_symlinks=False):
                 try:
@@ -119,17 +128,18 @@ def _walk(top: Path, closed: set[Path]) -> tuple[list[tuple[str, float, int]], b
     return found, False
 
 
-def _entries(folder: Path) -> list[os.DirEntry]:
+def _entries(folder: Path, limit: int) -> list[os.DirEntry]:
+    """List at most limit entries, so that one huge folder cannot make a scan slow."""
     with os.scandir(folder) as scan:
-        return sorted(scan, key=_entry_name)
+        return sorted(islice(scan, limit), key=_entry_name)
 
 
 def _entry_name(entry: os.DirEntry) -> str:
     return entry.name
 
 
-def _may_enter(folder: Path, closed: set[Path]) -> bool:
-    if folder.name in SKIP_DIRS or folder in closed:
+def _may_enter(folder: Path) -> bool:
+    if folder.name in SKIP_DIRS:
         return False
     # A repository or worktree inside the project is separate, even if not listed.
     return not os.path.lexists(folder / ".git")

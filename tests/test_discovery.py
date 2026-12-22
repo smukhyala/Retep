@@ -1,5 +1,4 @@
 import os
-import shutil
 import subprocess
 from pathlib import Path
 
@@ -213,6 +212,13 @@ def test_session_folder_must_be_under_a_root_and_not_excluded(root):
     sessions = [outside, excluded, dependency, root / "gone"]
 
     assert scan(root, sessions, exclude=[root / "old"]) == []
+
+
+def test_session_folder_that_is_a_nested_root_is_not_a_project(root):
+    inner = root / "inner"
+    inner.mkdir()
+    config = Config(roots=[root, inner], exclude=[])
+    assert discover(config, [inner]) == []
 
 
 def test_session_folder_finds_a_repository_beyond_the_depth_limit(root):

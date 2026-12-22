@@ -53,6 +53,8 @@ class ProcessesCollector(MachineCollector):
             project = discovery.project_for(Path(folder), context.projects)
             if project is None:
                 continue
+            if discovery.is_excluded(Path(folder), project, context.config):
+                continue
             counts[project.id] = counts.get(project.id, 0) + 1
             value = {
                 "name": name[:STORED_NAME_LENGTH],

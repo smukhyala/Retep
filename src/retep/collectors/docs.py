@@ -13,9 +13,11 @@ READ_LIMIT = 200_000
 TASK_LIMIT = 10
 HEADING_LIMIT = 10
 
-TASK = re.compile(r"\s*- \[ \]\s+(.*\S)")
-HEADING = re.compile(r" {0,3}#{1,6}[ \t]+(.*?)(?:[ \t]+#+)?[ \t]*$")
-FENCE = re.compile(r" {0,3}(`{3,}|~{3,})(.*)")
+# These are matched against lines without trailing space, which keeps them fast.
+TASK = re.compile(r"\s*- \[ \]\s+(.+)")
+HEADING = re.compile(r" {0,3}#{1,6}[ \t]+(.+)")
+# Any indent is allowed, because blocks inside list items are indented.
+FENCE = re.compile(r"\s*(`{3,}|~{3,})(.*)")
 
 
 class DocsCollector(ProjectCollector):
@@ -24,13 +26,21 @@ class DocsCollector(ProjectCollector):
     name = "docs"
 
     def collect(self, project: Project, context: Context) -> list[Fact]:
-        """Return the project's docs.* facts."""
+        """Return the project's docs.* facts. Raises only when no document can be read."""
         facts = []
+        failure = None
+        read_any = False
         task_count = 0
         heading_count = 0
         for path in _documents(project, context):
             file = path.relative_to(project.path).as_posix()
-            tasks, headings = _scan(_read(path))
+            try:
+                text = _read(path)
+            except OSError as error:
+                failure = error
+                continue
+            read_any = True
+            tasks, headings = _scan(text)
             for text, line in tasks:
                 if task_count == TASK_LIMIT:
                     break
@@ -41,28 +51,49 @@ class DocsCollector(ProjectCollector):
                 heading_count += 1
                 value = {"text": redact(text), "file": file}
                 facts.append(_fact(project, context, "docs.heading", heading_count, value, path))
+        if failure is not None and not read_any:
+            raise failure
         return facts
 
 
 def _documents(project: Project, context: Context) -> list[Path]:
-    """Return the known documents that are safe to read."""
-    other_projects = []
+    """Return the known documents that are safe to read, each once."""
+    closed = set()
+    for path in context.config.exclude:
+        closed.add(path.expanduser().resolve())
     for other in context.projects:
         if other.id != project.id:
-            other_projects.append(other.path)
+            closed.add(other.path.resolve())
     root = project.path.resolve()
+    targets = set()
     result = []
     for folder in FOLDERS:
-        directory = project.path / folder
-        if directory in other_projects:
-            continue
         for name in KNOWN_NAMES:
-            path = directory / name
+            path = project.path / folder / name
             # A link may only lead to a known document inside this project.
             target = path.resolve()
-            if target.name in KNOWN_NAMES and target.is_relative_to(root) and target.is_file():
+            if target.name not in KNOWN_NAMES or not target.is_relative_to(root):
+                continue
+            if target in targets or _is_closed(target, root, closed):
+                continue
+            try:
+                is_file = target.is_file()
+            except OSError:
+                continue
+            if is_file:
+                targets.add(target)
                 result.append(path)
     return result
+
+
+def _is_closed(target: Path, root: Path, closed: set[Path]) -> bool:
+    """Say whether target is, or lies in, an excluded path or another project below root."""
+    current = target
+    while current != root:
+        if current in closed:
+            return True
+        current = current.parent
+    return False
 
 
 def _read(path: Path) -> str:
@@ -81,23 +112,34 @@ def _scan(text: str) -> tuple[list[tuple[str, int]], list[str]]:
     headings = []
     fence = ""
     for number, raw in enumerate(text.split("\n"), start=1):
-        line = raw.rstrip("\r")
+        line = raw.rstrip()
         marker = FENCE.match(line)
         if fence:
             # Only a bare run of the same character, at least as long, closes a block.
             if marker and marker.group(1).startswith(fence) and not marker.group(2).strip():
                 fence = ""
             continue
-        if marker:
+        # Backticks after an opening run of backticks make it inline code, not a block.
+        if marker and (marker.group(1)[0] == "~" or "`" not in marker.group(2)):
             fence = marker.group(1)
             continue
         task = TASK.match(line)
         if task:
             tasks.append((task.group(1), number))
         heading = HEADING.match(line)
-        if heading and heading.group(1):
-            headings.append(heading.group(1))
+        if heading:
+            title = _without_closing_hashes(heading.group(1))
+            if title:
+                headings.append(title)
     return tasks, headings
+
+
+def _without_closing_hashes(title: str) -> str:
+    """Turn "Title ##" into "Title", but leave "C#" alone."""
+    shorter = title.rstrip("#")
+    if shorter.rstrip() != shorter or not shorter:
+        return shorter.rstrip()
+    return title
 
 
 def _fact(
