@@ -220,8 +220,31 @@ def test_add_leaves_an_unreadable_config_alone(store, fakes, tmp_path):
     broken.write_text("roots = [", encoding="utf-8")
     answer = make_client(store).post("/projects", json={"path": str(tmp_path)})
     assert answer.status_code == 400
-    assert answer.json()["detail"].startswith("config.toml could not be read")
+    assert answer.json()["detail"].startswith("config.toml could not be read or saved")
     assert broken.read_text(encoding="utf-8") == "roots = ["
+    assert fakes.calls == 0
+
+
+def test_add_refuses_a_config_with_wrong_types(store, fakes, tmp_path):
+    broken = paths.home() / "config.toml"
+    broken.write_text("roots = [1]", encoding="utf-8")
+    answer = make_client(store).post("/projects", json={"path": str(tmp_path)})
+    assert answer.status_code == 400
+    assert answer.json()["detail"].startswith("config.toml could not be read or saved")
+    assert broken.read_text(encoding="utf-8") == "roots = [1]"
+    assert fakes.calls == 0
+
+
+def test_add_reports_a_config_that_cannot_be_saved(store, fakes, tmp_path, monkeypatch):
+    def full_disk(config):
+        raise OSError("No space left on device")
+
+    monkeypatch.setattr(settings, "save", full_disk)
+    config = Config(roots=[], exclude=[])
+    answer = make_client(store, config).post("/projects", json={"path": str(tmp_path)})
+    assert answer.status_code == 400
+    assert "No space left on device" in answer.json()["detail"]
+    assert config.extra == []
     assert fakes.calls == 0
 
 

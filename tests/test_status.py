@@ -104,6 +104,20 @@ def test_refreshed_at_comes_from_the_store(store):
     assert view.refreshing is False
 
 
+def test_age_is_never_newer_than_the_facts(store, monkeypatch):
+    store.set_refreshed(NOW - 300)
+    read_facts = store.facts
+
+    def refresh_finishes_after_the_read():
+        facts = read_facts()
+        store.set_refreshed(NOW)
+        return facts
+
+    monkeypatch.setattr(store, "facts", refresh_finishes_after_the_read)
+
+    assert build(store).refreshed_at == NOW - 300
+
+
 def test_missing_projects_are_listed_apart(store):
     sync(store, found("gone", last_active=NOW))
     sync(store, found("here", last_active=NOW))

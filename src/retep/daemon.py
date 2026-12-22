@@ -174,8 +174,8 @@ def create_app(store: Store, config: Config) -> FastAPI:
         with adding:
             try:
                 _add_extra(config, given.resolve())
-            except ValueError as error:
-                return _refusal(f"config.toml could not be read: {_one_line(error)}")
+            except (ValueError, TypeError, OSError) as error:
+                return _refusal(f"config.toml could not be read or saved: {_one_line(error)}")
         try:
             refresher.run(after_now=True)
         except Exception as error:

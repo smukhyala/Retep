@@ -40,6 +40,8 @@ class StatusView:
 
 def build_status(store: Store, config: Config, now: float, refreshing: bool) -> StatusView:
     """Build the view from what is stored, without collecting anything."""
+    # Read first: if a refresh finishes meanwhile, the age shown is too old, never too new.
+    refreshed_at = store.refreshed_at()
     facts_by_project = {}
     running = []
     for fact in store.facts():
@@ -78,7 +80,7 @@ def build_status(store: Store, config: Config, now: float, refreshing: bool) -> 
 
     return StatusView(
         generated_at=now,
-        refreshed_at=store.refreshed_at(),
+        refreshed_at=refreshed_at,
         refreshing=refreshing,
         active=active,
         quiet=quiet,
