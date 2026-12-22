@@ -66,6 +66,15 @@ uv run retep logs <id> --follow
 - Setup runs the code of the commit a job starts from. If that is the work of an earlier job which is on no branch of your own, `run` warns you. Review such work first.
 - Files committed to the project are in the worktree, including a committed `.env`, and the agent can read them. `run` warns about those too.
 
+## From your phone
+
+Both ways are off until you turn them on.
+
+- **iCloud Drive:** A Shortcut saves a job file, and the Mac runs it once when it is awake. The result appears next to it. `retep inbox on` turns this on. Phone jobs can use only allowed projects, and only `read` or `edit`.
+- **SSH over Tailscale:** Use `retep` itself from an SSH app. `retep awake on` keeps the Mac from falling asleep while it is plugged in. Closing the lid still puts it to sleep.
+
+The [setup guide](docs/phone.md) has each step, how to check it and how to undo it. Nobody has followed it on a real phone yet, and nobody has built the Shortcut.
+
 ## Tests
 
 ```sh
