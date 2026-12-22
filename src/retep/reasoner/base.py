@@ -29,8 +29,19 @@ class Reasoner(ABC):
 
 
 def keep_cited(statements: list[Statement], facts: list[Fact]) -> list[Statement]:
-    """Return only the statements that cite real facts."""
-    raise NotImplementedError
+    """Return the statements that cite real facts, keeping only their real citations."""
+    real = set()
+    for fact in facts:
+        real.add(fact.id)
+    kept = []
+    for statement in statements:
+        cited = []
+        for fact_id in statement.fact_ids:
+            if fact_id in real and fact_id not in cited:
+                cited.append(fact_id)
+        if cited and statement.text.strip():
+            kept.append(Statement(statement.text, cited))
+    return kept
 
 
 _reasoners: dict[str, Reasoner] = {}
