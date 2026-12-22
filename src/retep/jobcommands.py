@@ -496,12 +496,16 @@ def _parse(
 
     Only the second form takes a value that starts with two dashes: in the first, the value
     was most likely forgotten. An option's name has no space, so "--x is ignored" is a word.
+    After "--", everything is a word.
     """
     words = []
     options = {}
     waiting = list(args)
     while waiting:
         arg = waiting.pop(0)
+        if arg == "--":
+            words.extend(waiting)
+            break
         name, equals, value = arg.partition("=")
         if not arg.startswith("--") or " " in name:
             words.append(arg)

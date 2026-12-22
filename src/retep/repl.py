@@ -14,6 +14,11 @@ FREE_TEXT = {
     "run": {"--profile": True, "--from": True, "--agent": True, "--follow": False, "--json": False},
     "resume": {"--agent": True, "--json": False},
 }
+# An option's value at the end of a text: a plain word, or one quoted as a whole.
+VALUE = r"""(?:"[^"]*"|'[^']*'|[^\s"'\\]+)"""
+# The one option that must never be lost: without it a job may edit. Phones and macOS may
+# turn two hyphens into a dash.
+PROFILE = re.compile(r"(?:^|\s)(?:-{1,2}|[\u2013\u2014])profile\b")
 SHELL_WORD = r"""(?:\\.|"(?:\\.|[^"\\])*"|'[^']*'|[^\s"'\\])+"""
 
 
@@ -59,7 +64,7 @@ def run_prompt(
         try:
             if extra and name in extra:
                 extra[name]()
-            elif extra and name == "daemon" and words[1:2] == ["run"]:
+            elif extra and name == "daemon" and "run" in words[1:]:
                 # Stopping that daemon would end the interface, which is the same process.
                 print("In the interface: /daemon start. To see its log: retep daemon run, in a shell.")
             elif words[0].startswith("/") or name in commands.COMMANDS:
@@ -96,14 +101,19 @@ def split_line(line: str) -> list[str]:
         words.append(name)
         rest = _take_options(rest, options, words)
     text, after = _split_end(rest, options)
+    literal = False
     if text:
         quoted = re.fullmatch(r"""(["'])(.*)\1""", text, re.DOTALL)
         if quoted and quoted.group(1) not in quoted.group(2):
             text = quoted.group(2)
+            literal = text.startswith("--")
         else:
-            _refuse_misspelled(text, options)
-        words.append(text)
+            _refuse_unclear(text, options)
     _take_options(after, options, words)
+    if literal:
+        words.append("--")
+    if text:
+        words.append(text)
     return words
 
 
@@ -143,15 +153,20 @@ def _split_end(rest: str, options: dict[str, bool]) -> tuple[str, str]:
     """Split rest into the free text and the unbroken run of options that ends it."""
     choices = []
     for name, has_value in options.items():
-        choices.append(re.escape(name) + (rf"(?:=|\s+){SHELL_WORD}" if has_value else ""))
-    run = re.search(rf"(?:(?:^|\s+)(?:{'|'.join(choices)}))+$", rest)
+        choices.append(re.escape(name) + (rf"(?:=|\s+){VALUE}" if has_value else ""))
+    run = re.search(rf"(?:(?:^|(?<!\s)\s+)(?:{'|'.join(choices)}))+$", rest)
     if run is None:
         return rest, ""
     return rest[: run.start()], run.group().lstrip()
 
 
-def _refuse_misspelled(text: str, options: dict[str, bool]) -> None:
-    """Stop at what is almost an option: "--profle read" must not start an editing job."""
+def _refuse_unclear(text: str, options: dict[str, bool]) -> None:
+    """Stop at what may be meant as an option: a slip must not start an editing job."""
+    if "--profile" in options and PROFILE.search(text):
+        raise ValueError(
+            "--profile must come first or last, with read, edit or edit+network. If it belongs"
+            " to the task, put the whole task in quotation marks"
+        )
     for word in re.findall(r"(?:^|\s)(--[\w-]+)", text):
         close = difflib.get_close_matches(word, options, n=1, cutoff=0.75)
         if word not in options and close:

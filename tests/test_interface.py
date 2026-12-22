@@ -48,8 +48,8 @@ def job(job_id, state, **changes):
     "line, words",
     [
         ("/run app Fix Bob's and Al's tests", ["app", "Fix Bob's and Al's tests"]),
-        ("/run app don't stop --follow", ["app", "don't stop", "--follow"]),
-        ('/run app "Say hi" --profile read', ["app", "Say hi", "--profile", "read"]),
+        ("/run app don't stop --follow", ["app", "--follow", "don't stop"]),
+        ('/run app "Say hi" --profile read', ["app", "--profile", "read", "Say hi"]),
         ('/run app rename "a" to "b"', ["app", 'rename "a" to "b"']),
         ('/run app "a" becomes "b"', ["app", '"a" becomes "b"']),
         ("/run \"My App\" it's old", ["My App", "it's old"]),
@@ -58,9 +58,9 @@ def job(job_id, state, **changes):
         ("/run --profile read app go", ["--profile", "read", "app", "go"]),
         ("/run app --profile read go", ["app", "--profile", "read", "go"]),
         ("/run --agent=claude app go", ["--agent=claude", "app", "go"]),
-        ("/run app go --from 'main' --profile=\"read\"", ["app", "go", "--from", "main", "--profile=read"]),
-        ("/run app look around\n--profile read", ["app", "look around", "--profile", "read"]),
-        ("/run app look around\t--profile  read \n", ["app", "look around", "--profile", "read"]),
+        ("/run app go --from 'main' --profile=\"read\"", ["app", "--from", "main", "--profile=read", "go"]),
+        ("/run app look around\n--profile read", ["app", "--profile", "read", "look around"]),
+        ("/run app look around\t--profile  read \n", ["app", "--profile", "read", "look around"]),
         # In the middle, they belong to the task.
         ("/run app Add a --json flag to it", ["app", "Add a --json flag to it"]),
         ("/run app Document the --follow option", ["app", "Document the --follow option"]),
@@ -68,7 +68,12 @@ def job(job_id, state, **changes):
         ("/run app Explain what --verbose does -- now", ["app", "Explain what --verbose does -- now"]),
         ('/run app "Explain --follow"', ["app", "Explain --follow"]),
         ('/run app "Explain --profle"', ["app", "Explain --profle"]),
-        ("/run app go --profile", ["app", "go --profile"]),
+        (
+            "/run app Explain 'retep run --agent claude' and why it doesn't",
+            ["app", "Explain 'retep run --agent claude' and why it doesn't"],
+        ),
+        ('/run app "--verbose=1 is bad" --profile read', ["app", "--profile", "read", "--", "--verbose=1 is bad"]),
+        ('/run app "Explain --profile read"', ["app", "Explain --profile read"]),
         ("/run app", ["app"]),
         ("/run", []),
         ("uv run retep run app go", ["app", "go"]),
@@ -93,14 +98,32 @@ def test_lines_are_split_as_a_person_means_them(line, words):
     assert repl.split_line(line) == words
 
 
-@pytest.mark.parametrize("line", ["/run app look --profle read", "/run bob's app go", "/run app go --from 'x"])
+@pytest.mark.parametrize(
+    "line",
+    [
+        "/run bob's app go",
+        "/run app look --profle read",
+        # Each of these would otherwise start a job that may edit.
+        "/run app look --profile",
+        "/run app look --profile read please",
+        "/run app look --profile read --verbose",
+        "/run app look --profile read --follow=yes",
+        "/run app look --profile read --from",
+        "/run app look --profile = read",
+        "/run app look -profile read",
+        "/run app look \u2014profile read",
+    ],
+)
 def test_a_line_that_may_mean_something_else_is_refused(line):
-    if "--from" in line:
-        # Not an option without its closing mark, so it stays visible in the task.
-        assert repl.split_line(line)[-1] == "go --from 'x"
-        return
     with pytest.raises(ValueError):
         repl.split_line(line)
+
+
+def test_long_pasted_text_is_split_at_once():
+    begun = time.monotonic()
+    for middle in [" " * 100_000, "\n" * 100_000, "word it's " * 10_000]:
+        assert repl.split_line("/run app a" + middle + "b")[2] == "a" + middle + "b"
+    assert time.monotonic() - begun < 2
 
 
 def test_a_task_of_several_lines_is_kept_exactly():
@@ -119,9 +142,9 @@ def test_the_task_reaches_the_daemon_whole(monkeypatch, capsys):
             raise client.RequestFailed("asked")
 
     monkeypatch.setattr(client, "Client", Refusing)
-    for task in ["Add a --json flag", "Use --follow here", "a  b -- c"]:
+    for task in ["Add a --json flag", "Use --follow here", "a  b -- c", '"--json"', "'--x y'"]:
         commands.dispatch("run", repl.split_line(f"/run app {task} --profile read")[1:])
-        assert (sent[-1]["prompt"], sent[-1]["profile"]) == (task, "read")
+        assert (sent[-1]["prompt"], sent[-1]["profile"]) == (task.strip("\"'"), "read")
 
 
 class Known:
@@ -364,7 +387,7 @@ def test_a_session_in_a_terminal(machine):
         terminal.wait_for("succeeded · engine · Write apples, it's quick")
         terminal.type("jobs\r")
         terminal.wait_for("Write apples, it's quick")
-        terminal.type("/daemon run\r")
+        terminal.type("/daemon --json run\r")
         terminal.wait_for("In the interface: /daemon start.")
         terminal.type("/projects allow engine\r")
         terminal.wait_for("[y/N]")

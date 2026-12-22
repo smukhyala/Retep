@@ -66,13 +66,18 @@ def listens(path: Path) -> bool:
     return True
 
 
-def start() -> None:
-    """Start the daemon and return once it listens."""
+def check_can_start() -> None:
+    """Raise unless this process may start a daemon and there are settings for it."""
     if os.environ.get(processes.MARKER):
         # It would belong to that job, and end with it.
-        raise LaunchFailed("Retep's daemon is not running, and a job cannot start it.")
+        raise LaunchFailed("A job cannot start Retep's daemon.")
     if config.load() is None:
         raise NotSetUp("Retep is not set up yet. Run: retep init")
+
+
+def start() -> None:
+    """Start the daemon and return once it listens."""
+    check_can_start()
     print("Starting Retep in the background.", file=sys.stderr, flush=True)
     log = paths.home() / "daemon.log"
     end = time.monotonic() + START_SECONDS

@@ -10,6 +10,7 @@ import sys
 import time
 from collections.abc import Callable
 from pathlib import Path
+from xml.parsers.expat import ExpatError
 
 from retep import paths
 
@@ -138,11 +139,11 @@ def _serves_this_home(folder: Path | None) -> bool:
     try:
         definition = plistlib.loads(_plist_path(folder).read_bytes())
         served = definition.get("EnvironmentVariables", {}).get("RETEP_HOME")
-    except (OSError, plistlib.InvalidFileException, ValueError, AttributeError):
+    except (OSError, plistlib.InvalidFileException, ExpatError, ValueError, AttributeError):
         return False
     if served is None:
         served = Path.home() / ".retep"
-    return Path(served).resolve() == paths.location().resolve()
+    return Path(str(served)).resolve() == paths.location().resolve()
 
 
 def _stop_earlier(run: Runner) -> None:

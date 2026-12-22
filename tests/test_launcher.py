@@ -158,7 +158,9 @@ def test_kick_needs_an_installed_service(tmp_path):
     assert not launchd.is_loaded(folder=tmp_path, run=run)
     assert asked == []
     file = tmp_path / f"{launchd.LABEL}.plist"
-    file.write_text("x")
+    for damaged in ["x", "<?xml version='1.0'?><plist><dict><key>a"]:
+        file.write_text(damaged)
+        assert not launchd.is_loaded(folder=tmp_path, run=run)
     assert not launchd.kick(folder=tmp_path, run=run)
     # One that serves another folder cannot help here.
     file.write_bytes(plistlib.dumps({"EnvironmentVariables": {"RETEP_HOME": "/elsewhere"}}))
@@ -191,8 +193,12 @@ def test_a_job_cannot_start_the_daemon(machine):
     result = machine.cli("projects")
     del machine.environment[processes.MARKER]
     assert result.returncode == 3
-    assert "a job cannot start it" in result.stderr
-    assert machine.json("daemon")["running"] is False
+    assert "A job cannot start Retep's daemon." in result.stderr
+    pid = machine.json("daemon", "start")["pid"]
+    machine.environment[processes.MARKER] = "/some/attempt"
+    assert machine.cli("daemon", "restart").returncode == 3
+    del machine.environment[processes.MARKER]
+    assert pid_of(machine) == pid
 
 
 def test_restart_keeps_the_daemon_when_the_settings_are_broken(machine):

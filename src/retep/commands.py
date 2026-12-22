@@ -58,7 +58,11 @@ def dispatch(name: str, args: list[str]) -> int:
         return 2
     rest = []
     as_json = False
-    for arg in args:
+    for number, arg in enumerate(args):
+        if arg == "--":
+            # What follows is text, whatever it looks like.
+            rest.extend(args[number:])
+            break
         if arg == "--json":
             as_json = True
         else:
@@ -337,9 +341,9 @@ def _control_daemon(action: str, as_json: bool) -> int:
     if action == "stop" and launchd.is_loaded():
         _complain("The login service would start it again. Remove that: retep daemon uninstall")
         return 1
-    if action == "restart" and config.load() is None:
-        # Checked, and read without an error, while the old one still runs.
-        raise launcher.NotSetUp("Retep is not set up yet. Run: retep init")
+    if action == "restart":
+        # While the old one still runs.
+        launcher.check_can_start()
     if action in ("stop", "restart"):
         launcher.stop()
     if action in ("start", "restart") and not launcher.is_running():
