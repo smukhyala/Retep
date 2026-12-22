@@ -4,7 +4,7 @@ A local layer that discovers the state of my projects, helps me decide what to w
 
 Retep connects agents rather than being one. Projects, job history and remote access stay with Retep when an agent or model is swapped out.
 
-**Status:** `retep status` works on real projects: 29 repositories, one with about 295 worktrees, refresh in under 10 seconds. Background jobs with Codex work from the terminal. They are tested end to end with a stand-in for Codex, and with the real one on throwaway projects. Claude Code and phone access come later.
+**Status:** `retep status` works on real projects: 29 repositories, one with about 295 worktrees, refresh in under 10 seconds. Background jobs with Codex work from the terminal. They are tested end to end with a stand-in for Codex, and with the real one on throwaway projects. Phone access is built and tested with a temporary folder in place of iCloud Drive, but nobody has used it from a real phone yet. Claude Code comes later.
 
 ## Setup
 
@@ -40,12 +40,15 @@ Every command takes `--json`. `retep` alone opens a prompt where the same comman
 | `stop <id>` | Stop a job, or drop an interrupted one. Its work is kept |
 | `resume <id> [message]` | Give a job another attempt. `--agent A` hands it to another agent |
 | `approve <id>` | Show what a job asks for, then approve or refuse it. Needs a terminal |
+| `inbox` | Say whether jobs are taken from iCloud Drive, from which folder, and any problem |
+| `inbox on [folder]`, `inbox off` | Turn that on, after asking, or off. Files stay |
+| `awake`, `awake on`, `awake off` | Show or change whether the Mac is kept awake |
 | `doctor` | Check the installation, changing nothing |
 | `daemon run`, `install`, `uninstall` | Run the background service, or manage it at login |
 
 Commands exit with 0 on success, 1 when something failed, 2 for wrong arguments and 3 when the daemon is not running. `status --explain` needs the Codex CLI, signed in; everything else works without it.
 
-Everything Retep stores is in `~/.retep`; set `RETEP_HOME` to move it. Settings are in `config.toml` there. Restart the daemon after editing them.
+Everything Retep stores is in `~/.retep`; set `RETEP_HOME` to move it. Settings are in `config.toml` there. Restart the daemon after editing them by hand. What the commands change applies at once.
 
 ## Jobs
 
@@ -63,8 +66,17 @@ uv run retep logs <id> --follow
 - When an attempt ends or is stopped, Retep ends everything the agent started in its sandbox. A setup command has no sandbox: a program it leaves behind can go unnoticed if it detaches itself and hides or clears its environment, as macOS's own programs do. Do not start services in a setup command.
 - An agent cannot ask while it works. A job that needs more stops and appears under NEEDS YOU; `approve` grants the request for one attempt.
 - The setup command runs before a job's agent first starts, with network access and outside the agent's sandbox. If it fails or is interrupted, `resume` runs it again; once an agent has worked in the folder, it never runs.
-- Setup runs the code of the commit a job starts from. If that is the work of an earlier job which is on no branch of your own, `run` warns you. Review such work first.
+- Setup runs the code of the commit a job starts from. If that is the work of an earlier job which is on no branch of your own, `run` warns you, and a job from the phone is refused. Review such work first.
 - Files committed to the project are in the worktree, including a committed `.env`, and the agent can read them. `run` warns about those too.
+
+## From your phone
+
+Both ways are off until you turn them on.
+
+- **iCloud Drive:** A Shortcut saves a job file, and the Mac runs it once when it is awake. The result appears in the folder `results` beside it. `retep inbox on` turns this on. Phone jobs can use only allowed projects, and only `read` or `edit`.
+- **SSH over Tailscale:** Use `retep` itself from an SSH app. `retep awake on` keeps the Mac from falling asleep while it is plugged in. Closing the lid still puts it to sleep.
+
+The [setup guide](docs/phone.md) has each step, how to check it and how to undo it. Nobody has followed it on a real phone yet, and nobody has built the Shortcut.
 
 ## Tests
 
@@ -72,7 +84,7 @@ uv run retep logs <id> --follow
 uv run pytest -q
 ```
 
-The tests use temporary folders and a fake Codex, so they cost nothing and leave real projects alone.
+The tests use temporary folders and a fake Codex, so they cost nothing and leave real projects and iCloud Drive alone.
 
 ## Design
 

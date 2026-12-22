@@ -113,6 +113,20 @@ MIGRATIONS = [
         # Tells a folder from a later one at the same path. See store._identity.
         "ALTER TABLE projects ADD COLUMN identity TEXT",
     ],
+    [
+        # Submissions that must never make a job. state is 'cancelled' or 'refused', and
+        # reason says why it was refused. Rows are kept forever.
+        """
+        CREATE TABLE inbox (
+            submission_id TEXT PRIMARY KEY,
+            state TEXT NOT NULL,
+            reason TEXT,
+            at REAL NOT NULL
+        )
+        """,
+        # The digest of what was last written to each file that Retep publishes.
+        "CREATE TABLE published (name TEXT PRIMARY KEY, digest TEXT NOT NULL)",
+    ],
 ]
 
 

@@ -13,7 +13,7 @@ Routes, all JSON. This is the contract between daemon, client and commands:
                             where facts are the cited ones. A refresh can give their IDs to
                             other facts, so look them up here and not in an earlier status
 
-The routes for jobs are listed in jobroutes.
+The routes for jobs are listed in jobroutes, those for phone access in phoneroutes.
 
 A request that cannot be done answers 400 with {"detail": "<one line to show>"}.
 """
@@ -27,7 +27,7 @@ import threading
 import time
 from collections.abc import Iterator
 from contextlib import asynccontextmanager, contextmanager
-from dataclasses import asdict, replace
+from dataclasses import asdict
 from pathlib import Path
 
 import uvicorn
@@ -38,11 +38,16 @@ from pydantic import BaseModel
 
 from retep import collectors  # noqa: F401  (registers the built-in collectors)
 from retep import config as settings
-from retep import paths, status
+from retep import liveconfig, paths, status
+from retep.awake import KeepAwake, is_on_power, start_caffeinate
+from retep.channel.folder import FolderChannel
 from retep.config import Config
 from retep.explain import explain_input
+from retep.inbox import Inbox
 from retep.jobroutes import add_routes
 from retep.jobstore import JobStore
+from retep.models import CollectorError
+from retep.phoneroutes import add_phone_routes
 from retep.reasoner import base as reasoners
 from retep.redact import redact
 from retep.refresher import Refresher, refresh_loop
@@ -50,7 +55,8 @@ from retep.runner import Runner
 from retep.store import Store
 
 REASONER = "codex"
-# Allowed twice, for requests and for the refresh loop. launchd kills after 20 seconds.
+# Allowed twice, for requests and for the refresh loop. A folder that hangs holds up
+# Inbox.close for 5 more. launchd kills after 20 seconds.
 SHUTDOWN_WAIT = 5
 
 log = logging.getLogger(__name__)
@@ -70,14 +76,19 @@ class RelinkRequest(BaseModel):
 
 
 def create_app(
-    store: Store, config: Config, runner: Runner | None = None, jobs: JobStore | None = None
+    store: Store,
+    config: Config,
+    runner: Runner | None = None,
+    jobs: JobStore | None = None,
+    inbox: Inbox | None = None,
+    awake: KeepAwake | None = None,
 ) -> FastAPI:
     """Build the application around an open store.
 
-    The routes for jobs are there only when a runner and its job store are given.
+    The routes for jobs are there only when a runner and its job store are given, and those
+    for phone access only with an inbox and a KeepAwake.
     """
     refresher = Refresher(store, config)
-    adding = threading.Lock()
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -96,7 +107,13 @@ def create_app(
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 
     def current_view() -> status.StatusView:
-        return status.build_status(store, config, time.time(), refresher.running(), jobs)
+        now = time.time()
+        view = status.build_status(store, config, now, refresher.running(), jobs)
+        if inbox is not None:
+            problem = inbox.state()["error"]
+            if problem is not None:
+                view.errors.append(CollectorError("inbox", None, problem, now))
+        return view
 
     @app.exception_handler(RequestValidationError)
     def bad_request(request: Request, error: RequestValidationError) -> JSONResponse:
@@ -129,11 +146,10 @@ def create_app(
             return _refusal(f"{body.path} is not a full path.")
         if not given.is_dir():
             return _refusal(f"{body.path} is not a folder.")
-        with adding:
-            try:
-                _add_extra(config, given.resolve())
-            except (ValueError, TypeError, OSError) as error:
-                return _refusal(f"config.toml could not be read or saved: {_one_line(error)}")
+        try:
+            _add_extra(config, given.resolve())
+        except (ValueError, TypeError, OSError) as error:
+            return _refusal(f"config.toml could not be read or saved: {_one_line(error)}")
         try:
             refresher.run(after_now=True)
         except Exception as error:
@@ -180,6 +196,8 @@ def create_app(
 
     if runner is not None and jobs is not None:
         add_routes(app, runner, jobs, store)
+    if inbox is not None and awake is not None:
+        add_phone_routes(app, inbox, awake, config)
 
     return app
 
@@ -213,12 +231,30 @@ def _serve_with_jobs(store: Store, config: Config, listener: socket.socket) -> N
         runner = Runner(store, jobs, config)
         try:
             runner.start()
-            app = create_app(store, config, runner, jobs)
-            _make_server(app).run(sockets=[listener])
+            _serve_with_phone(store, config, runner, jobs, listener)
         finally:
             runner.close()
     finally:
         jobs.close()
+
+
+def _serve_with_phone(
+    store: Store, config: Config, runner: Runner, jobs: JobStore, listener: socket.socket
+) -> None:
+    """Serve requests while phone jobs are taken and the Mac is kept awake, if turned on."""
+    inbox = Inbox(runner, jobs, store, config, FolderChannel)
+    awake = KeepAwake(jobs, config, is_on_power, start_caffeinate)
+    try:
+        inbox.start()
+        awake.start()
+        app = create_app(store, config, runner, jobs, inbox, awake)
+        _make_server(app).run(sockets=[listener])
+    finally:
+        # The helper goes first: closing the inbox can take seconds.
+        try:
+            awake.close()
+        finally:
+            inbox.close()
 
 
 def bind_socket(path: Path) -> socket.socket:
@@ -302,28 +338,15 @@ def _make_server(app: FastAPI) -> uvicorn.Server:
 
 
 def _add_extra(config: Config, folder: Path) -> None:
-    """Add a folder to the settings on disk, keeping edits the user made by hand."""
-    latest = settings.load()
-    if latest is None:
-        # A copy, so a failed save leaves the running settings as they were.
-        latest = replace(config)
-    known = False
-    for existing in latest.extra:
-        if existing.resolve() == folder:
-            known = True
-    if not known:
-        extra = list(latest.extra)
-        extra.append(folder)
-        latest.extra = extra
-        settings.save(latest)
-    # The refresher shares this object. Exclusions go first, so they apply soonest.
-    config.exclude = latest.exclude
-    config.roots = latest.roots
-    config.extra = latest.extra
-    config.refresh_seconds = latest.refresh_seconds
-    config.active_days = latest.active_days
-    config.max_jobs = latest.max_jobs
-    config.default_agent = latest.default_agent
+    """Add a folder to the settings, unless it is there."""
+
+    def add(latest: Config) -> None:
+        for existing in latest.extra:
+            if existing.resolve() == folder:
+                return
+        latest.extra = [*latest.extra, folder]
+
+    liveconfig.change(config, add)
 
 
 def _project_list(store: Store) -> dict:

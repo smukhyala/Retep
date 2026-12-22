@@ -7,6 +7,7 @@ from dataclasses import asdict
 import httpx
 import pytest
 from fastapi.testclient import TestClient
+from phone_stand_ins import install
 
 from retep import config as settings
 from retep import daemon, paths, refresh, status
@@ -108,6 +109,7 @@ def fake_runner(monkeypatch):
     monkeypatch.setattr(FakeRunner, "made", [])
     monkeypatch.setattr(FakeRunner, "start_error", None)
     monkeypatch.setattr(daemon, "Runner", FakeRunner)
+    install(monkeypatch, daemon)
     return FakeRunner
 
 

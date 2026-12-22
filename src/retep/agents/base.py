@@ -84,6 +84,8 @@ class Agent(ABC):
     """Turns a job into a vendor's command, and the vendor's output into Retep's words."""
 
     name: str
+    # True: it cannot read outside its project. Only such an agent may take phone jobs.
+    confined: bool = False
 
     @abstractmethod
     def available(self) -> str | None:

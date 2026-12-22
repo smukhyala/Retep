@@ -17,6 +17,8 @@ def test_config_round_trip(retep_home):
         extra=[Path("/b/one")],
         max_jobs=5,
         default_agent="other",
+        inbox=Path("/c/Retep"),
+        keep_awake=True,
     )
     config.save(saved)
     assert config.load() == saved
@@ -40,6 +42,11 @@ def test_missing_settings_use_defaults(retep_home):
         "max_jobs = true",
         "default_agent = 5",
         'default_agent = ""',
+        "inbox = 5",
+        'inbox = ""',
+        "inbox = false",
+        "keep_awake = 1",
+        'keep_awake = "yes"',
     ],
 )
 def test_unusable_file_is_named_in_one_error(retep_home, text):
@@ -70,3 +77,26 @@ def test_suggested_folders():
 def test_job_settings_have_defaults():
     settings = Config(roots=[], exclude=[])
     assert (settings.max_jobs, settings.default_agent) == (2, "codex")
+
+
+def test_config_keeps_inbox_and_keep_awake(retep_home):
+    settings = Config(roots=[], exclude=[])
+    # Both are off until the person turns them on.
+    assert (settings.inbox, settings.keep_awake) == (None, False)
+    config.save(settings)
+    assert config.load() == settings
+
+    settings.inbox = Path("/c/Retep")
+    settings.keep_awake = True
+    config.save(settings)
+    assert config.load() == settings
+
+    settings.inbox = None
+    settings.keep_awake = False
+    config.save(settings)
+    assert config.load() == settings
+
+
+def test_inbox_folder_may_start_at_home(retep_home):
+    config.file().write_text('inbox = "~/Retep"\n')
+    assert config.load().inbox == Path.home() / "Retep"

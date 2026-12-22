@@ -10,7 +10,7 @@ from conftest import git, make_repo
 from fake_agent import FakeAgent
 from job_world import World, kill_supervisor, wait_for_file
 
-from retep import attemptfiles, jobinput, jobwork, paths, processes, runner
+from retep import attemptfiles, isolation, jobinput, jobwork, paths, processes, runner
 from retep.agents import base as agents_base
 from retep.agents.base import Launch
 from retep.models import Checkout, FoundProject, Report
@@ -85,6 +85,61 @@ def test_setup_of_an_earlier_jobs_code_is_warned_about(running):
     assert f"the work of job {first.id}" in second.note
     assert running.wait(second.id).note == second.note
     assert running.submit("fake:nothing").note is None
+
+
+def test_phone_job_gets_no_setup_on_unreviewed_work(running):
+    first = running.submit("fake:edit")
+    running.wait(first.id)
+    marker = running.agent.control / "setups"
+    running.jobs.allow(running.ids["app"], f"echo ran >> '{marker}'")
+    with pytest.raises(JobError, match=f"the work of job {first.id}"):
+        running.submit("fake:nothing", from_ref=f"retep/{first.id}", origin="icloud")
+    # The person may have it checked out to look at it.
+    git(running.repo, "checkout", "--quiet", "--detach", f"retep/{first.id}")
+    with pytest.raises(JobError, match=f"the work of job {first.id}"):
+        running.submit("fake:nothing", origin="icloud")
+    refused = running.jobs.jobs()[0]
+    assert refused.state == "failed"
+    assert refused.note is None
+    # A resume is no way around it.
+    running.runner.resume(refused.id, None)
+    assert running.wait(refused.id).state == "failed"
+    assert not marker.exists()
+
+    # Once it is on a branch of the person's own, it counts as reviewed.
+    git(running.repo, "checkout", "--quiet", "main")
+    git(running.repo, "merge", "--quiet", f"retep/{first.id}")
+    assert running.wait(running.submit("fake:nothing", origin="icloud").id).state == "succeeded"
+    assert marker.read_text() == "ran\n"
+
+
+def test_setup_command_set_while_a_phone_job_waits_is_checked_too(world):
+    world.runner.start()
+    first = world.submit("fake:edit")
+    world.wait(first.id)
+    world.runner.close()
+    waiting = world.submit("fake:nothing", from_ref=f"retep/{first.id}", origin="icloud")
+    assert waiting.state == "queued"
+    marker = world.agent.control / "setups"
+    world.jobs.allow(world.ids["app"], f"touch '{marker}'")
+    world.restart()
+    ended = world.wait(waiting.id)
+    assert ended.state == "failed"
+    assert f"the work of job {first.id}" in ended.error
+    assert not marker.exists()
+
+
+def test_phone_job_gets_no_setup_when_its_start_cannot_be_checked(running, monkeypatch):
+    marker = running.agent.control / "setups"
+    running.jobs.allow(running.ids["app"], f"touch '{marker}'")
+
+    def broken(workspace):
+        raise isolation.IsolationError("The copy could not be read: timed out")
+
+    monkeypatch.setattr(isolation, "unreviewed_job", broken)
+    with pytest.raises(JobError, match="could not be read"):
+        running.submit("fake:nothing", origin="icloud")
+    assert not marker.exists()
 
 
 def test_committed_secrets_are_warned_about(world):

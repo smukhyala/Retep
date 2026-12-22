@@ -25,6 +25,8 @@ class Config:
     extra: list[Path] = field(default_factory=list)
     max_jobs: int = 2
     default_agent: str = "codex"
+    inbox: Path | None = None  # the folder that phone jobs arrive in; None means off
+    keep_awake: bool = False
 
 
 def suggested() -> Config:
@@ -50,6 +52,8 @@ def load() -> Config | None:
         config.active_days = _to_number(data, "active_days", config.active_days)
         config.max_jobs = _to_number(data, "max_jobs", config.max_jobs)
         config.default_agent = _to_name(data, "default_agent", config.default_agent)
+        config.inbox = _to_folder(data, "inbox")
+        config.keep_awake = _to_switch(data, "keep_awake", config.keep_awake)
     except FileNotFoundError:
         return None
     except (OSError, ValueError) as error:
@@ -67,7 +71,11 @@ def save(config: Config) -> None:
         "active_days": config.active_days,
         "max_jobs": config.max_jobs,
         "default_agent": config.default_agent,
+        "keep_awake": config.keep_awake,
     }
+    # TOML has no null.
+    if config.inbox is not None:
+        data["inbox"] = str(config.inbox)
     target = paths.home() / file().name
     temporary = target.with_suffix(".toml.new")
     temporary.write_text(tomli_w.dumps(data), encoding="utf-8")
@@ -104,6 +112,22 @@ def _to_name(data: dict, name: str, default: str) -> str:
     value = data.get(name, default)
     if type(value) is not str or not value:
         raise ValueError(f"{name} must be a name")
+    return value
+
+
+def _to_folder(data: dict, name: str) -> Path | None:
+    if name not in data:
+        return None
+    value = data[name]
+    if type(value) is not str or not value:
+        raise ValueError(f"{name} must be a folder")
+    return Path(value).expanduser()
+
+
+def _to_switch(data: dict, name: str, default: bool) -> bool:
+    value = data.get(name, default)
+    if type(value) is not bool:
+        raise ValueError(f"{name} must be true or false")
     return value
 
 

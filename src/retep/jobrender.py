@@ -161,6 +161,8 @@ def _text_lines(value: str) -> list[str]:
 def _fact_lines(job: dict, now: float) -> list[Text]:
     """Say who runs the job, when, and where its work is."""
     summary = [clean(job["agent"]), clean(job["profile"])]
+    if job["origin"] == "icloud":
+        summary.append("from phone")
     summary.append("submitted " + age(job["created_at"], now))
     if job["finished_at"] is not None:
         summary.append("finished " + age(job["finished_at"], now))
