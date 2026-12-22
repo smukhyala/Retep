@@ -1,0 +1,147 @@
+"""The strict Codex command line. No test runs a real Codex."""
+
+import tomllib
+from pathlib import Path
+
+import pytest
+
+from retep.codex_cli import build_command, find_codex
+
+SCHEMA = Path("/tmp/schema.json")
+
+
+def make_program(path: Path) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("#!/bin/sh\nexit 0\n")
+    path.chmod(0o755)
+    return path
+
+
+def release_codex(folder: Path, release_name: str = "0.173.0") -> Path:
+    releases = folder / ".codex" / "packages" / "standalone" / "releases"
+    return make_program(releases / release_name / "bin" / "codex")
+
+
+def settings(command: list[str]) -> dict:
+    """Parse every -c override the way Codex does, as TOML."""
+    lines = []
+    for index, part in enumerate(command):
+        if part == "-c":
+            lines.append(command[index + 1])
+    return tomllib.loads("\n".join(lines))
+
+
+def filesystem(command: list[str]) -> dict:
+    return settings(command)["permissions"]["retep"]["filesystem"]
+
+
+@pytest.fixture
+def codex() -> Path:
+    return release_codex(Path.home())
+
+
+def test_command_is_strict(codex):
+    command = build_command(codex, "read", False, SCHEMA)
+    assert "--ignore-user-config" in command and 'default_permissions="retep"' in command
+    for part in command:
+        assert "bypass" not in part and "danger" not in part
+        assert part != "--sandbox" and part != "--full-auto"
+
+
+def test_read_command_matches_the_trial(codex):
+    command = build_command(codex, "read", False, SCHEMA)
+    assert command[:7] == [
+        str(codex.resolve()),
+        "exec",
+        "--ignore-user-config",
+        "--skip-git-repo-check",
+        "--json",
+        "--output-schema",
+        str(SCHEMA),
+    ]
+    assert command[-1] == "-"
+    assert "resume" not in command and "--ephemeral" not in command
+    assert settings(command)["permissions"]["retep"]["network"] == {"enabled": False}
+    release = codex.resolve().parent.parent
+    standalone = (Path.home() / ".codex" / "packages" / "standalone").resolve()
+    assert filesystem(command) == {
+        ":minimal": "read",
+        str(release): "read",
+        str(standalone): "read",
+        ":workspace_roots": {".": "read"},
+    }
+
+
+def test_write_access_and_network(codex):
+    command = build_command(codex, "write", True, SCHEMA)
+    assert filesystem(command)[":workspace_roots"] == {".": "write"}
+    assert settings(command)["permissions"]["retep"]["network"] == {"enabled": True}
+    writable = []
+    for key, value in filesystem(command).items():
+        if value == "write":
+            writable.append(key)
+    assert writable == []
+
+
+def test_unknown_access_is_refused(codex):
+    with pytest.raises(ValueError):
+        build_command(codex, "full", False, SCHEMA)
+
+
+def test_ephemeral_and_resume(codex):
+    command = build_command(codex, "read", False, SCHEMA, resume_id="abc-123", ephemeral=True)
+    assert "--ephemeral" in command
+    assert command[-3:] == ["resume", "abc-123", "-"]
+    assert 'default_permissions="retep"' in command[: command.index("resume")]
+
+
+def test_resume_id_cannot_be_read_as_an_option(codex):
+    with pytest.raises(ValueError):
+        build_command(codex, "read", False, SCHEMA, resume_id="--last")
+
+
+def test_command_uses_resolved_path(codex, tmp_path):
+    link = tmp_path / "codex"
+    link.symlink_to(codex)
+    command = build_command(link, "read", False, SCHEMA)
+    assert command[0] == str(codex.resolve())
+    assert str(codex.resolve().parent.parent) in filesystem(command)
+
+
+def test_paths_with_quotes_stay_valid_toml():
+    codex = release_codex(Path.home(), 'odd "name" \\ \U0001f422')
+    command = build_command(codex, "read", False, SCHEMA)
+    assert str(codex.resolve().parent.parent) in filesystem(command)
+
+
+@pytest.mark.parametrize("location", ["bin/codex", ".local/bin/codex", "codex"])
+def test_a_program_near_home_never_opens_home(location):
+    codex = make_program(Path.home() / location)
+    table = filesystem(build_command(codex, "read", False, SCHEMA))
+    assert table[str(codex.resolve())] == "read"
+    home = Path.home().resolve()
+    for key in table:
+        if key.startswith("/"):
+            assert not home.is_relative_to(key)
+            assert Path(key) != home / ".local"
+
+
+def test_find_codex_returns_the_resolved_program(codex, tmp_path, monkeypatch):
+    folder = tmp_path / "on-path"
+    folder.mkdir()
+    (folder / "codex").symlink_to(codex)
+    monkeypatch.setenv("PATH", str(folder))
+    assert find_codex() == codex.resolve()
+
+
+def test_find_codex_looks_in_local_bin(codex, tmp_path, monkeypatch):
+    local = Path.home() / ".local" / "bin"
+    local.mkdir(parents=True)
+    (local / "codex").symlink_to(codex)
+    monkeypatch.setenv("PATH", str(tmp_path))
+    assert find_codex() == codex.resolve()
+
+
+def test_find_codex_when_not_installed(tmp_path, monkeypatch):
+    monkeypatch.setenv("PATH", str(tmp_path))
+    assert find_codex() is None
