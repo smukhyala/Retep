@@ -85,6 +85,14 @@ def test_process_arguments_are_never_stored(tmp_path, monkeypatch):
     assert "hunter2" not in json.dumps([facts[0].value, facts[0].source, facts[0].id])
 
 
+def test_arguments_appended_to_a_long_name_are_not_stored(tmp_path, monkeypatch):
+    # psutil's name() returns basename(argv[0]) when the kernel name is 15 characters or longer.
+    fakes = [FakeProcess(11, "long-server-program --password hunter2", 0.0, tmp_path)]
+    facts = collect_from(monkeypatch, fakes, [make_project(tmp_path)], 1000.0)
+    assert facts[0].value["name"] == "long-server-pro"
+    assert "hunter2" not in json.dumps([facts[0].value, facts[0].source, facts[0].id])
+
+
 def test_short_processes_are_ignored_but_agents_are_not(tmp_path, monkeypatch):
     project = make_project(tmp_path)
     fakes = [

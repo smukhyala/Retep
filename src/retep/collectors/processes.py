@@ -11,6 +11,8 @@ from retep.collectors.base import Context, MachineCollector, register
 from retep.models import Fact
 
 LONG_RUNNING_SECONDS = 60
+# The kernel keeps at least this much of the executable's name.
+STORED_NAME_LENGTH = 15
 AGENT_NAMES = frozenset(["codex", "claude"])
 SHELL_NAMES = frozenset(["sh", "bash", "zsh", "fish", "dash", "csh", "tcsh", "ksh", "login"])
 
@@ -32,7 +34,9 @@ class ProcessesCollector(MachineCollector):
         for process in psutil.process_iter():
             if process.pid in own_pids:
                 continue
-            # Only the name, pid, start time and folder are ever asked for.
+            # Only the name, pid, start time and folder are ever asked for. For a
+            # long name, psutil reads the command line itself and may return
+            # argv[0], arguments included, so only the start of the name is stored.
             try:
                 name = process.name()
                 agent = _agent_for(name)
@@ -51,7 +55,7 @@ class ProcessesCollector(MachineCollector):
                 continue
             counts[project.id] = counts.get(project.id, 0) + 1
             value = {
-                "name": name,
+                "name": name[:STORED_NAME_LENGTH],
                 "pid": process.pid,
                 "started_at": started_at,
                 "folder": folder,
