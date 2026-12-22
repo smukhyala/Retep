@@ -1,7 +1,22 @@
 """Running agents and long-running processes."""
 
+import os
+import re
+from pathlib import Path
+
+import psutil
+
+from retep import discovery
 from retep.collectors.base import Context, MachineCollector, register
 from retep.models import Fact
+
+LONG_RUNNING_SECONDS = 60
+AGENT_NAMES = frozenset(["codex", "claude"])
+SHELL_NAMES = frozenset(["sh", "bash", "zsh", "fish", "dash", "csh", "tcsh", "ksh", "login"])
+
+# Claude Code's native build runs from a file named after its version, such as
+# "2.1.354", so that is the process name the system reports.
+CLAUDE_VERSION_NAME = re.compile(r"\d+\.\d+\.\d+")
 
 
 class ProcessesCollector(MachineCollector):
@@ -11,7 +26,76 @@ class ProcessesCollector(MachineCollector):
 
     def collect(self, context: Context) -> list[Fact]:
         """Return process.running facts."""
-        raise NotImplementedError
+        own_pids = _own_pids()
+        facts = []
+        counts = {}
+        for process in psutil.process_iter():
+            if process.pid in own_pids:
+                continue
+            # Only the name, pid, start time and folder are ever asked for.
+            try:
+                name = process.name()
+                agent = _agent_for(name)
+                if _is_excluded(name):
+                    continue
+                started_at = process.create_time()
+                if agent is None and context.now - started_at < LONG_RUNNING_SECONDS:
+                    continue
+                folder = process.cwd()
+            except (psutil.Error, OSError):
+                continue
+            if not folder:
+                continue
+            project = discovery.project_for(Path(folder), context.projects)
+            if project is None:
+                continue
+            counts[project.id] = counts.get(project.id, 0) + 1
+            value = {
+                "name": name,
+                "pid": process.pid,
+                "started_at": started_at,
+                "folder": folder,
+                "agent": agent,
+            }
+            fact = Fact(
+                id=f"process.running:{project.id}:{counts[project.id]}",
+                project_id=project.id,
+                collector=self.name,
+                kind="process.running",
+                value=value,
+                source=f"process {process.pid}",
+                observed_at=context.now,
+            )
+            facts.append(fact)
+        return facts
+
+
+def _own_pids() -> set[int]:
+    """Return Retep's own process and everything it started."""
+    pids = {os.getpid()}
+    try:
+        for child in psutil.Process().children(recursive=True):
+            pids.add(child.pid)
+    except psutil.Error:
+        pass
+    return pids
+
+
+def _agent_for(name: str) -> str | None:
+    if name in AGENT_NAMES:
+        return name
+    if CLAUDE_VERSION_NAME.fullmatch(name):
+        return "claude"
+    return None
+
+
+def _is_excluded(name: str) -> bool:
+    """Shells, editors' helper processes and other Retep processes are not work."""
+    if name.removeprefix("-") in SHELL_NAMES:
+        return True
+    if "helper" in name.lower():
+        return True
+    return name == "retep"
 
 
 register(ProcessesCollector())
