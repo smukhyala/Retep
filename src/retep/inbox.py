@@ -3,16 +3,99 @@
 config.inbox is read once, by start(). After that use() decides, and it leaves config alone:
 whoever calls it saves the setting. use() prepares the new channel first. If that fails or
 takes longer than 60 seconds, it raises ChannelError and goes on with what it had.
+
+Retep may end between any two steps here. A file is therefore removed last, once the database
+holds its outcome, and doing every step again for the same file changes nothing.
+
+Any call of a channel may hang for good. So each channel has its own thread, which is left
+behind when it does not end, and which does nothing more if its call returns after all.
 """
 
+import hashlib
+import logging
+import re
+import threading
+import time
 from collections.abc import Callable
 from pathlib import Path
 
-from retep.channel.base import Channel
+from retep import inboxfile, resultfile
+from retep.agents import base
+from retep.attemptfiles import one_line
+from retep.channel.base import Channel, ChannelError, Message
 from retep.config import Config
-from retep.jobstore import JobStore
+from retep.inboxfile import ORIGIN, SUBMISSION_PREFIX, Cancel, InboxFileError, Submit
+from retep.jobstore import DuplicateSubmission, JobStore, SubmissionCancelled
+from retep.models import Job, JobRequest
 from retep.runner import Runner
 from retep.store import Store
+
+log = logging.getLogger(__name__)
+
+LOOK_SECONDS = 5.0
+RETRY_SECONDS = [5.0, 10.0, 20.0, 60.0]  # after a failure; the last one repeats
+UNREADABLE_SECONDS = 600.0  # iCloud may still be bringing the rest of a file
+SLOW_SECONDS = 15.0  # a call that takes longer is shown as an error
+PREPARE_SECONDS = 60.0  # macOS may be asking the person for permission
+CLOSE_SECONDS = 4.0
+PHONE_PROFILES = ["read", "edit"]
+SUBMISSION_ID = re.compile(r"[A-Za-z0-9_-]{8,64}")
+CANCELLED = "It was cancelled before it started."
+# Recorded under the ID of a cancel that was carried out, so that the same file does nothing
+# when it comes back after the job was resumed.
+USED_BY_CANCEL = "This ID was already used to cancel a job."
+
+
+class _Stopped(BaseException):
+    """The channel is no longer in use. No handler for trouble may catch this."""
+
+
+class _Session:
+    """One channel in use, with what its thread remembers."""
+
+    def __init__(self, folder: Path, channel: Channel | None):
+        self.folder = folder
+        self.channel = channel  # None: not opened yet
+        self.prepared = channel is not None
+        self.thread: threading.Thread | None = None
+        self.stopped = threading.Event()
+        self.wake = threading.Event()
+        self.error: str | None = None
+        self.failures = 0  # looks in a row that did not reach the channel
+        self.asked_at: float | None = None  # when the call that is under way began
+        self.first_seen: dict[str, float] = {}  # files that make no sense, by name
+        self.projects: list[str] | None = None  # as published last
+        self.shown: dict[str, Job] = {}  # jobs whose results are up to date, by ID
+        self.troubles: dict[str, str] = {}  # what was logged, so that it is logged once
+
+    def check(self) -> None:
+        if self.stopped.is_set():
+            raise _Stopped
+
+    def stop(self) -> None:
+        self.stopped.set()
+        self.wake.set()
+
+    def ask(self, call: Callable, *values):
+        """Call the channel. Whatever goes wrong there is a ChannelError."""
+        self.check()
+        self.asked_at = time.monotonic()
+        try:
+            return call(*values)
+        except ChannelError:
+            raise
+        except Exception as error:
+            raise ChannelError(_line(error)) from error
+        finally:
+            self.asked_at = None
+
+    def note_trouble(self, about: str, error: Exception) -> None:
+        """Log an error, unless it is the same as at the last look."""
+        self.check()  # Once Retep is closing, errors are to be expected.
+        text = repr(error)
+        if self.troubles.get(about) != text:
+            self.troubles[about] = text
+            log.error("%s failed, and is tried again", about, exc_info=error)
 
 
 class Inbox:
@@ -27,24 +110,331 @@ class Inbox:
         open_channel: Callable[[Path], Channel],
     ):
         """Prepare to read the channel that open_channel makes of a folder."""
-        raise NotImplementedError
+        self._runner = runner
+        self._jobs = jobs
+        self._store = store
+        self._config = config
+        self._open_channel = open_channel
+        self._session: _Session | None = None
+        self._lock = threading.Lock()  # for _session and closing; never held for long
+        self._switching = threading.Lock()  # one use() at a time
+        self._closing = threading.Event()
 
     def start(self) -> None:
         """Begin looking in config.inbox, in the background. Never raises for a bad folder."""
-        raise NotImplementedError
+        if self._config.inbox is not None:
+            self._switch(_Session(self._config.inbox, None))
 
     def close(self) -> None:
         """Stop looking, within 5 seconds even if a file operation hangs."""
-        raise NotImplementedError
+        with self._lock:
+            self._closing.set()
+            session = self._session
+            self._session = None
+        _end(session)
 
     def wake(self) -> None:
         """Look again now."""
-        raise NotImplementedError
+        session = self._session
+        if session is not None:
+            session.wake.set()
 
     def state(self) -> dict:
         """Return {"on": bool, "folder": str | None, "error": str | None}, without waiting."""
-        raise NotImplementedError
+        session = self._session
+        if session is None:
+            return {"on": False, "folder": None, "error": None}
+        error = session.error
+        asked_at = session.asked_at
+        if asked_at is not None and time.monotonic() - asked_at > SLOW_SECONDS:
+            error = f"{session.folder} does not answer."
+        return {"on": True, "folder": str(session.folder), "error": error}
 
     def use(self, folder: Path | None) -> None:
         """Prepare this folder and switch to it, or raise ChannelError. None turns it off."""
-        raise NotImplementedError
+        with self._switching:
+            if folder is None:
+                self._switch(None)
+            else:
+                self._switch(_Session(folder, self._prepared(folder)))
+
+    def _prepared(self, folder: Path) -> Channel:
+        """Open and prepare a channel in a thread of its own, because that may hang."""
+        done = threading.Event()
+        channels = []
+        errors = []
+
+        def work() -> None:
+            try:
+                channel = self._open_channel(folder)
+                channel.prepare()
+                channels.append(channel)
+            except Exception as error:
+                errors.append(error)
+            finally:
+                done.set()
+
+        threading.Thread(target=work, name="retep-inbox-prepare", daemon=True).start()
+        deadline = time.monotonic() + PREPARE_SECONDS
+        while not done.wait(0.1):
+            if self._closing.is_set():
+                raise ChannelError("Retep is closing.")
+            if time.monotonic() >= deadline:
+                raise ChannelError(f"{folder} did not answer within {PREPARE_SECONDS:.0f} seconds.")
+        if errors:
+            raise ChannelError(_line(errors[0])) from errors[0]
+        return channels[0]
+
+    def _switch(self, session: _Session | None) -> None:
+        """Stop looking in the old channel and begin with another one, or with none."""
+        with self._lock:
+            if self._closing.is_set():
+                if session is None:
+                    return
+                raise ChannelError("Retep is closing.")
+            earlier = self._session
+            self._session = session
+            if session is not None:
+                session.thread = threading.Thread(
+                    target=self._loop, args=(session,), name="retep-inbox", daemon=True
+                )
+                session.thread.start()
+        _end(earlier)
+
+    # The background thread
+
+    def _loop(self, session: _Session) -> None:
+        try:
+            while True:
+                session.wake.wait(self._visit(session))
+                session.wake.clear()
+                session.check()
+        except _Stopped:
+            pass
+
+    def _visit(self, session: _Session) -> float:
+        """Look once, and return the seconds until the next look."""
+        try:
+            self._look(session)
+        except ChannelError as error:
+            session.check()
+            if session.error is None:
+                log.warning("the inbox %s cannot be reached: %s", session.folder, error)
+            session.error = _line(error)
+            session.prepared = False
+            delay = RETRY_SECONDS[min(session.failures, len(RETRY_SECONDS) - 1)]
+            session.failures += 1
+            return delay
+        except Exception as error:
+            session.note_trouble("looking at the inbox", error)
+            return LOOK_SECONDS
+        if session.error is not None:
+            log.info("the inbox %s can be reached again", session.folder)
+        session.error = None
+        session.failures = 0
+        return LOOK_SECONDS
+
+    def _look(self, session: _Session) -> None:
+        if not session.prepared:
+            if session.channel is None:
+                session.channel = session.ask(self._open_channel, session.folder)
+            session.ask(session.channel.prepare)
+            session.prepared = True
+            session.projects = None  # The folder may be a new one.
+        failure = self._take_messages(session, session.ask(session.channel.messages))
+        self._publish_projects(session)
+        self._publish_jobs(session)
+        if failure is not None:
+            raise failure
+
+    def _take_messages(
+        self, session: _Session, messages: list[Message]
+    ) -> ChannelError | None:
+        """Do what every message says. One that cannot be dealt with does not stop the others.
+
+        Returns the first failure of the channel, which may concern only one file.
+        """
+        unreadable = {}
+        cancels = []
+        submits = []
+        failure = None
+        for message in messages:
+            try:
+                problem = self._sort(session, message, cancels, submits)
+                if problem is not None:
+                    unreadable[message.name] = session.first_seen.get(
+                        message.name, time.monotonic()
+                    )
+                    if time.monotonic() - unreadable[message.name] >= UNREADABLE_SECONDS:
+                        self._set_aside(session, message, problem)
+                        del unreadable[message.name]
+            except ChannelError as error:
+                failure = failure or error
+            except Exception as error:
+                session.note_trouble(f"handling {message.name!r}", error)
+        session.first_seen = unreadable
+        # Cancels go first, so that a job that arrives together with its cancel never starts.
+        for action, orders in [(self._cancel, cancels), (self._submit, submits)]:
+            for message, order in orders:
+                session.check()
+                try:
+                    action(session, order)
+                    session.ask(session.channel.remove, message)
+                except ChannelError as error:
+                    failure = failure or error
+                except Exception as error:
+                    session.note_trouble(f"handling {message.name!r}", error)
+        return failure
+
+    def _sort(
+        self, session: _Session, message: Message, cancels: list, submits: list
+    ) -> str | None:
+        """Put a message with what it asks for on its list, or return why it makes no sense.
+
+        One that has an ID but makes no sense otherwise is refused at once.
+        """
+        if message.text is None:
+            return message.problem or "It cannot be read."
+        try:
+            order = inboxfile.parse(message.text)
+        except InboxFileError as error:
+            if error.id is None:
+                return _line(error)
+            self._refuse(session, error.id, _line(error))
+            session.ask(session.channel.remove, message)
+            return None
+        if type(order) is Cancel:
+            cancels.append((message, order))
+        else:
+            submits.append((message, order))
+        return None
+
+    def _set_aside(self, session: _Session, message: Message, problem: str) -> None:
+        digest = _digest(message.name)[:8]
+        text = resultfile.render_unreadable(message.name, problem)
+        # Reported first: once the file is away, nothing would bring a missing report back.
+        self._publish(session, f"unreadable-{digest}.md", text)
+        session.ask(session.channel.set_aside, message)
+
+    # What a message asks for
+
+    def _submit(self, session: _Session, order: Submit) -> None:
+        reason = self._jobs.refusal(order.request.submission_id)
+        if reason is None:
+            reason = self._start_job(order.request)
+        if reason is not None:
+            self._refuse(session, order.id, reason)
+
+    def _start_job(self, request: JobRequest) -> str | None:
+        """Submit a job, and return why there is none. Without a reason, there is a job."""
+        try:
+            if self._jobs.submitted(request) is None:
+                self._check_phone_may(request)
+                self._runner.submit(request)
+            return None
+        except SubmissionCancelled:
+            return CANCELLED
+        except DuplicateSubmission as error:
+            return _line(error)
+        except ValueError as error:
+            # A job that failed at once is on record, and its own result says why.
+            if self._jobs.submitted(request) is not None:
+                return None
+            return _line(error)
+
+    def _check_phone_may(self, request: JobRequest) -> None:
+        """Raise ValueError for what no phone job may use. The runner checks the project."""
+        if request.profile not in PHONE_PROFILES:
+            raise ValueError(f"A job from the phone cannot have the profile {request.profile}.")
+        agent = base.get_agent(request.agent or self._config.default_agent)
+        if not agent.confined:
+            raise ValueError(
+                f"{agent.name} can read outside its project, so it takes no jobs from the phone."
+            )
+
+    def _cancel(self, session: _Session, order: Cancel) -> None:
+        own_id = SUBMISSION_PREFIX + order.id
+        reason = self._jobs.refusal(own_id)
+        if reason is None:
+            reason = self._stop_target(order.target)
+            self._jobs.refuse_submission(own_id, reason or USED_BY_CANCEL, time.time())
+        if reason is not None and reason != USED_BY_CANCEL:
+            self._refuse(session, order.id, reason)
+
+    def _stop_target(self, target: str) -> str | None:
+        """Stop the job, or see to it that it never starts. Returns why neither is possible."""
+        unknown = _line(f"There is no job {target} from the phone.")
+        try:
+            job = self._jobs.job(target)
+        except ValueError:
+            job = None
+        # The store also finds a job by the start of its ID.
+        if job is None or job.id != target:
+            if SUBMISSION_ID.fullmatch(target) is None:
+                return unknown
+            job = self._jobs.cancel_submission(SUBMISSION_PREFIX + target, time.time())
+            if job is None:
+                return None
+        if job.origin != ORIGIN:
+            return unknown
+        self._runner.stop(job.id)
+        return None
+
+    def _refuse(self, session: _Session, file_id: str, reason: str) -> None:
+        """Record that this ID makes no job, and publish the first reason."""
+        submission_id = SUBMISSION_PREFIX + file_id
+        self._jobs.refuse_submission(submission_id, reason, time.time())
+        # There is none on record if the ID made a job before, or was cancelled.
+        kept = self._jobs.refusal(submission_id) or reason
+        text = resultfile.render_refusal(file_id, kept)
+        self._publish(session, f"refused-{file_id}.md", text)
+
+    # Results
+
+    def _publish_projects(self, session: _Session) -> None:
+        names = []
+        for project in self._store.projects():
+            if project.missing or project.hidden:
+                continue
+            if self._jobs.permission(project.id)[0]:
+                names.append(project.name)
+        if names != session.projects:
+            session.ask(session.channel.publish_projects, names)
+            session.projects = names
+
+    def _publish_jobs(self, session: _Session) -> None:
+        for job in self._jobs.jobs_from(ORIGIN):
+            session.check()
+            if session.shown.get(job.id) == job:
+                continue
+            try:
+                self._publish(session, f"{job.id}.md", resultfile.render(job))
+                session.shown[job.id] = job
+            except ChannelError:
+                raise
+            except Exception as error:
+                session.note_trouble(f"publishing job {job.id}", error)
+
+    def _publish(self, session: _Session, name: str, text: str) -> None:
+        """Write a result, unless this text was written before: the person may have deleted it."""
+        digest = _digest(text)
+        if self._jobs.published(name) != digest:
+            session.ask(session.channel.publish, name, text)
+            self._jobs.note_published(name, digest)
+
+
+def _end(session: _Session | None) -> None:
+    """Stop a session. Its thread is left behind if it hangs."""
+    if session is not None:
+        session.stop()
+        session.thread.join(CLOSE_SECONDS)
+
+
+def _digest(text: str) -> str:
+    # A file's name can hold bytes that are not text.
+    return hashlib.sha256(text.encode("utf-8", errors="surrogatepass")).hexdigest()
+
+
+def _line(reason: Exception | str) -> str:
+    """Return one line that is fit to show and that the database takes."""
+    return one_line(str(reason).encode("utf-8", errors="replace").decode("utf-8"))
