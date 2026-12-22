@@ -121,6 +121,9 @@ def make_repo(path: Path, commit: bool = True) -> Path:
     git(path, "init", "--quiet", "--initial-branch=main")
     git(path, "config", "user.name", "Test")
     git(path, "config", "user.email", "test@example.com")
+    # After a commit, git may tidy up in the background, and remove a worktree half made by hand.
+    git(path, "config", "maintenance.auto", "false")
+    git(path, "config", "gc.auto", "0")
     if commit:
         (path / "README.md").write_text("# " + path.name + "\n")
         git(path, "add", "README.md")
