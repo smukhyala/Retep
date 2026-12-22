@@ -294,6 +294,8 @@ def _add_extra(config: Config, folder: Path) -> None:
     config.extra = latest.extra
     config.refresh_seconds = latest.refresh_seconds
     config.active_days = latest.active_days
+    config.max_jobs = latest.max_jobs
+    config.default_agent = latest.default_agent
 
 
 def _project_list(store: Store) -> dict:

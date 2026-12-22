@@ -1,7 +1,8 @@
 """Shared fixtures and helpers.
 
-Fixtures are requested by name: `retep_home`, `short_home`, `store`.
-Helpers are plain functions: `from conftest import git, make_repo, make_project, make_context`.
+Fixtures are requested by name: `retep_home`, `short_home`, `store`, `jobs`, `fake_agent`.
+Helpers are plain functions: `from conftest import git, make_repo, make_project, make_job,
+make_context`. What the fake agent can do is described in fake_agent.py.
 """
 
 import shutil
@@ -11,12 +12,15 @@ import time
 from pathlib import Path
 
 import pytest
+from fake_agent import FakeAgent
 
 from retep import paths
+from retep.agents import base as agents_base
 from retep.collectors import base as collectors_base
 from retep.collectors.base import Context
 from retep.config import Config
-from retep.models import Checkout, Project
+from retep.jobstore import JobStore
+from retep.models import Checkout, Job, Project
 from retep.reasoner import base as reasoner_base
 from retep.store import Store
 
@@ -46,7 +50,8 @@ def isolated_machine(tmp_path_factory, monkeypatch):
 
 @pytest.fixture(autouse=True)
 def isolated_registries(monkeypatch):
-    """Undo any collector or reasoner that a test registers."""
+    """Undo any collector, reasoner or agent that a test registers."""
+    monkeypatch.setattr(agents_base, "_agents", dict(agents_base._agents))
     monkeypatch.setattr(collectors_base, "_collectors", dict(collectors_base._collectors))
     monkeypatch.setattr(reasoner_base, "_reasoners", dict(reasoner_base._reasoners))
 
@@ -72,6 +77,23 @@ def store(retep_home):
     opened = Store(paths.db_path())
     yield opened
     opened.close()
+
+
+@pytest.fixture
+def jobs(retep_home):
+    """An empty job store, on the same database as `store`."""
+    opened = JobStore(paths.db_path())
+    yield opened
+    opened.close()
+
+
+@pytest.fixture
+def fake_agent(isolated_registries, tmp_path_factory):
+    """A registered agent named "fake". Whatever it started is ended after the test."""
+    agent = FakeAgent(tmp_path_factory.mktemp("fake-agent"))
+    agents_base.register(agent)
+    yield agent
+    agent.kill_all()
 
 
 def git(path: Path, *args: str) -> str:
@@ -113,6 +135,24 @@ def make_project(
         checkouts=checkouts,
         missing=False,
     )
+
+
+def make_job(job_id: str = "7f3a01", **fields) -> Job:
+    """Build a Job record. By default it is an edit job of project "app", queued now."""
+    values = {
+        "id": job_id,
+        "project_id": "project-1",
+        "project_name": "app",
+        "prompt": "Fix the tests",
+        "agent": "fake",
+        "profile": "edit",
+        "origin": "cli",
+        "machine": "local",
+        "state": "queued",
+        "created_at": time.time(),
+    }
+    values.update(fields)
+    return Job(**values)
 
 
 def make_context(

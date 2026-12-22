@@ -75,3 +75,43 @@ def db_path() -> Path:
 def socket_path() -> Path:
     """Return the daemon socket's location."""
     return home() / "retep.sock"
+
+
+def job_folder(job_id: str) -> Path:
+    """Return a job's folder, creating it. job_id is the whole ID.
+
+    It holds prompt.md, report.json, diff.patch and the attempts.
+    """
+    return _private_folder("jobs", job_id)
+
+
+def attempt_folder(job_id: str, number: int) -> Path:
+    """Return the folder of one attempt, creating it.
+
+    It holds launch.json, prompt.txt, schema.json, process.json, setup.log, output.jsonl,
+    errors.log, events.jsonl and result.json.
+    """
+    return _private_folder("jobs", job_id, "attempts", str(number))
+
+
+def temporary_folder(job_id: str) -> Path:
+    """Return a job's private temporary folder, creating it."""
+    return _private_folder("tmp", job_id)
+
+
+def worktree_folder(job_id: str) -> Path:
+    """Return the folder for a job's worktree, creating it empty, which git accepts."""
+    return _private_folder("worktrees", job_id)
+
+
+def _private_folder(*names: str) -> Path:
+    """Create a folder below home(), and each one above it, with mode 0700."""
+    for name in names:
+        if name in ("", ".", "..") or "/" in name:
+            raise ValueError(f'"{name}" is not a folder name.')
+    folder = home()
+    for name in names:
+        folder = folder / name
+        folder.mkdir(mode=0o700, exist_ok=True)
+        folder.chmod(0o700)
+    return folder

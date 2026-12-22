@@ -23,6 +23,8 @@ class Config:
     refresh_seconds: int = 300
     active_days: int = 14
     extra: list[Path] = field(default_factory=list)
+    max_jobs: int = 2
+    default_agent: str = "codex"
 
 
 def suggested() -> Config:
@@ -46,6 +48,8 @@ def load() -> Config | None:
         )
         config.refresh_seconds = _to_number(data, "refresh_seconds", config.refresh_seconds)
         config.active_days = _to_number(data, "active_days", config.active_days)
+        config.max_jobs = _to_number(data, "max_jobs", config.max_jobs)
+        config.default_agent = _to_name(data, "default_agent", config.default_agent)
     except FileNotFoundError:
         return None
     except (OSError, ValueError) as error:
@@ -61,6 +65,8 @@ def save(config: Config) -> None:
         "extra": _to_strings(config.extra),
         "refresh_seconds": config.refresh_seconds,
         "active_days": config.active_days,
+        "max_jobs": config.max_jobs,
+        "default_agent": config.default_agent,
     }
     target = paths.home() / file().name
     temporary = target.with_suffix(".toml.new")
@@ -91,6 +97,13 @@ def _to_number(data: dict, name: str, default: int) -> int:
     value = data.get(name, default)
     if type(value) is not int or value <= 0:
         raise ValueError(f"{name} must be a whole number above zero")
+    return value
+
+
+def _to_name(data: dict, name: str, default: str) -> str:
+    value = data.get(name, default)
+    if type(value) is not str or not value:
+        raise ValueError(f"{name} must be a name")
     return value
 
 

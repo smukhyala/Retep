@@ -28,6 +28,11 @@ def run_git(path: Path, args: list[str], timeout: float = 10) -> str:
     return result.stdout
 
 
+def run_git_write(git_dir: Path, work_tree: Path, args: list[str]) -> str:
+    """Run a git command that writes, with this git data and folder whatever .git says."""
+    raise NotImplementedError
+
+
 def ignored(path: Path, names: list[str], timeout: float = 10) -> set[str]:
     """Return which of names, relative to the checkout at path, its repository ignores."""
     lines = []

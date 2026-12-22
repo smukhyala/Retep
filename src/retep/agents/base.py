@@ -1,0 +1,103 @@
+"""What an agent is, the registry of them, and what every agent is told and given."""
+
+from abc import ABC, abstractmethod
+from dataclasses import dataclass
+from pathlib import Path
+
+from retep.models import PROFILES, Project, Report
+
+# The JSON an agent must end with: the fields of models.Report.
+REPORT_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "outcome": {"type": "string", "enum": ["done", "blocked", "needs_approval"]},
+        "summary": {"type": "string"},
+        "requested_profile": {"type": ["string", "null"], "enum": [*PROFILES, None]},
+        "reason": {"type": ["string", "null"]},
+    },
+    "required": ["outcome", "summary", "requested_profile", "reason"],
+    "additionalProperties": False,
+}
+
+
+@dataclass
+class Launch:
+    """A program to start. environment is all of it: nothing is inherited."""
+
+    command: list[str]
+    environment: dict[str, str]
+
+
+@dataclass
+class LaunchRequest:
+    """What one attempt may use."""
+
+    workspace: Path  # the folder the agent works in
+    temporary: Path  # the job's private temporary folder
+    common_dir: Path | None  # the project's git data, readable; None without a repository
+    profile: str  # one of PROFILES
+    schema: Path  # a file holding REPORT_SCHEMA
+    session_id: str | None  # the vendor session to continue, or None for a new one
+    denied: list[Path]  # files in the workspace that must not be readable
+
+
+@dataclass
+class ParsedEvent:
+    """One event in an agent's output. See models.JobEvent for the kinds and their data."""
+
+    kind: str
+    text: str
+    data: dict
+
+
+class Agent(ABC):
+    """Turns a job into a vendor's command, and the vendor's output into Retep's words."""
+
+    name: str
+
+    @abstractmethod
+    def available(self) -> str | None:
+        """Return None, or one line saying what is missing."""
+
+    @abstractmethod
+    def launch(self, request: LaunchRequest) -> Launch:
+        """Return the command for one attempt. Its prompt arrives on stdin."""
+
+    @abstractmethod
+    def read_line(self, line: str) -> list[ParsedEvent]:
+        """Return the events in one line of output. A line that makes no sense has none."""
+
+    @abstractmethod
+    def session_id(self, line: str) -> str | None:
+        """Return the vendor's session ID if this line of output gives it."""
+
+    @abstractmethod
+    def report(self, output: Path) -> Report | None:
+        """Return the final report in a whole output file, or None without a valid one."""
+
+
+def build_prompt(task: str, project: Project, documents: list[str]) -> str:
+    """Return the task with the rules for working alone. documents are names of files."""
+    raise NotImplementedError
+
+
+def base_environment() -> dict[str, str]:
+    """Return the few harmless variables of this process that an agent may have."""
+    raise NotImplementedError
+
+
+_agents: dict[str, Agent] = {}
+
+
+def register(agent: Agent) -> None:
+    """Add an agent instance. Names must be unique."""
+    if agent.name in _agents:
+        raise ValueError(f"An agent named {agent.name} is already registered.")
+    _agents[agent.name] = agent
+
+
+def get_agent(name: str) -> Agent:
+    """Return a registered agent."""
+    if name not in _agents:
+        raise ValueError(f"There is no agent named {name}.")
+    return _agents[name]

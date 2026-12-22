@@ -278,6 +278,8 @@ def test_folder_renamed_only_by_letter_case_keeps_its_id(store, tmp_path, kind):
         pytest.skip("this disk tells letter case apart")
     other = tmp_path / "group" / "other"
     other.mkdir()
+    if kind == "git":
+        (old / ".git").mkdir()
     ids = {}
     for project in store.sync_projects([found(str(old), kind), found(str(other), kind)]):
         ids[project.name] = project.id
@@ -470,3 +472,113 @@ def test_path_does_not_give_away_an_id_that_a_key_still_matches(store, folding):
         after[project.path] = project.id
     assert sorted(after) == [place, moved]
     assert after[moved] == before.id
+
+
+REMOTE = "git@example.com:me/app.git"
+
+
+def moved_key(project: FoundProject, key: str) -> FoundProject:
+    return replace(project, local_key=key)
+
+
+@pytest.mark.parametrize(
+    "old_remote, new_remote, is_kept",
+    [
+        (REMOTE, REMOTE, True),
+        (REMOTE, "git@example.com:me/other.git", False),
+        (REMOTE, None, False),
+        (None, REMOTE, False),
+        (None, None, False),
+    ],
+)
+def test_other_repository_at_a_path_gets_the_id_only_with_the_same_remote(
+    store, old_remote, new_remote, is_kept
+):
+    old = moved_key(found("/p/app", remote=old_remote), "/g/one.git")
+    new = moved_key(found("/p/app", remote=new_remote), "/g/two.git")
+    before = store.sync_projects([old])[0]
+    after = store.sync_projects([new])[0]
+    assert (after.id == before.id) is is_kept
+    assert len(store.projects()) == 2 - is_kept
+
+
+def test_folder_that_loses_its_repository_becomes_a_new_project(store):
+    before = store.sync_projects([found("/p/app", remote=REMOTE)])[0]
+    after = store.sync_projects([found("/p/app", kind="folder")])[0]
+    assert after.id != before.id
+    result = {}
+    for project in store.projects():
+        result[project.id] = project.missing
+    assert result == {before.id: True, after.id: False}
+
+
+def test_path_match_prefers_the_present_project(store):
+    gone = moved_key(found("/p/app", remote=REMOTE), "/g/one.git")
+    older = store.sync_projects([gone])[0]
+    elsewhere = moved_key(found("/p/other", remote=REMOTE), "/g/two.git")
+    younger = store.sync_projects([elsewhere])[0]
+    present = moved_key(found("/p/app", remote=REMOTE), "/g/two.git")
+    assert store.sync_projects([present])[0].id == younger.id
+
+    after = store.sync_projects([moved_key(present, "/g/three.git")])
+
+    assert after[0].id == younger.id
+    result = {}
+    for project in store.projects():
+        result[project.id] = project.missing
+    assert result == {older.id: True, younger.id: False}
+
+
+@pytest.mark.parametrize("kind", ["folder", "git"])
+@pytest.mark.parametrize("is_recased", [False, True])
+def test_project_whose_place_is_taken_stays_missing_and_can_be_relinked(
+    store, folding, kind, is_recased
+):
+    app = make_repo(folding / "app")
+    old = folding / "Zeta"
+    if kind == "git":
+        make_repo(old)
+    else:
+        old.mkdir()
+        (old / "README.md").write_text("x")
+    scan_and_sync(store, folding)
+    ids = {}
+    for project in store.projects():
+        ids[project.name] = project.id
+    old.rename(folding.parent / "away")
+    place = folding / "Zeta"
+    if is_recased:
+        place = folding / "zeta"
+    git(app, "worktree", "add", "--quiet", "-b", "side", str(place))
+
+    for _ in range(2):
+        scan_and_sync(store, folding)
+        assert states(store) == {ids["Zeta"]: ("Zeta", True), ids["app"]: ("app", False)}
+
+    back = (folding.parent / "away").rename(folding / "back")
+    scan_and_sync(store, folding)
+    assert store.relink("Zeta", back).id == ids["Zeta"]
+
+
+def test_renamed_bare_repository_keeps_its_id_beside_a_missing_project(store, tmp_path):
+    root = tmp_path.resolve() / "projects"
+    seed = make_repo(tmp_path / "seed")
+    make_repo(root / "alpha")
+    bare = root / "bare.git"
+    git(seed, "clone", "--quiet", "--bare", str(seed), str(bare))
+    git(bare, "worktree", "add", "--quiet", "-b", "beta", str(root / "beta"))
+    ids = {}
+    for project in scan_and_sync(store, root):
+        ids[project.name] = project.id
+    (root / "alpha").rename(tmp_path / "away")
+    git(bare, "worktree", "add", "--quiet", "-b", "alpha", str(root / "alpha"))
+    scan_and_sync(store, root)
+    renamed = bare.rename(root / "repo.git")
+    git(renamed, "worktree", "repair", str(root / "alpha"), str(root / "beta"))
+
+    scan_and_sync(store, root)
+
+    result = {}
+    for project in store.projects():
+        result[project.id] = project.missing
+    assert result == {ids["alpha"]: True, ids["beta"]: False}
