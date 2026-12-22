@@ -4,7 +4,7 @@ A local layer that discovers the state of my projects, helps me decide what to w
 
 Retep connects agents rather than being one. Projects, job history and remote access stay with Retep when an agent or model is swapped out.
 
-**Status:** `retep status` works on real projects: 29 repositories, one with about 295 worktrees, refresh in under 10 seconds. Background jobs with Codex work from the terminal, tested end to end with a stand-in for Codex. Claude Code and phone access come later.
+**Status:** `retep status` works on real projects: 29 repositories, one with about 295 worktrees, refresh in under 10 seconds. Background jobs with Codex work from the terminal. They are tested end to end with a stand-in for Codex, and with the real one on throwaway projects. Claude Code and phone access come later.
 
 ## Setup
 
