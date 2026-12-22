@@ -15,6 +15,8 @@ def test_config_round_trip(retep_home):
         refresh_seconds=60,
         active_days=7,
         extra=[Path("/b/one")],
+        max_jobs=5,
+        default_agent="other",
     )
     config.save(saved)
     assert config.load() == saved
@@ -34,6 +36,10 @@ def test_missing_settings_use_defaults(retep_home):
         "extra = [5]",
         'refresh_seconds = "x"',
         "active_days = 0",
+        "max_jobs = 0",
+        "max_jobs = true",
+        "default_agent = 5",
+        'default_agent = ""',
     ],
 )
 def test_unusable_file_is_named_in_one_error(retep_home, text):
@@ -59,3 +65,8 @@ def test_suggested_folders():
     assert suggestion.roots == [home / "projects", home / "Claude" / "Projects"]
     assert suggestion.exclude == [home / "projects" / "old"]
     assert suggestion.extra == []
+
+
+def test_job_settings_have_defaults():
+    settings = Config(roots=[], exclude=[])
+    assert (settings.max_jobs, settings.default_agent) == (2, "codex")

@@ -3,7 +3,7 @@ import time
 import pytest
 from conftest import git, make_repo
 
-from retep.gitio import GitError, ignored, run_git
+from retep.gitio import GitError, ignored, run_git, run_git_write
 
 
 def fake_git(tmp_path, monkeypatch, script):
@@ -95,3 +95,57 @@ def test_ignored_does_not_ask_an_outer_repository(tmp_path):
     (outer / "plain" / "x").mkdir(parents=True)
     with pytest.raises(GitError, match="not a git repository"):
         ignored(outer / "plain", ["x"])
+
+
+def test_write_uses_the_given_repository_whatever_the_folder_says(tmp_path):
+    repo = make_repo(tmp_path / "app")
+    other = make_repo(tmp_path / "other")
+    (other / "new.txt").write_text("x\n")
+    run_git_write(repo / ".git", other, ["add", "new.txt"])
+    assert git(repo, "ls-files") == "README.md\nnew.txt"
+    assert git(other, "ls-files") == "README.md"
+
+
+def test_write_failure_raises_git_error(tmp_path):
+    repo = make_repo(tmp_path / "app")
+    with pytest.raises(GitError, match="git add failed"):
+        run_git_write(repo / ".git", repo, ["add", "gone.txt"])
+
+
+@pytest.mark.parametrize("name", ["evil", "a=b.c", ""])
+def test_write_switches_configured_hooks_off_by_name(tmp_path, monkeypatch, name):
+    repo = make_repo(tmp_path / "app")
+    marker = tmp_path / "ran"
+    # Git 2.54 has no switch by event.
+    monkeypatch.setattr("retep.gitio.HOOK_EVENTS", [])
+    git(repo, "config", "hook.jobs", "1")
+    git(repo, "config", f"hook.{name}.command", f"touch '{marker}'; true")
+    git(repo, "config", f"hook.{name}.event", "reference-transaction")
+    run_git_write(repo / ".git", repo, ["update-ref", "refs/heads/one", "HEAD"])
+    assert not marker.exists()
+    git(repo, "update-ref", "refs/heads/two", "HEAD")
+    assert marker.exists()
+
+
+def test_git_that_takes_too_long_can_remove_its_lock(tmp_path, monkeypatch):
+    lock = tmp_path / "index.lock"
+    script = f"touch '{lock}'; trap \"rm '{lock}'; exit 1\" TERM; sleep 30 & wait"
+    fake_git(tmp_path, monkeypatch, script)
+    with pytest.raises(GitError, match="timed out"):
+        run_git(tmp_path, ["log"], timeout=1)
+    assert not lock.exists()
+
+
+def test_git_that_ignores_the_request_is_killed(tmp_path, monkeypatch):
+    monkeypatch.setattr("retep.gitio.END_SECONDS", 0.3)
+    fake_git(tmp_path, monkeypatch, "trap '' TERM; sleep 30")
+    started = time.monotonic()
+    with pytest.raises(GitError, match="timed out"):
+        run_git(tmp_path, ["log"], timeout=0.5)
+    assert time.monotonic() - started < 10
+
+
+def test_git_has_its_own_process_group(tmp_path, monkeypatch):
+    fake_git(tmp_path, monkeypatch, "ps -o pgid= -p $$; echo $$")
+    group, own = run_git(tmp_path, ["log"]).split()
+    assert group == own

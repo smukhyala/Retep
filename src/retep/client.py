@@ -11,6 +11,10 @@ class DaemonUnavailable(Exception):
     """The daemon is not running or does not answer."""
 
 
+class NoAnswer(DaemonUnavailable):
+    """The daemon got the request, or may have, but no answer came. It may have done the work."""
+
+
 class RequestFailed(Exception):
     """The daemon answered with an error. The message is its "detail" line."""
 
@@ -32,8 +36,10 @@ class Client:
         with httpx.Client(transport=transport, base_url="http://retep") as connection:
             try:
                 response = connection.request(method, path, json=body, timeout=timeout)
+            except (httpx.ConnectError, httpx.ConnectTimeout) as error:
+                raise DaemonUnavailable("The Retep daemon is not running.") from error
             except httpx.TransportError as error:
-                raise DaemonUnavailable("The Retep daemon does not answer.") from error
+                raise NoAnswer("The Retep daemon did not answer.") from error
         return _read(response)
 
 

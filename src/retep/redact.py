@@ -30,11 +30,15 @@ KEY_PATTERNS = [
     re.compile(r"\b(?:AKIA|ASIA)[A-Z0-9]{16}"),
     re.compile(r"\bAIza[\w-]{35}"),
     re.compile(r"\bxox[a-z]-[\w-]{10,}"),
-    re.compile(r"\beyJ[\w-]{10,}\.[\w-]+\.[\w-]+"),
 ]
 
 # The first group is kept, so the reader can see what was masked.
 LABELLED_PATTERNS = [
+    # A JSON web token. Only the start of a run of these characters is tried, and only if two
+    # more parts follow, because trying each "eyJ" in a long run would take quadratic time.
+    re.compile(
+        r"(?<![\w-])(?=[\w-]+\.[\w-]+\.[\w-])([\w-]*?)\beyJ[\w-]{10,}\.[\w-]+\.[\w-]+"
+    ),
     re.compile(r"(\bbearer\s+)[\w.~+/=-]{16,}", re.I),
     re.compile(r"(\bauthorization[\"']?\s*[:=]\s*[\"']?basic\s+)[\w+/=-]+", re.I),
     # Up to the last "@", because a password may contain one.

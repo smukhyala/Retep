@@ -6,8 +6,10 @@ import sys
 import psutil
 from conftest import make_context, make_project
 
+from retep import paths
 from retep.collectors import processes
 from retep.config import Config
+from retep.models import Checkout
 
 
 class FakeProcess:
@@ -36,8 +38,13 @@ class FakeProcess:
     def cmdline(self):
         return self._command
 
-    def children(self):
-        return self._children
+    def children(self, recursive=False):
+        found = []
+        for child in self._children:
+            found.append(child)
+            if recursive:
+                found.extend(child.children(recursive=True))
+        return found
 
 
 def collect_from(monkeypatch, fakes, projects, now):
@@ -49,6 +56,13 @@ def names_of(facts):
     result = []
     for fact in facts:
         result.append(fact.value["name"])
+    return result
+
+
+def pids_of(facts):
+    result = []
+    for fact in facts:
+        result.append(fact.value["pid"])
     return result
 
 
@@ -203,3 +217,58 @@ def test_a_real_retep_script_is_recognised(tmp_path, monkeypatch):
         child.wait()
         child.stdout.close()
     assert facts == []
+
+
+def test_job_processes_are_not_listed_twice(tmp_path, monkeypatch):
+    # A folder project's job runs in the project itself, under a supervisor that
+    # is no longer a child of the daemon once the daemon has restarted.
+    # The command is the one start_supervisor in retep.processes runs.
+    command = ["/x/python3", "-P", "-m", "retep.supervisor", "/r/jobs/7f3a01/attempts/1"]
+    build = FakeProcess(23, "node", 0.0, tmp_path)
+    agent = FakeProcess(22, "codex", 0.0, tmp_path, children=[build])
+    supervisor = FakeProcess(21, "Python", 0.0, tmp_path, command=command, children=[agent])
+    own = FakeProcess(24, "codex", 0.0, tmp_path)
+    fakes = [build, agent, supervisor, own]
+
+    facts = collect_from(monkeypatch, fakes, [make_project(tmp_path)], 1000.0)
+
+    assert pids_of(facts) == [24]
+
+
+def test_processes_in_a_job_worktree_are_not_listed(tmp_path, monkeypatch):
+    # RETEP_HOME may be reached through a link; the system names the real folder.
+    real = tmp_path / "real"
+    real.mkdir()
+    link = tmp_path / "link"
+    link.symlink_to(real)
+    monkeypatch.setenv("RETEP_HOME", str(link))
+    worktree = paths.true_path(real) / "worktrees" / "7f3a01"
+    project_folder = tmp_path / "app"
+    checkouts = [
+        Checkout(path=project_folder, is_main=True, last_active=0.0),
+        Checkout(path=worktree, is_main=False, last_active=0.0),
+    ]
+    project = make_project(project_folder, checkouts=checkouts)
+    fakes = [
+        FakeProcess(11, "node", 0.0, worktree / "web"),
+        FakeProcess(12, "node", 0.0, project_folder),
+    ]
+
+    facts = collect_from(monkeypatch, fakes, [project], 1000.0)
+
+    assert pids_of(facts) == [12]
+
+
+def test_only_the_interpreter_running_the_supervisor_marks_a_job(tmp_path, monkeypatch):
+    plain = ["/x/python3", "-m", "retep.supervisor", "/r/attempts/1"]
+    script = ["/x/python3", "train.py", "-m", "retep.supervisor"]
+    other = ["/x/python3", "-P", "-m", "http.server"]
+    fakes = [
+        FakeProcess(31, "python3.13", 0.0, tmp_path, command=plain),
+        FakeProcess(32, "python3.13", 0.0, tmp_path, command=script),
+        FakeProcess(33, "python3.13", 0.0, tmp_path, command=other),
+    ]
+
+    facts = collect_from(monkeypatch, fakes, [make_project(tmp_path)], 1000.0)
+
+    assert pids_of(facts) == [32, 33]

@@ -377,6 +377,18 @@ class _Search:
             return True
         return not self.extra.isdisjoint(repository.worktrees)
 
+    def named_repositories(self) -> set[Path]:
+        """Return the places of bare repositories that are projects through their worktrees.
+
+        The user may add such a place by name before one of its worktrees is found. It is
+        not a folder project too.
+        """
+        result = set()
+        for common, repository in self.kept_repositories().items():
+            if repository.main is None:
+                result.add(repository.location(common))
+        return result
+
     def kept_repositories(self) -> dict[Path, _Repository]:
         """Return the repositories that may be projects, including downloads."""
         kept = {}
@@ -467,7 +479,7 @@ class _Search:
             projects.append(
                 FoundProject(str(common), "git", path, _remote_hint(common), checkouts)
             )
-        for folder in self.folders:
+        for folder in self.folders - self.named_repositories():
             checkout = Checkout(folder, True, _folder_activity(folder))
             projects.append(FoundProject(str(folder), "folder", folder, None, [checkout]))
         projects.sort(key=lambda project: project.path)

@@ -1,6 +1,8 @@
 import stat
 from pathlib import Path
 
+import pytest
+
 from retep import paths
 
 
@@ -48,3 +50,48 @@ def test_true_path_uses_the_spelling_on_disk(tmp_path):
         assert paths.true_path(base / "caf\u00e9" / "app") == real
     finally:
         real.chmod(0o700)
+
+
+def test_job_folders_are_private(retep_home):
+    folders = [
+        paths.job_folder("7f3a01"),
+        paths.attempt_folder("7f3a01", 2),
+        paths.temporary_folder("7f3a01"),
+        paths.worktree_folder("7f3a01"),
+    ]
+    assert folders == [
+        retep_home / "jobs" / "7f3a01",
+        retep_home / "jobs" / "7f3a01" / "attempts" / "2",
+        retep_home / "tmp" / "7f3a01",
+        retep_home / "worktrees" / "7f3a01",
+    ]
+    for folder in folders:
+        while folder != retep_home:
+            assert stat.S_IMODE(folder.stat().st_mode) == 0o700
+            folder = folder.parent
+    # Asking again keeps what is inside.
+    (folders[1] / "launch.json").write_text("{}")
+    paths.attempt_folder("7f3a01", 2)
+    assert (folders[1] / "launch.json").read_text() == "{}"
+
+
+@pytest.mark.parametrize("job_id", ["", ".", "..", "../x", "a/b", "/etc"])
+def test_job_id_cannot_name_another_place(retep_home, job_id):
+    with pytest.raises(ValueError):
+        paths.job_folder(job_id)
+    assert not (retep_home / "jobs").exists()
+
+
+def test_a_link_in_the_place_of_a_job_folder_is_refused(retep_home, tmp_path):
+    target = tmp_path / "other"
+    target.mkdir(mode=0o755)
+    (retep_home / "tmp").mkdir()
+    (retep_home / "tmp" / "7f3a01").symlink_to(target)
+    with pytest.raises(RuntimeError, match="is a link"):
+        paths.temporary_folder("7f3a01")
+    assert target.stat().st_mode & 0o777 == 0o755
+
+
+def test_the_folder_of_all_worktrees_may_be_a_link(retep_home, tmp_path):
+    (retep_home / "worktrees").symlink_to(tmp_path)
+    assert paths.worktree_folder("7f3a01").resolve() == (tmp_path / "7f3a01").resolve()

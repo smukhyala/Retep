@@ -107,7 +107,9 @@ def prompt(*lines):
 
 
 def test_shell_and_prompt_use_the_same_commands(monkeypatch):
-    assert set(commands.COMMANDS) == {"init", "status", "projects", "doctor", "daemon"}
+    plan_1 = {"init", "status", "projects", "doctor", "daemon"}
+    plan_2 = {"run", "jobs", "logs", "stop", "resume", "approve"}
+    assert set(commands.COMMANDS) == plan_1 | plan_2
     calls = []
 
     def record(args, as_json):
@@ -119,7 +121,7 @@ def test_shell_and_prompt_use_the_same_commands(monkeypatch):
     for name in commands.COMMANDS:
         assert shell(name, "x", "--flag", "--json").exit_code == 0
         assert prompt(f"/{name} x --flag --json") == 0
-    assert calls == [(["x", "--flag"], True)] * 10
+    assert calls == [(["x", "--flag"], True)] * 2 * len(commands.COMMANDS)
     help_text = shell("--help").output
     for name in commands.COMMANDS:
         assert name in help_text

@@ -18,6 +18,9 @@ FUTURE_SECONDS = 300  # clocks may differ a little; further ahead, a time is wro
 STALE_SECONDS = 900
 # Invisible, but emoji and some scripts are written wrongly without them.
 JOINERS = "\u200c\u200d"
+# How much of a job's task or reason a one-line listing shows.
+TASK_LENGTH = 60
+REASON_LENGTH = 200
 
 
 def render_status(view: dict, now: float) -> RenderableType:
@@ -27,13 +30,7 @@ def render_status(view: dict, now: float) -> RenderableType:
     for error in view["errors"]:
         failed.add((error["collector"], error["project_id"]))
     parts = [Text(_header(view, now), style="bold")]
-    if view["running"]:
-        rows = []
-        for fact, count in _running_groups(view["running"]):
-            stale = now - fact["observed_at"] > STALE_SECONDS
-            stale = stale or (fact["collector"], None) in failed
-            rows.append(_running_row(fact, count, names, stale, now))
-        _add_section(parts, "RUNNING", _grid(rows))
+    _add_jobs_and_processes(parts, view, failed, now)
     if view["active"]:
         rows = []
         for project in view["active"]:
@@ -85,6 +82,75 @@ def clean(value: object) -> str:
     return "".join(kept)
 
 
+def first_line(value: str, length: int = TASK_LENGTH) -> str:
+    """Return the first line of a text that has one, cleaned and cut to length."""
+    text = clean(str(value).strip().split("\n")[0]).strip()
+    if len(text) > length:
+        text = text[: length - 1] + "…"
+    return text
+
+
+def state_name(state: str) -> str:
+    """Spell a job state or report outcome for reading."""
+    return clean(state).replace("_", " ")
+
+
+def _add_jobs_and_processes(parts: list, view: dict, failed: set, now: float) -> None:
+    """Add NEEDS YOU, then RUNNING with its jobs ahead of other processes."""
+    names = view["project_names"]
+    needs_you = []
+    running = []
+    for job in view.get("jobs", []):
+        name = clean(names.get(job["project_id"], job["project_name"]))
+        label = "job " + clean(job["id"])
+        if job["state"] == "needs_approval":
+            needs_you.append((label, name, _request(job)))
+        elif job["state"] == "interrupted":
+            needs_you.append((label, name, "interrupted · " + first_line(job["prompt"])))
+        else:
+            attempt = view.get("job_attempts", {}).get(job["id"])
+            running.append((label, name, _job_progress(job, attempt, now)))
+    if needs_you:
+        _add_section(parts, "NEEDS YOU", _grid(needs_you))
+        parts.append(Text("  What to do: retep jobs <id>", style="dim"))
+    has_jobs = bool(running)
+    for fact, count in _running_groups(view["running"]):
+        stale = now - fact["observed_at"] > STALE_SECONDS
+        stale = stale or (fact["collector"], None) in failed
+        row = _running_row(fact, count, names, stale, now)
+        if has_jobs:
+            row = ("", *row)
+        running.append(row)
+    if running:
+        _add_section(parts, "RUNNING", _grid(running))
+
+
+def _request(job: dict) -> str:
+    """Say what a job that needs approval is asking for."""
+    report = job["report"]
+    if report is None:
+        return "needs approval"
+    reason = first_line(report["reason"] or report["summary"], REASON_LENGTH)
+    profile = report["requested_profile"]
+    if profile is None:
+        return "needs you: " + reason
+    if profile == "edit+network":
+        return "wants network access: " + reason
+    return f"wants the {clean(profile)} profile: {reason}"
+
+
+def _job_progress(job: dict, attempt: dict | None, now: float) -> str:
+    """Describe a running or queued job: its agent, how long or that it waits, its task."""
+    agent = job["agent"]
+    parts = []
+    if attempt is not None and job["state"] == "running":
+        agent = attempt["agent"]
+        parts.append(_duration(attempt["started_at"], now))
+    else:
+        parts.append(state_name(job["state"]))
+    return " · ".join([clean(agent), *parts, first_line(job["prompt"])])
+
+
 def _relink_lines(view: dict) -> list[str]:
     """Offer to reconnect projects that may have moved."""
     lines = []
@@ -110,7 +176,7 @@ def _stale_notes(
         if refreshed_at is not None and refreshed_at - fact["observed_at"] > STALE_SECONDS:
             stale = True
         if stale:
-            notes[collector] = f" (as of {_age(fact['observed_at'], now)})"
+            notes[collector] = f" (as of {age(fact['observed_at'], now)})"
     return notes
 
 
@@ -119,7 +185,7 @@ def _header(view: dict, now: float) -> str:
     if refreshed_at is None:
         state = "no facts yet, the first refresh has not finished"
     else:
-        state = "facts from " + _age(refreshed_at, now)
+        state = "facts from " + age(refreshed_at, now)
     if view["refreshing"]:
         state = state + " · refreshing"
     local = time.localtime(now)
@@ -127,7 +193,7 @@ def _header(view: dict, now: float) -> str:
     return f"Retep · {local.tm_mday} {clock} · {state}"
 
 
-def _age(at: float, now: float) -> str:
+def age(at: float, now: float) -> str:
     """Say how long ago a time was; after two weeks, or for a future time, give the date."""
     seconds = now - at
     if seconds < -FUTURE_SECONDS:
@@ -186,14 +252,18 @@ def _add_names(parts: list, title: str, names: list[str]) -> None:
     parts.append(line)
 
 
-def _grid(rows: list[tuple[str, str]]) -> Table:
-    """Two indented columns: a name, then its details."""
+def _grid(rows: list[tuple[str, ...]]) -> Table:
+    """Indented columns: one or more names, then the details. Rows have equal length."""
     grid = Table.grid(padding=(0, 2))
     grid.add_column()
-    grid.add_column(overflow="fold")
-    grid.add_column(overflow="fold")
-    for name, details in rows:
-        grid.add_row(Text(""), Text(name, style="cyan"), Text(details))
+    for _ in rows[0]:
+        grid.add_column(overflow="fold")
+    for row in rows:
+        cells = [Text("")]
+        for name in row[:-1]:
+            cells.append(Text(name, style="cyan"))
+        cells.append(Text(row[-1]))
+        grid.add_row(*cells)
     return grid
 
 
@@ -229,7 +299,7 @@ def _running_row(
     # It is only known to have run until it was last seen.
     details = f"{label} · {_duration(value['started_at'], fact['observed_at'])}"
     if stale:
-        details = f"{details} (as of {_age(fact['observed_at'], now)})"
+        details = f"{details} (as of {age(fact['observed_at'], now)})"
     return _project_name(fact["project_id"], names), details
 
 
@@ -271,7 +341,7 @@ def _project_lines(project: dict, notes: dict[str, str], now: float) -> list[str
     if head is not None:
         summary.extend(_head_parts(head))
     if commit is not None:
-        summary.append("last commit " + _age(commit["at"], now))
+        summary.append("last commit " + age(commit["at"], now))
     # The main folder is not counted as a worktree, and "clean" speaks only for it.
     if head is not None and head["worktrees"] > 0:
         worktrees = f"{_count(head['worktrees'], 'worktree')}, {head['active_worktrees']} active"
@@ -281,7 +351,7 @@ def _project_lines(project: dict, notes: dict[str, str], now: float) -> list[str
             worktrees = f"{worktrees}, {unknown_worktrees} could not be checked"
         summary.append(worktrees)
     if not summary:
-        summary.append("last activity " + _age(project["last_active"], now))
+        summary.append("last activity " + age(project["last_active"], now))
 
     docs_note = notes.get("docs", "")
     files_note = notes.get("files", "")
@@ -292,11 +362,11 @@ def _project_lines(project: dict, notes: dict[str, str], now: float) -> list[str
     if task is not None:
         lines.append(f'next in {clean(task["file"])}: "{clean(task["text"])}"{docs_note}')
     for agent in sorted(sessions):
-        lines.append(f"{clean(agent)} session {_age(sessions[agent]['at'], now)}{sessions_note}")
+        lines.append(f"{clean(agent)} session {age(sessions[agent]['at'], now)}{sessions_note}")
     if changed is not None:
-        lines.append(f"latest change: {clean(changed['path'])}, {_age(changed['at'], now)}{files_note}")
+        lines.append(f"latest change: {clean(changed['path'])}, {age(changed['at'], now)}{files_note}")
     if output is not None:
-        lines.append(f"latest output: {clean(output['path'])}, {_age(output['at'], now)}{files_note}")
+        lines.append(f"latest output: {clean(output['path'])}, {age(output['at'], now)}{files_note}")
     if limit is not None:
         lines.append(f"file scan stopped at {clean(limit)} entries, so file facts may be incomplete")
     return lines

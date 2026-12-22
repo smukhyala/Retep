@@ -4,7 +4,7 @@ A local layer that discovers the state of my projects, helps me decide what to w
 
 Retep connects agents rather than being one. Projects, job history and remote access stay with Retep when an agent or model is swapped out.
 
-**Status:** `retep status` works on real projects: 29 repositories, one with about 295 worktrees, refresh in under 10 seconds. Running jobs and phone access come later.
+**Status:** `retep status` works on real projects: 29 repositories, one with about 295 worktrees, refresh in under 10 seconds. Background jobs with Codex work from the terminal. They are tested end to end with a stand-in for Codex, and with the real one on throwaway projects. Claude Code and phone access come later.
 
 ## Setup
 
@@ -26,18 +26,45 @@ Every command takes `--json`. `retep` alone opens a prompt where the same comman
 | Command | What it does |
 |---|---|
 | `init` | Approve the folders to look in |
-| `status` | Show running agents, active projects, quiet projects and problems |
+| `status` | Show jobs that need you, running jobs and agents, active projects, quiet projects and problems |
 | `status --refresh` | Look again first, then show |
 | `status --explain` | Add a summary written by Codex, with the facts it rests on |
 | `projects` | List projects |
 | `projects add <path>` | Add a folder as a project |
 | `projects relink <name> <path>` | Reconnect a project that moved |
+| `projects allow <name>` | Let agents run in a project, after showing its folder and setup command. `--setup CMD` or `--no-setup` replaces the proposed command |
+| `projects disallow <name>` | Refuse new jobs there |
+| `run <project> <task>` | Start a job. Options: `--profile read`, `edit` (the default) or `edit+network`, `--from REF`, `--agent A`, `--follow`. With `--follow` it exits with 1 unless the job succeeds |
+| `jobs`, `jobs <id>` | List jobs, newest first, or show one with its report, branch, changed files and next step |
+| `logs <id>` | Show a job's events. `--follow` keeps watching, and Ctrl-C ends only the watching. `--raw` shows all output of the setup command and the agent |
+| `stop <id>` | Stop a job, or drop an interrupted one. Its work is kept |
+| `resume <id> [message]` | Give a job another attempt. `--agent A` hands it to another agent |
+| `approve <id>` | Show what a job asks for, then approve or refuse it. Needs a terminal |
 | `doctor` | Check the installation, changing nothing |
 | `daemon run`, `install`, `uninstall` | Run the background service, or manage it at login |
 
 Commands exit with 0 on success, 1 when something failed, 2 for wrong arguments and 3 when the daemon is not running. `status --explain` needs the Codex CLI, signed in; everything else works without it.
 
 Everything Retep stores is in `~/.retep`; set `RETEP_HOME` to move it. Settings are in `config.toml` there. Restart the daemon after editing them.
+
+## Jobs
+
+```sh
+uv run retep projects allow engine                   # once per project
+uv run retep run engine "Fix the failing parser test"
+uv run retep jobs                                    # find the job's ID
+uv run retep logs <id> --follow
+```
+
+- In a repository, each job works in its own worktree on the branch `retep/<id>`. It starts from the last commit, so uncommitted changes are not included. Retep commits the result there, and never pushes, merges or touches your main folder.
+- A folder without a repository allows only `--profile read`.
+- Two jobs run at once and the rest wait. Change `max_jobs` in `config.toml` for more.
+- A job keeps running when you close the terminal or restart the daemon. Retep never starts the same attempt twice.
+- When an attempt ends or is stopped, Retep ends everything the agent started in its sandbox. A setup command has no sandbox: a program it leaves behind can go unnoticed if it detaches itself and hides or clears its environment, as macOS's own programs do. Do not start services in a setup command.
+- An agent cannot ask while it works. A job that needs more stops and appears under NEEDS YOU; `approve` grants the request for one attempt.
+- The setup command runs before a job's agent first starts, with network access and outside the agent's sandbox. If it fails or is interrupted, `resume` runs it again; once an agent has worked in the folder, it never runs.
+- Setup runs the code of the commit a job starts from. If that is the work of an earlier job which is on no branch of your own, `run` warns you. Review such work first.
+- Files committed to the project are in the worktree, including a committed `.env`, and the agent can read them. `run` warns about those too.
 
 ## Tests
 

@@ -6,6 +6,25 @@ from pathlib import Path
 
 WORKSPACE_ACCESS = ["read", "write"]
 
+# The sandbox can otherwise read and write the folder every program shares.
+SHARED_TEMPORARY = [Path("/tmp"), Path("/private/tmp")]
+
+# Where installed tools live. Only these folders of a prefix are opened: etc and var can
+# hold settings and data of other programs.
+PACKAGE_PREFIXES = [Path("/usr/local"), Path("/opt/homebrew")]
+PACKAGE_FOLDERS = [
+    "bin",
+    "Cellar",
+    "opt",
+    "lib",
+    "share",
+    "include",
+    "Frameworks",
+    "etc/openssl@3",
+    "etc/ca-certificates",
+]
+DEVELOPER_TOOLS = Path("/Library/Developer/CommandLineTools")
+
 
 def find_codex() -> Path | None:
     """Return the fully resolved Codex program, or None when it is not installed."""
@@ -18,6 +37,19 @@ def find_codex() -> Path | None:
     return Path(found).resolve()
 
 
+def tool_folders() -> list[Path]:
+    """Return the existing folders of the tools a job needs to run a project."""
+    folders = [(Path.home() / ".local" / "share" / "uv" / "python").resolve(), DEVELOPER_TOOLS]
+    for prefix in PACKAGE_PREFIXES:
+        for name in PACKAGE_FOLDERS:
+            folders.append(prefix / name)
+    existing = []
+    for folder in folders:
+        if folder.is_dir():
+            existing.append(folder)
+    return existing
+
+
 def build_command(
     codex: Path,
     access: str,
@@ -25,10 +57,15 @@ def build_command(
     schema: Path,
     resume_id: str | None = None,
     ephemeral: bool = False,
+    readable: list[Path] | None = None,
+    writable: list[Path] | None = None,
+    denied: list[Path] | None = None,
 ) -> list[str]:
     """Return a command whose prompt comes from stdin. access is "read" or "write".
 
-    The workspace is the folder the caller runs the command in.
+    The workspace is the folder the caller runs the command in. readable and writable are
+    further folders, left out when they do not exist. Nothing can open what is denied.
+    The shared temporary folder is always denied.
     """
     if access not in WORKSPACE_ACCESS:
         raise ValueError(f'Access must be "read" or "write", not {access}.')
@@ -46,12 +83,16 @@ def build_command(
         str(program),
         "exec",
         "--ignore-user-config",
+        # Separate from the configuration: a rule of the person's that always allows a command
+        # could run it outside the sandbox.
+        "--ignore-rules",
         "--skip-git-repo-check",
         "--json",
         "--output-schema",
         str(schema),
         "-c",
-        "permissions.retep.filesystem=" + _filesystem_table(program, access),
+        "permissions.retep.filesystem="
+        + _filesystem_table(program, access, readable or [], writable or [], denied or []),
         "-c",
         "permissions.retep.network.enabled=" + enabled,
         "-c",
@@ -66,11 +107,27 @@ def build_command(
     return command
 
 
-def _filesystem_table(program: Path, access: str) -> str:
-    """Return the TOML table of everything Codex may read or write."""
+def _filesystem_table(
+    program: Path, access: str, readable: list[Path], writable: list[Path], denied: list[Path]
+) -> str:
+    """Return the TOML table of everything Codex may or may not read and write."""
     standalone = (Path.home() / ".codex" / "packages" / "standalone").resolve()
-    entries = [_quote(":minimal") + '="read"', _quote(str(_release_folder(program))) + '="read"']
-    entries.append(_quote(str(standalone)) + '="read"')
+    # A path may be named once in the table, so a later rule replaces an earlier one.
+    rules = {":minimal": "read", str(_release_folder(program)): "read", str(standalone): "read"}
+    for folder in readable:
+        if folder.exists():
+            rules[str(folder)] = "read"
+    for folder in writable:
+        if folder.exists():
+            rules[str(folder)] = "write"
+    for folder in SHARED_TEMPORARY:
+        if folder.exists():
+            rules[str(folder)] = "deny"
+    for path in denied:
+        rules[str(path)] = "deny"
+    entries = []
+    for path, rule in rules.items():
+        entries.append(_quote(path) + "=" + _quote(rule))
     entries.append(_quote(":workspace_roots") + "={" + _quote(".") + "=" + _quote(access) + "}")
     return "{" + ", ".join(entries) + "}"
 

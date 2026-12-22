@@ -283,3 +283,66 @@ def test_same_named_processes_of_a_project_share_a_row():
         ["Baleen", "node", "·", "18", "min"],
         ["meshcam", "claude", "×2", "·", "7", "min"],
     ]
+
+
+def waiting_job(job_id, state, **changes):
+    result = {
+        "id": job_id,
+        "project_id": "p2",
+        "project_name": "Baleen",
+        "prompt": "Fix the seams\nand more",
+        "agent": "codex",
+        "state": state,
+        "created_at": NOW - 3 * DAY,
+        "report": None,
+    }
+    result.update(changes)
+    return result
+
+
+def test_status_shows_needs_you_and_running_jobs():
+    asks = {"outcome": "needs_approval", "summary": "s", "requested_profile": "edit+network", "reason": "to install a package"}
+    yours = {"outcome": "needs_approval", "summary": "s", "requested_profile": None, "reason": "push the branch"}
+    jobs = [
+        waiting_job("7f3a01", "needs_approval", report=asks, project_id="p1", project_name="old name"),
+        waiting_job("22bb02", "needs_approval", report=yours),
+        waiting_job("33cc03", "interrupted"),
+        waiting_job("81c004", "running"),
+        waiting_job("99dd05", "queued"),
+    ]
+    value = {"name": "node", "started_at": NOW - 600, "agent": None}
+    view = status_view(
+        jobs=jobs,
+        job_attempts={"81c004": {"agent": "claude", "started_at": NOW - 360}},
+        running=[fact("process.running", value)],
+        active=[project("meshcam", [head()])],
+    )
+
+    text = show(render_status(view, NOW), width=150)
+
+    assert text.index("NEEDS YOU") < text.index("RUNNING") < text.index("ACTIVE PROJECTS")
+    needs, running = text.split("RUNNING")
+    running = running.split("ACTIVE PROJECTS")[0]
+    assert needs.index("7f3a01") < needs.index("22bb02") < needs.index("33cc03")
+    assert "job 7f3a01  meshcam" in needs and "old name" not in text
+    assert "wants network access: to install a package" in needs
+    assert "needs you: push the branch" in needs
+    assert "retep jobs <id>" in needs
+    assert "interrupted · Fix the seams" in needs and "and more" not in text
+    assert running.index("81c004") < running.index("99dd05") < running.index("node")
+    assert "claude · 6 min · Fix the seams" in running
+    assert "codex · queued · Fix the seams" in running
+
+
+def test_job_text_in_status_is_escaped():
+    nasty = "[red]x\x1b[2J\x07[/]"
+    asks = {"outcome": "needs_approval", "summary": nasty, "requested_profile": nasty, "reason": nasty}
+    jobs = [
+        waiting_job("7f3a01", "needs_approval", report=asks, project_id="gone", project_name=nasty),
+        waiting_job("81c004", "running", agent=nasty, prompt=nasty),
+    ]
+
+    text = show(render_status(status_view(jobs=jobs), NOW), width=300)
+
+    assert text.count("[red]x[2J[/]") == 5
+    assert "\x1b" not in text and "\x07" not in text

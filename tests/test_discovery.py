@@ -668,13 +668,13 @@ def test_ignored_repositories_take_one_git_call_per_outer_repository(root, monke
         kept.append(make_repo(outer / "own", commit=False))
     kept.append(make_repo(root / "without"))
     calls = []
-    real = subprocess.run
+    real = subprocess.Popen
 
     def counted(command, **settings):
         calls.append(command)
         return real(command, **settings)
 
-    monkeypatch.setattr(subprocess, "run", counted)
+    monkeypatch.setattr(subprocess, "Popen", counted)
     result = scan(root)
 
     assert paths_of(result) == sorted(kept)
@@ -763,3 +763,39 @@ def test_ignored_repository_with_a_worktree_outside_is_kept(root):
 
     assert paths_of(result) == [outer, used]
     assert result[1].checkouts[1].path == outside
+
+
+@pytest.mark.parametrize("name", ["aaa", "zzz"])
+@pytest.mark.parametrize("place", ["root", "named"])
+def test_bare_repository_added_by_name_stays_one_git_project(root, name, place):
+    seed = make_repo(root.parent / "seed")
+    bare = root / "bare.git"
+    git(seed, "clone", "--quiet", "--bare", str(seed), str(bare))
+    extra = [bare]
+    tree = root / name
+    if place == "named":
+        tree = root.parent / name
+        extra.append(tree)
+    # Without a worktree, the named folder is all there is.
+    alone = scan(root, extra=[bare])
+    assert len(alone) == 1 and alone[0].path == bare
+    add_worktree(bare, tree)
+
+    result = scan(root, extra=extra)
+
+    assert len(result) == 1
+    assert (result[0].kind, result[0].path) == ("git", tree)
+    assert result[0].local_key == str(bare)
+
+
+def test_folder_named_before_its_bare_repositorys_worktree_is_one_project(root):
+    seed = make_repo(root.parent / "seed")
+    holder = root / "p"
+    holder.mkdir()
+    git(seed, "clone", "--quiet", "--bare", str(seed), str(holder / ".git"))
+    tree = add_worktree(holder / ".git", root.parent / "tree")
+
+    result = scan(root, extra=[holder, tree])
+
+    assert paths_of(result) == [tree]
+    assert result[0].kind == "git"
