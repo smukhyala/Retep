@@ -73,6 +73,44 @@ def fake_keep_cited(statements, facts):
     return kept
 
 
+class FakeRunner:
+    """Stands in for the real runner, and records how serve() treats it."""
+
+    made = []
+    start_error = None
+
+    def __init__(self, store, jobs, config):
+        self.store = store
+        self.jobs = jobs
+        self.config = config
+        self.calls = []
+        FakeRunner.made.append(self)
+
+    def start(self):
+        # Both databases must be open by now.
+        self.store.projects()
+        self.jobs.jobs()
+        self.calls.append("start")
+        if FakeRunner.start_error is not None:
+            raise FakeRunner.start_error
+
+    def close(self):
+        self.store.projects()
+        self.jobs.jobs()
+        self.calls.append("close")
+
+    def stop(self, job_id):
+        self.calls.append("stop")
+
+
+@pytest.fixture(autouse=True)
+def fake_runner(monkeypatch):
+    monkeypatch.setattr(FakeRunner, "made", [])
+    monkeypatch.setattr(FakeRunner, "start_error", None)
+    monkeypatch.setattr(daemon, "Runner", FakeRunner)
+    return FakeRunner
+
+
 class FakeReasoner(reasoners.Reasoner):
     name = "codex"
 
@@ -460,3 +498,44 @@ def test_daemon_that_is_still_starting_keeps_others_out(short_home, monkeypatch)
 def test_serve_without_config_says_to_run_init(short_home):
     with pytest.raises(SystemExit, match="retep init"):
         daemon.serve()
+
+
+def ask(path):
+    transport = httpx.HTTPTransport(uds=str(paths.socket_path()))
+    with httpx.Client(transport=transport, base_url="http://retep") as client:
+        return client.get(path).json()
+
+
+def test_serve_starts_the_runner_and_closes_it_without_stopping_jobs(
+    short_home, monkeypatch, fake_runner
+):
+    settings.save(Config(roots=[], exclude=[]))
+    server, thread = start_serving(monkeypatch)
+    try:
+        assert len(fake_runner.made) == 1
+        runner = fake_runner.made[0]
+        assert runner.calls == ["start"]
+        assert ask("/jobs") == {"jobs": []}
+    finally:
+        server.should_exit = True
+        thread.join(10)
+    assert not thread.is_alive()
+    assert runner.calls == ["start", "close"]
+
+
+def test_a_runner_that_cannot_start_is_closed_and_leaves_no_socket(short_home, fake_runner):
+    settings.save(Config(roots=[], exclude=[]))
+    fake_runner.start_error = RuntimeError("cannot settle jobs")
+    with pytest.raises(RuntimeError, match="cannot settle jobs"):
+        daemon.serve()
+    assert fake_runner.made[0].calls == ["start", "close"]
+    assert not paths.socket_path().exists()
+
+
+def test_a_second_daemon_makes_no_runner(short_home, fake_runner):
+    settings.save(Config(roots=[], exclude=[]))
+    with open(short_home / "daemon.lock", "a") as handle:
+        fcntl.flock(handle, fcntl.LOCK_EX)
+        with pytest.raises(SystemExit, match="already running"):
+            daemon.serve()
+    assert fake_runner.made == []
