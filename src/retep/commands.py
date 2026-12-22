@@ -13,7 +13,7 @@ from rich.console import Console
 from rich.table import Table
 from rich.text import Text
 
-from retep import client, codex_cli, config, jobcommands, launchd, paths, render
+from retep import client, codex_cli, config, jobcommands, launchd, paths, phonecommands, render
 
 # Adding or relinking a project waits for a refresh, like status --refresh.
 REFRESH_TIMEOUT = 600
@@ -183,6 +183,7 @@ def run_doctor(args: list[str], as_json: bool) -> int:
     if args:
         raise UsageError("doctor [--json]")
     checks = []
+    phone_checks = []
 
     try:
         loaded = config.load()
@@ -205,6 +206,7 @@ def run_doctor(args: list[str], as_json: bool) -> int:
         checks.append(_check("daemon", False, str(error)))
     else:
         checks.append(_check("daemon", True, f"running, pid {health['pid']}"))
+        phone_checks = phonecommands.checks()
 
     # Only the file is looked at: the database belongs to the daemon.
     database = paths.location() / "retep.db"
@@ -222,10 +224,13 @@ def run_doctor(args: list[str], as_json: bool) -> int:
     else:
         checks.append(_check("codex", True, str(codex)))
 
+    for name, ok, detail in phone_checks:
+        checks.append(_check(name, ok, detail))
+
     # A new install has no database, and only --explain needs Codex.
     failed = False
     for check in checks:
-        if not check["ok"] and check["name"] in ("config", "daemon", "git"):
+        if not check["ok"] and check["name"] in ("config", "daemon", "git", "inbox", "awake"):
             failed = True
     if as_json:
         _print_json({"checks": checks})
@@ -366,6 +371,16 @@ COMMANDS: dict[str, Command] = {
         "approve",
         "Approve or refuse what a job asks for: approve <id>.",
         jobcommands.run_approve,
+    ),
+    "inbox": Command(
+        "inbox",
+        "Take jobs from your phone through iCloud Drive: on [folder], off.",
+        phonecommands.run_inbox,
+    ),
+    "awake": Command(
+        "awake",
+        "Keep the Mac awake on power, and while a job runs: on, off.",
+        phonecommands.run_awake,
     ),
     "doctor": Command("doctor", "Check the installation.", run_doctor),
     "daemon": Command("daemon", "Background service: run, install, uninstall.", run_daemon),
