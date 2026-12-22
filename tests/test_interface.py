@@ -1,0 +1,337 @@
+"""The interface: its parts, and a whole session in a real pseudo-terminal."""
+
+import fcntl
+import io
+import os
+import pty
+import re
+import select
+import stat
+import struct
+import sys
+import termios
+import time
+
+import pytest
+from job_machine import machine  # noqa: F401  (a fixture)
+from machine import RETEP, wait_until
+from prompt_toolkit.document import Document
+from rich.console import Console
+
+from retep import client, launcher, livestate, repl
+from retep.completion import OPTIONS, RetepCompleter
+from retep.home import render_home
+from retep.interface import Interface, Notices
+from retep.livestate import LiveState, news
+
+NOW = 1_800_000_000.0
+
+
+def job(job_id, state, **changes):
+    result = {
+        "id": job_id,
+        "project_id": "p1",
+        "project_name": "engine",
+        "prompt": "Fix the parser\nand more",
+        "agent": "codex",
+        "state": state,
+        "created_at": NOW - 600,
+        "finished_at": None,
+        "report": None,
+    }
+    result.update(changes)
+    return result
+
+
+@pytest.mark.parametrize(
+    "line, words",
+    [
+        ("/run app Fix Bob's and Al's tests", ["/run", "app", "Fix", "Bob's", "and", "Al's", "tests"]),
+        ("/run app don't stop --follow", ["/run", "app", "don't", "stop", "--follow"]),
+        ('/run app "Say hi" --profile read', ["/run", "app", "Say hi", "--profile", "read"]),
+        ('/run app rename "a" to "b"', ["/run", "app", "rename", '"a"', "to", '"b"']),
+        ('/run app "a" becomes "b"', ["/run", "app", '"a"', "becomes", '"b"']),
+        ('/run "My App" it\'s old', ["/run", "My App", "it's", "old"]),
+        ("/run 'My App' go", ["/run", "My App", "go"]),
+        ("/run --profile read app go", ["/run", "--profile", "read", "app", "go"]),
+        ("/run --agent=claude app go", ["/run", "--agent=claude", "app", "go"]),
+        ("/run app go --profile  read", ["/run", "app", "go", "--profile", "read"]),
+        ("/run app", ["/run", "app"]),
+        ("/run", ["/run"]),
+        ("/resume 7f3a01 it's fine", ["/resume", "7f3a01", "it's", "fine"]),
+        ("retep run app go", ["run", "app", "go"]),
+        ("uv run retep jobs 7f3a01", ["jobs", "7f3a01"]),
+        ("/projects add '/a b/c'", ["/projects", "add", "/a b/c"]),
+        ("  ", []),
+    ],
+)
+def test_lines_are_split_as_a_person_means_them(line, words):
+    assert repl.split_line(line) == words
+
+
+def test_a_task_of_several_lines_is_kept_exactly():
+    task = "Do this:\n  - one  thing\n  - it's two"
+    words = repl.split_line("/run app " + task)
+    assert " ".join(words[2:]) == task
+
+
+class Known:
+    """What a LiveState would have heard."""
+
+    def jobs(self):
+        return [job("7f3a01", "running"), job("81c004", "needs_approval"), job("99dd05", "succeeded")]
+
+    def projects(self):
+        return ["engine", "My App", "bad\x1bname"]
+
+
+def complete(text):
+    found = []
+    for completion in RetepCompleter(Known()).get_completions(Document(text), None):
+        found.append(completion.text)
+    return found
+
+
+@pytest.mark.parametrize(
+    "text, expected",
+    [
+        ("/sta", ["/status"]),
+        ("/ex", ["/exit"]),
+        ("/run ", ["engine", "'My App'"]),
+        ("/run my", ["'My App'"]),
+        ("/run engine fix the ", []),
+        ("/run engine fix --pro", ["--profile"]),
+        ("/run engine fix --profile r", ["read"]),
+        ("/run engine fix --from ", []),
+        ("/run engine fix --follow ", []),
+        ("/run --profile read engine --p", []),
+        ("/logs 7", ["7f3a01"]),
+        ("/approve ", ["81c004"]),
+        ("/stop ", ["7f3a01", "81c004"]),
+        ("/resume 9", ["99dd05"]),
+        ("/projects al", ["allow"]),
+        ("/projects allow e", ["engine"]),
+        ("/daemon re", ["restart"]),
+        ("plain words", []),
+    ],
+)
+def test_completions(text, expected):
+    assert complete(text) == expected
+
+
+def test_every_option_offered_is_one_the_command_knows(monkeypatch, capsys):
+    """The completer has its own table, which must not promise what a command refuses."""
+    from retep import commands
+
+    class Refusing:
+        def get(self, path):
+            raise client.RequestFailed("asked")
+
+        def post(self, path, body=None, timeout=0):
+            raise client.RequestFailed("asked")
+
+    monkeypatch.setattr(client, "Client", Refusing)
+    words = {"status": [], "run": ["app", "go"], "logs": ["7f"], "resume": ["7f"], "projects": ["allow", "app"]}
+    assert set(words) == set(OPTIONS)
+    for command, options in OPTIONS.items():
+        for option, values in options.items():
+            given = [*words[command], option]
+            if values != []:
+                given.append((values or ["x"])[0])
+            assert commands.dispatch(command, given) == 1, given
+            assert capsys.readouterr().err.strip() == "asked"
+
+
+def test_news_tells_only_what_ended_since():
+    before = [job("a1", "running"), job("b2", "queued"), job("c3", "succeeded", finished_at=NOW - 50)]
+    after = [
+        job("d4", "failed", finished_at=NOW, created_at=NOW),
+        job("a1", "succeeded", finished_at=NOW),
+        job("b2", "needs_approval"),
+        job("c3", "succeeded", finished_at=NOW - 50),
+        job("e5", "succeeded", finished_at=NOW - 9000, created_at=NOW - 9999),
+    ]
+    assert news(before, after) == [
+        "Job b2 needs you · engine · Fix the parser   /approve b2",
+        "Job a1 succeeded · engine · Fix the parser   /jobs a1",
+        "Job d4 failed · engine · Fix the parser   /jobs d4",
+    ]
+    assert news(after, after) == []
+    # The same job again, after a resume that was over between two looks.
+    assert len(news([job("a1", "succeeded", finished_at=1.0)], [job("a1", "succeeded", finished_at=2.0)])) == 1
+    assert news([job("a1", "running")], [job("a1", "cancelled", finished_at=2.0)]) == []
+
+
+def test_live_state_follows_a_daemon_that_goes_and_comes_back(monkeypatch):
+    answers = {
+        "/jobs": {"jobs": [job("a1", "running")]},
+        "/projects": {"projects": [{"name": "engine", "missing": False}, {"name": "old", "missing": True}]},
+    }
+    up = [True]
+
+    class Daemon:
+        def get(self, path):
+            return answers[path]
+
+    monkeypatch.setattr(client, "Client", Daemon)
+    monkeypatch.setattr(launcher, "is_running", lambda: up[0])
+    lines = []
+    changes = []
+    state = LiveState(lines.append, lambda: changes.append(True))
+    state.look(with_projects=True)
+    assert state.running() and state.projects() == ["engine"]
+    state.look(with_projects=False)
+    assert len(changes) == 1
+    up[0] = False
+    state.look(with_projects=True)
+    assert not state.running() and len(state.jobs()) == 1
+    answers["/jobs"] = {"jobs": [job("a1", "succeeded", finished_at=NOW)]}
+    up[0] = True
+    state.look(with_projects=False)
+    assert len(lines) == 1 and "a1 succeeded" in lines[0]
+    assert len(changes) == 3
+
+
+def test_notices_wait_while_a_command_prints(capsys):
+    notices = Notices()
+    notices.add("first")
+    assert capsys.readouterr().out == ""
+    notices.open()
+    assert "first" in capsys.readouterr().out
+    notices.add("second")
+    assert "second" in capsys.readouterr().out
+    notices.close()
+    notices.add("third")
+    assert capsys.readouterr().out == ""
+
+
+def test_home_shows_jobs_and_projects_briefly():
+    nasty = "[red]x\x1b[2J"
+    active = []
+    for number in range(8):
+        active.append({"name": f"app{number}", "last_active": NOW - 60, "facts": []})
+    active[0]["name"] = nasty
+    view = {
+        "refreshed_at": NOW - 120,
+        "refreshing": False,
+        "active": active,
+        "quiet": ["a", "b"],
+        "missing": [],
+        "errors": [],
+        "running": [{"anything": "is left to status"}],
+        "project_names": {"p1": "engine"},
+        "jobs": [job("7f3a01", "interrupted"), job("81c004", "running")],
+        "job_attempts": {"81c004": {"agent": "claude", "started_at": NOW - 360}},
+    }
+    jobs = [
+        job("99dd05", "succeeded", finished_at=NOW - 7200, prompt=nasty),
+        job("99dd06", "succeeded", finished_at=NOW - 2 * 86400),
+        job("99dd07", "cancelled", finished_at=NOW - 60),
+    ]
+    output = io.StringIO()
+    Console(file=output, width=100, color_system=None).print(render_home(view, jobs, NOW))
+    text = output.getvalue()
+    assert text.index("NEEDS YOU") < text.index("RUNNING") < text.index("FINISHED") < text.index("ACTIVE")
+    assert "claude · 6 min · Fix the parser" in text
+    assert "job 99dd05" in text and "99dd06" not in text and "99dd07" not in text
+    assert "app5" in text and "app6" not in text
+    assert "2 more active, 2 quiet: /status" in text
+    assert "\x1b" not in text
+
+
+@pytest.mark.parametrize(
+    "running, states, expected",
+    [
+        (False, ["running"], " ○ not running"),
+        (True, ["succeeded"], " ● no jobs running"),
+        (True, ["running", "queued", "failed"], " ● 1 job running · 1 queued"),
+        (True, ["running", "running", "interrupted"], " ● 2 jobs running · 1 needs you"),
+        (True, ["needs_approval", "interrupted"], " ● no jobs running · 2 need you"),
+    ],
+)
+def test_the_bar_counts_jobs(running, states, expected):
+    interface = Interface()
+    jobs = []
+    for number, state in enumerate(states):
+        jobs.append(job(str(number), state))
+    interface.state._running = running
+    interface.state._jobs = jobs
+    text = ""
+    for style, part in interface._toolbar():
+        text += part
+    assert text == expected
+
+
+class Terminal:
+    """A person at `retep` in a terminal of 100 columns."""
+
+    def __init__(self, machine):
+        environment = dict(machine.environment)
+        del environment["COLUMNS"]
+        environment["TERM"] = "xterm-256color"
+        self.pid, self.keyboard = pty.fork()
+        if self.pid == 0:
+            os.chdir(machine.base)
+            os.execve(str(RETEP), [str(RETEP)], environment)
+        fcntl.ioctl(self.keyboard, termios.TIOCSWINSZ, struct.pack("HHHH", 40, 100, 0, 0))
+        self.text = ""
+
+    def type(self, text):
+        os.write(self.keyboard, text.encode())
+
+    def wait_for(self, wanted):
+        """Wait for a text, and forget everything up to its end."""
+        end = time.monotonic() + 20
+        while wanted not in self.text:
+            assert time.monotonic() < end, f"no {wanted!r} in {self.text!r}"
+            if select.select([self.keyboard], [], [], 0.2)[0]:
+                try:
+                    data = os.read(self.keyboard, 65536).decode(errors="replace")
+                except OSError:
+                    data = ""
+                if "\x1b[6n" in data:
+                    # It asks where the cursor is, as a terminal knows.
+                    os.write(self.keyboard, b"\x1b[20;1R")
+                self.text += re.sub(r"\x1b\[[0-9;?]*[ -/]*[@-~]", "", data)
+        self.text = self.text.split(wanted, 1)[1]
+
+    def exit_code(self):
+        return os.waitstatus_to_exitcode(os.waitpid(self.pid, 0)[1])
+
+
+def test_a_session_in_a_terminal(machine):
+    terminal = Terminal(machine)
+    try:
+        terminal.wait_for("ACTIVE PROJECTS")
+        terminal.wait_for("retep> ")
+        terminal.type("/run engine Write apples, it's quick\r")
+        terminal.wait_for("is queued.")
+        terminal.wait_for("retep> ")
+        wait_until(lambda: len(machine.launches()) == 1)
+        # Long enough for the interface to have seen it running.
+        time.sleep(livestate.JOBS_SECONDS + 1)
+        machine.let_agents_finish()
+        # Told by itself, above the prompt.
+        terminal.wait_for("succeeded · engine · Write apples, it's quick")
+        terminal.type("jobs\r")
+        terminal.wait_for("Write apples, it's quick")
+        terminal.type("/projects allow engine\r")
+        terminal.wait_for("[y/N]")
+        terminal.type("n\r")
+        terminal.wait_for("Nothing was changed.")
+        terminal.type("\x04")
+        assert terminal.exit_code() == 0
+    finally:
+        os.close(terminal.keyboard)
+    # Leaving ends nothing.
+    assert machine.daemon.poll() is None
+    history = machine.retep_home / "history"
+    assert "Write apples" in history.read_text()
+    assert stat.S_IMODE(history.stat().st_mode) == 0o600
+
+
+def test_plain_input_is_read_without_the_interface(monkeypatch, capsys):
+    monkeypatch.setattr(sys, "stdin", io.StringIO("/help\n"))
+    assert repl.run_prompt() == 0
+    output = capsys.readouterr().out
+    assert "/doctor" in output and "\x1b" not in output

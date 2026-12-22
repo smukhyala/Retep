@@ -421,7 +421,8 @@ def test_unknown_prompt_command_does_not_exit(fake, capsys):
     output = capsys.readouterr()
     assert "nope" in output.out + output.err
     assert "FACTS" in output.out
-    assert fake.requests == [("GET", "/status", None)]
+    # The slash may be left out.
+    assert fake.requests == [("GET", "/status", None)] * 2
 
 
 def test_prompt_survives_errors_and_leaves_on_exit(fake, capsys):

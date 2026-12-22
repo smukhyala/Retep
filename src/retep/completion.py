@@ -1,0 +1,135 @@
+"""Completes commands, projects, jobs and options while they are typed.
+
+It only reads what livestate last heard, so typing never waits for the daemon.
+"""
+
+import re
+import shlex
+from collections.abc import Iterable
+
+from prompt_toolkit.completion import CompleteEvent, Completer, Completion
+from prompt_toolkit.document import Document
+
+from retep import commands
+from retep.livestate import LiveState
+from retep.render import clean, first_line, state_name
+
+# Commands that only the interface has.
+OWN_COMMANDS = {
+    "home": "Clear the screen and show the overview.",
+    "help": "List the commands.",
+    "exit": "Leave. Retep and its jobs keep running.",
+}
+SUBCOMMANDS = {
+    "projects": ["add", "relink", "allow", "disallow"],
+    "daemon": ["start", "stop", "restart", "run", "install", "uninstall"],
+    "inbox": ["on", "off"],
+    "awake": ["on", "off"],
+}
+# Each option of a command, with the values it can take. None marks a value of any kind.
+OPTIONS = {
+    "status": {"--refresh": [], "--explain": []},
+    "run": {
+        "--profile": ["read", "edit", "edit+network"],
+        "--agent": ["codex", "claude"],
+        "--from": None,
+        "--follow": [],
+    },
+    "logs": {"--follow": [], "--raw": []},
+    "resume": {"--agent": ["codex", "claude"]},
+    "projects": {"--setup": None, "--no-setup": []},
+}
+# The states a job can be in for each command that takes one. None means any.
+JOB_STATES = {
+    "jobs": None,
+    "logs": None,
+    "stop": ["queued", "running", "needs_approval", "interrupted"],
+    "resume": ["succeeded", "failed", "cancelled", "needs_approval", "interrupted"],
+    "approve": ["needs_approval"],
+}
+NAMED_PROJECT = ("relink", "allow", "disallow")
+
+
+class RetepCompleter(Completer):
+    """Offers what can come next on the line."""
+
+    def __init__(self, state: LiveState):
+        self.state = state
+
+    def get_completions(
+        self, document: Document, complete_event: CompleteEvent
+    ) -> Iterable[Completion]:
+        """Yield what fits the word before the cursor."""
+        words = re.split(r"\s+", document.text_before_cursor.lstrip())
+        typed = words[-1]
+        if len(words) == 1:
+            if typed.startswith("/"):
+                yield from _commands(typed)
+            return
+        command = words[0].removeprefix("/")
+        before = words[1:-1]
+        if typed.startswith("-"):
+            yield from _matching(typed, _options(command, before))
+            return
+        values = _values(command, before)
+        if values is not None:
+            yield from _matching(typed, values)
+        elif not before:
+            yield from _matching(typed, SUBCOMMANDS.get(command, []))
+            if command == "run":
+                yield from self._projects(typed)
+            if command in JOB_STATES:
+                yield from self._jobs(typed, JOB_STATES[command])
+        elif command == "projects" and len(before) == 1 and before[0] in NAMED_PROJECT:
+            yield from self._projects(typed)
+
+    def _projects(self, typed: str) -> Iterable[Completion]:
+        wanted = typed.lstrip("'\"").casefold()
+        for name in self.state.projects():
+            # A name with a control character could not be typed as it is shown.
+            if clean(name) == name and name.casefold().startswith(wanted):
+                yield Completion(shlex.quote(name), -len(typed), display=name)
+
+    def _jobs(self, typed: str, states: list[str] | None) -> Iterable[Completion]:
+        for job in self.state.jobs():
+            if states is not None and job["state"] not in states:
+                continue
+            job_id = clean(job["id"])
+            if job_id.startswith(typed):
+                about = [clean(job["project_name"]), state_name(job["state"])]
+                about.append(first_line(job["prompt"], 40))
+                yield Completion(job_id, -len(typed), display_meta=" · ".join(about))
+
+
+def _commands(typed: str) -> Iterable[Completion]:
+    for command in commands.COMMANDS.values():
+        if command.name.startswith(typed[1:]):
+            yield Completion("/" + command.name, -len(typed), display_meta=command.help)
+    for name, help_text in OWN_COMMANDS.items():
+        if name.startswith(typed[1:]):
+            yield Completion("/" + name, -len(typed), display_meta=help_text)
+
+
+def _options(command: str, before: list[str]) -> list[str]:
+    """Return the command's options that are not on the line yet."""
+    names = []
+    for name in OPTIONS.get(command, {}):
+        if name not in before:
+            names.append(name)
+    return names
+
+
+def _values(command: str, before: list[str]) -> list[str] | None:
+    """Return the values for the option just typed, or None if a value is not what comes next."""
+    if not before or before[-1] not in OPTIONS.get(command, {}):
+        return None
+    values = OPTIONS[command][before[-1]]
+    if values is None:
+        return []
+    return values or None
+
+
+def _matching(typed: str, choices: list[str]) -> Iterable[Completion]:
+    for choice in choices:
+        if choice.startswith(typed):
+            yield Completion(choice, -len(typed))

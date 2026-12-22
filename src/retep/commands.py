@@ -111,7 +111,7 @@ def run_status(args: list[str], as_json: bool) -> int:
             view["explanation"] = result
         _print_json(view)
     elif result.get("error"):
-        print(_one_line(f"The summary failed: {result['error']}"))
+        print(one_line(f"The summary failed: {result['error']}"))
     else:
         Console().print(render.render_explanation(result, view))
     return 0
@@ -147,10 +147,10 @@ def run_init(args: list[str], as_json: bool) -> int:
     target = config.file()
     print("Retep will look for projects in:", file=out)
     for root in roots:
-        print(f"  {_one_line(root)}", file=out)
+        print(f"  {one_line(root)}", file=out)
     print("and will skip:", file=out)
     for folder in exclude:
-        print(f"  {_one_line(folder)}", file=out)
+        print(f"  {one_line(folder)}", file=out)
     written = False
     if existing:
         print(f"These are already set. Edit {target} to change them.", file=out)
@@ -193,10 +193,10 @@ def run_projects(args: list[str], as_json: bool) -> int:
         if project["missing"]:
             path = f"{path} (missing)"
         table.add_row(
-            Text(_one_line(project["name"])),
-            Text(_one_line(project["kind"])),
+            Text(one_line(project["name"])),
+            Text(one_line(project["kind"])),
             Text(str(project["checkouts"])),
-            Text(_one_line(path), overflow="fold"),
+            Text(one_line(path), overflow="fold"),
         )
     Console().print(table)
     return 0
@@ -354,7 +354,7 @@ def _control_daemon(action: str, as_json: bool) -> int:
 
 
 def _check(name: str, ok: bool, detail: str) -> dict:
-    return {"name": name, "ok": ok, "detail": _one_line(detail)}
+    return {"name": name, "ok": ok, "detail": one_line(detail)}
 
 
 def _confirm(question: str, out) -> bool:
@@ -381,7 +381,7 @@ def _absolute(text: str) -> str:
     return str(Path(text).expanduser().resolve())
 
 
-def _one_line(text: str) -> str:
+def one_line(text: str) -> str:
     """Drop line breaks and control characters from text that came from elsewhere."""
     characters = []
     for character in text:
@@ -393,7 +393,7 @@ def _one_line(text: str) -> str:
 
 
 def _complain(message: str) -> None:
-    print(_one_line(message), file=sys.stderr)
+    print(one_line(message), file=sys.stderr)
 
 
 def _print_json(value: dict) -> None:
