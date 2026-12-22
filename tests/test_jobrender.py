@@ -192,3 +192,8 @@ def test_interrupted_job_can_be_dropped_and_failed_one_shows_its_output():
 
 def test_setup_is_shown_as_it_starts():
     assert show(render_event(event("setup_started", "npm ci"))) == "20:41  setup started: npm ci\n"
+
+
+def test_a_phone_job_says_so():
+    assert "from phone" in show(render_job(job(origin="icloud"), NOW))
+    assert "from phone" not in show(render_job(job(), NOW))
