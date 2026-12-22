@@ -4,7 +4,7 @@ A local layer that discovers the state of my projects, helps me decide what to w
 
 Retep connects agents rather than being one. Projects, job history and remote access stay with Retep when an agent or model is swapped out.
 
-**Status:** `retep status` is built and tested on temporary projects, but has not been tried on real ones yet. Running jobs and phone access come later.
+**Status:** `retep status` works on real projects: 29 repositories, one with about 295 worktrees, refresh in under 10 seconds. Running jobs and phone access come later.
 
 ## Setup
 

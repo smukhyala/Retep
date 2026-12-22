@@ -89,16 +89,29 @@ class Store:
         """Record what discovery found and return those projects.
 
         Known projects keep their ID. Projects not found stay in projects() and are left
-        out of the returned list. They are marked missing when their folder is gone, and
-        hidden when it is not. Those under a folder in unreadable are left as they were.
+        out of the returned list. They are marked missing when their folder is gone or now
+        belongs to another project, and hidden otherwise. Those under a folder in
+        unreadable are left as they were.
         """
         with self._lock, self._connection:
             found_keys = set()
             for item in found:
                 found_keys.add(item.local_key)
             found_ids = set()
+            unmatched = []
             for item in found:
-                project_id = self._claim_id(item, found_keys)
+                project_id = self._claim_id_by_key(item, found_keys)
+                if project_id is None:
+                    unmatched.append(item)
+                    continue
+                self._update_project(project_id, item)
+                found_ids.add(project_id)
+            # Only now, so that a path cannot give away an ID that a key still matches.
+            for item in unmatched:
+                # Two found projects can share a key: a bare repository added by name.
+                project_id = self._claim_id_by_key(item, found_keys)
+                if project_id is None:
+                    project_id = self._matching_id_by_path(item, found_keys)
                 if project_id is None:
                     project_id = secrets.token_hex(6)
                     self._connection.execute(
@@ -107,7 +120,11 @@ class Store:
                     )
                 self._update_project(project_id, item)
                 found_ids.add(project_id)
-            self._mark_not_found(found_ids, unreadable or [])
+            occupied = set()
+            for item in found:
+                for checkout in item.checkouts:
+                    occupied.add(checkout.path)
+            self._mark_not_found(found_ids, unreadable or [], occupied)
             self._assign_names()
             self._drop_orphans()
             present = []
@@ -275,21 +292,18 @@ class Store:
                 return None
             return row["value"]
 
-    def _claim_id(self, item: FoundProject, found_keys: set[str]) -> str | None:
-        """Return the ID that a found project already has, or None if it is new.
+    def _claim_id_by_key(self, item: FoundProject, found_keys: set[str]) -> str | None:
+        """Return the ID stored for a found project's key, or None.
 
-        If it was stored more than once, the oldest ID is kept and the others are deleted.
+        A rename by letter case alone changes the key's spelling, and earlier versions then
+        stored the project again. The oldest ID is kept and such duplicates are deleted.
         """
         matches = []
-        rows = self._connection.execute(
-            "SELECT id, local_key, path FROM projects ORDER BY rowid"
-        ).fetchall()
-        for row in rows:
-            if row["local_key"] == item.local_key:
+        for row in self._rows():
+            key = row["local_key"]
+            if key == item.local_key:
                 matches.append(row["id"])
-            # The key changes when a folder gains or loses its repository, or is renamed by
-            # letter case. Same place, same project.
-            elif row["local_key"] not in found_keys and _is_place(Path(row["path"]), item.path):
+            elif key not in found_keys and _is_place(Path(key), Path(item.local_key)):
                 matches.append(row["id"])
         for project_id in matches[1:]:
             self._connection.execute("DELETE FROM projects WHERE id = ?", (project_id,))
@@ -297,8 +311,27 @@ class Store:
             return matches[0]
         return None
 
-    def _mark_not_found(self, found_ids: set[str], unreadable: list[Path]) -> None:
-        for row in self._connection.execute("SELECT id, path FROM projects").fetchall():
+    def _matching_id_by_path(self, item: FoundProject, found_keys: set[str]) -> str | None:
+        """Return the ID of a project that was not found by key and was at this path, or None.
+
+        The key changes when a folder gains or loses its repository.
+        """
+        for row in self._rows():
+            if row["local_key"] not in found_keys and _is_place(Path(row["path"]), item.path):
+                return row["id"]
+        return None
+
+    def _rows(self) -> list[sqlite3.Row]:
+        """Return the identity of every stored project, oldest first."""
+        return self._connection.execute(
+            "SELECT id, local_key, path FROM projects ORDER BY rowid"
+        ).fetchall()
+
+    def _mark_not_found(
+        self, found_ids: set[str], unreadable: list[Path], occupied: set[Path]
+    ) -> None:
+        """Set the state of projects not found. occupied holds the checkouts that were."""
+        for row in self._rows():
             path = Path(row["path"])
             unknown = False
             for folder in unreadable:
@@ -307,7 +340,8 @@ class Store:
             if row["id"] in found_ids or unknown:
                 continue
             state = HIDDEN
-            if _is_gone(path):
+            # Its folder may be there again as a checkout of another repository.
+            if _is_gone(path) or (path in occupied and _is_gone(Path(row["local_key"]))):
                 state = MISSING
             self._connection.execute(
                 "UPDATE projects SET missing = ? WHERE id = ?", (state, row["id"])

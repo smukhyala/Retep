@@ -377,3 +377,96 @@ def test_link_at_a_deleted_projects_place_does_not_pass_on_its_id(store, tmp_pat
 
     assert len(after) == 1 and after[0].path == new
     assert after[0].id != before.id
+
+
+def states(store: Store) -> dict:
+    """Return each project's name and whether it is missing, by ID."""
+    result = {}
+    for project in store.projects():
+        assert project.hidden is False
+        result[project.id] = (project.name, project.missing)
+    return result
+
+
+# The bare repository's path is its first worktree: "alpha" would become it, "zeta" not.
+@pytest.mark.parametrize("name", ["alpha", "zeta"])
+@pytest.mark.parametrize("bare_is_older", [False, True])
+def test_worktree_at_a_moved_projects_place_does_not_replace_it(
+    store, tmp_path, name, bare_is_older
+):
+    root = tmp_path.resolve() / "projects"
+    root.mkdir()
+    seed = make_repo(tmp_path / "seed")
+    bare = root / "bare.git"
+    if not bare_is_older:
+        make_repo(root / name)
+        scan_and_sync(store, root)
+    git(seed, "clone", "--quiet", "--bare", str(seed), str(bare))
+    git(bare, "worktree", "add", "--quiet", "-b", "beta", str(root / "beta"))
+    scan_and_sync(store, root)
+    if bare_is_older:
+        make_repo(root / name)
+        scan_and_sync(store, root)
+    ids = {}
+    for project in store.projects():
+        ids[project.name] = project.id
+    assert sorted(ids) == sorted([name, "beta"])
+    (root / name).rename(tmp_path / "away")
+    scan_and_sync(store, root)
+    assert states(store) == {ids[name]: (name, True), ids["beta"]: ("beta", False)}
+
+    git(bare, "worktree", "add", "--quiet", "-b", name, str(root / name))
+    scan_and_sync(store, root)
+
+    after = {}
+    for project in store.projects():
+        after[project.id] = project
+    assert sorted(after) == sorted(ids.values())
+    assert after[ids[name]].missing is True
+    assert after[ids["beta"]].missing is False
+    assert len(after[ids["beta"]].checkouts) == 2
+
+    back = (tmp_path / "away").rename(root / "back")
+    scan_and_sync(store, root)
+    relinked = store.relink(after[ids[name]].name, back)
+    assert relinked.id == ids[name] and relinked.path == back
+    first = min(name, "beta")
+    assert states(store) == {ids[name]: ("back", False), ids["beta"]: (first, False)}
+
+
+def test_bare_repository_added_by_name_beside_its_worktree_can_be_stored(store, tmp_path):
+    root = tmp_path.resolve() / "projects"
+    seed = make_repo(tmp_path / "seed")
+    root.mkdir()
+    bare = root / "bare.git"
+    git(seed, "clone", "--quiet", "--bare", str(seed), str(bare))
+    git(bare, "worktree", "add", "--quiet", "-b", "beta", str(root / "beta"))
+
+    # Discovery gives the named folder and the repository in it the same key.
+    found_twice = discover(Config(roots=[root], exclude=[], extra=[bare]), [])
+    first = store.sync_projects(found_twice)
+    again = store.sync_projects(found_twice)
+
+    assert len(first) == 1 and again[0].id == first[0].id
+
+
+def test_path_does_not_give_away_an_id_that_a_key_still_matches(store, folding):
+    """A renamed repository keeps its ID when a new project now has its old main path."""
+    holder = folding / "Data"
+    holder.mkdir()
+    place = folding / "place"
+    git(folding, "init", "--quiet", "--separate-git-dir", str(holder / "one.git"), str(place))
+    before = scan_and_sync(store, folding)[0]
+    assert before.path == place
+    holder.rename(folding / "data")
+    moved = place.rename(folding / "z-moved")
+    (moved / ".git").write_text(f"gitdir: {folding / 'data' / 'one.git'}\n")
+    make_repo(place)
+
+    scan_and_sync(store, folding)
+
+    after = {}
+    for project in store.projects():
+        after[project.path] = project.id
+    assert sorted(after) == [place, moved]
+    assert after[moved] == before.id

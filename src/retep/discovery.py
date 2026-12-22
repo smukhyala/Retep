@@ -121,9 +121,10 @@ def is_excluded(folder: Path, project: Project, config: Config) -> bool:
     folder = paths.true_path(folder)
     for path in config.exclude:
         excluded = _resolve(path.expanduser())
-        if excluded is None or project.path.is_relative_to(excluded):
+        if excluded is None or paths.is_inside(project.path, excluded):
             continue
-        if folder.is_relative_to(excluded):
+        # A deleted folder has no spelling on disk to compare.
+        if paths.is_inside(folder, excluded):
             return True
     return False
 

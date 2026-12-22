@@ -729,6 +729,9 @@ def test_folder_in_another_letter_case_belongs_to_its_project(folding):
     assert project_for(folding / "APP" / "gone", [project]) is project
     assert is_excluded(app / "private" / "deep", project, config)
     assert is_excluded(app / "Private" / "gone", project, config)
+    (app / "private" / "deep").rmdir()
+    (app / "private").rmdir()
+    assert is_excluded(app / "private" / "deep", project, config)
     assert not is_excluded(app / "src", project, config)
 
 
