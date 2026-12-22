@@ -283,6 +283,26 @@ def test_killed_supervisor_leaves_a_record_of_a_writer_in_its_own_session(attemp
     assert_nothing_writes(attempt, writer)
 
 
+def test_new_programs_are_recorded_before_the_next_regular_check(attempt):
+    code = "import sys; from retep import supervisor; from pathlib import Path; "
+    code += "supervisor.CHECK_SECONDS = 1000; supervisor.run(Path(sys.argv[1]))"
+    attempt.prepare(command=[sys.executable, "-c", LEAVES_WRITER, "own-session", "stay"])
+    supervisor = subprocess.Popen([sys.executable, "-c", code, str(attempt.folder)])
+    try:
+        wait_until((attempt.workspace / "written").exists)
+        writer = processes.identify(int((attempt.folder / "output.jsonl").read_text()))
+        attempt.records.append(writer)
+        file = attempt.folder / processes.DESCENDANTS_FILE
+        wait_until(lambda: file.exists() and vars(writer) in json.loads(file.read_text()), 3)
+    finally:
+        supervisor.kill()
+        supervisor.wait()
+    stop_tree(attempt.process()["agent"])
+    assert is_alive(writer)
+    stop_leftovers(attempt.folder)
+    assert_nothing_writes(attempt, writer.pid)
+
+
 def test_no_leftovers_without_a_record_of_them(attempt):
     stop_leftovers(attempt.folder)
 

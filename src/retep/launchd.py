@@ -40,6 +40,7 @@ def plist() -> bytes:
     """Return the service definition."""
     search = [
         str(Path.home() / ".local" / "bin"),
+        "/opt/homebrew/bin",
         "/usr/local/bin",
         "/usr/bin",
         "/bin",

@@ -157,6 +157,16 @@ def test_denied_files_are_listed(codex, agent, request_for, tmp_path):
     assert table[str(workspace / "keys" / "server.pem")] == "deny"
 
 
+@pytest.mark.parametrize("name", ["[slug]/.env", "a*.pem", "id_?"])
+def test_denied_name_that_codex_could_take_for_a_pattern_is_refused(
+    codex, agent, request_for, tmp_path, name
+):
+    """Codex might then leave the file open, so nothing is launched."""
+    with pytest.raises(ValueError, match="cannot be closed") as caught:
+        agent.launch(request_for("read", denied=[tmp_path / "workspace" / name]))
+    assert name in str(caught.value) and "\n" not in str(caught.value)
+
+
 def test_no_bypass_or_danger_flag_ever(codex, agent, request_for):
     for profile in ["read", "edit", "edit+network"]:
         for session_id in [None, "thread-7"]:
@@ -376,6 +386,26 @@ def test_event_text_is_redacted_and_bounded(agent):
     assert len(output) == 4000 and "hunter2" not in output
     # The end of a command's output says how it ended.
     assert output.endswith("the end")
+
+
+def test_text_that_is_not_valid_unicode_can_still_be_stored(agent, tmp_path):
+    """JSON can name half a character, which neither a file nor the database accepts."""
+    half = "a \ud800 b"
+    lines = [
+        item("item.completed", "agent_message", text=half),
+        item("item.completed", "command_execution", command=half, aggregated_output=half),
+        item("item.completed", "file_change", changes=[{"path": half, "kind": "add"}]),
+    ]
+    events = events_of(agent, lines)
+    assert len(events) == 3
+    for kind, text, data in events:
+        assert text == "a ? b"
+    assert events[1][2]["output"] == "a ? b"
+    output = tmp_path / "output.jsonl"
+    report = report_text(outcome="blocked", summary=half, reason=half)
+    output.write_text(item("item.completed", "agent_message", text=report) + "\n")
+    assert agent.report(output) == Report("blocked", "a ? b", None, "a ? b")
+    assert agent.session_id(line("thread.started", thread_id=half)) is None
 
 
 def test_prompt_gives_the_task_and_the_rules(tmp_path):

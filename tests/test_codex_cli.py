@@ -124,8 +124,8 @@ def test_a_program_near_home_never_opens_home(location):
     table = filesystem(build_command(codex, "read", False, SCHEMA))
     assert table[str(codex.resolve())] == "read"
     home = Path.home().resolve()
-    for key in table:
-        if key.startswith("/"):
+    for key, rule in table.items():
+        if key.startswith("/") and rule != "deny":
             assert not home.is_relative_to(key)
             assert Path(key) != home / ".local"
 

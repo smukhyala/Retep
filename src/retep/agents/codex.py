@@ -19,6 +19,8 @@ NOT_INSTALLED = "Codex is not installed."
 TEXT_LIMIT = 4000
 OUTCOMES = ["done", "blocked", "needs_approval"]
 REPORT_FIELDS = {"outcome", "summary", "requested_profile", "reason"}
+# In a path these may make Codex read it as a pattern, which then does not match the file.
+PATTERN_CHARACTERS = "*?[]"
 CHANGES = ["add", "update", "delete"]
 
 
@@ -52,8 +54,9 @@ class CodexAgent(Agent):
         for path in request.denied:
             # A link is closed together with the file it points to.
             path = request.workspace / path
-            denied.append(path)
-            denied.append(path.resolve())
+            for closed in [path, path.resolve()]:
+                _refuse_pattern(closed)
+                denied.append(closed)
         command = codex_cli.build_command(
             program,
             access,
@@ -103,6 +106,8 @@ class CodexAgent(Agent):
         # It goes back on a command line, where a dash would make it an option.
         if type(thread) is not str or thread == "" or thread.startswith("-"):
             return None
+        if not thread.isprintable():
+            return None
         return thread
 
     def report(self, output: Path) -> Report | None:
@@ -149,14 +154,27 @@ def _parse_report(message: str) -> Report | None:
     if reason is not None:
         if type(reason) is not str:
             return None
-        reason = redact(reason)
-    return Report(data["outcome"], redact(data["summary"]), data["requested_profile"], reason)
+        reason = _clean(reason)
+    return Report(data["outcome"], _clean(data["summary"]), data["requested_profile"], reason)
+
+
+def _refuse_pattern(path: Path) -> None:
+    for character in PATTERN_CHARACTERS:
+        if character in str(path):
+            message = f"{path} cannot be closed to the agent, because its path contains"
+            raise ValueError(f'{message} "{character}".')
+
+
+def _clean(text: str) -> str:
+    """Return a text redacted. A text that is not a string raises TypeError."""
+    # JSON can name half a character, which neither a file nor the database accepts.
+    return redact(text).encode("utf-8", "replace").decode("utf-8")
 
 
 def _bounded(text: str) -> str:
-    """Return the start of a text, redacted. A text that is not a string raises TypeError."""
-    # Redact first: cutting could leave part of a secret that no longer looks like one.
-    return redact(text)[:TEXT_LIMIT]
+    """Return the start of a text, cleaned. A text that is not a string raises TypeError."""
+    # Clean first: cutting could leave part of a secret that no longer looks like one.
+    return _clean(text)[:TEXT_LIMIT]
 
 
 def _command_events(item: dict) -> list[ParsedEvent]:
@@ -164,7 +182,7 @@ def _command_events(item: dict) -> list[ParsedEvent]:
     if type(exit_code) is not int:
         exit_code = None
     # The end of the output says how the command ended.
-    output = redact(item.get("aggregated_output") or "")[-TEXT_LIMIT:]
+    output = _clean(item.get("aggregated_output") or "")[-TEXT_LIMIT:]
     data = {"exit_code": exit_code, "output": output}
     return [ParsedEvent("command", _bounded(item["command"]), data)]
 

@@ -19,8 +19,8 @@ and writes these:
     setup.log      all output of the setup command
     output.jsonl   the agent's stdout
     errors.log     the agent's stderr
-    descendants.json    [ProcessRecord]: the running program and what it started, brought up to
-                    date every CHECK_SECONDS, for processes.stop_leftovers
+    descendants.json    [ProcessRecord]: the running program and what it started, new ones
+                    within SAVE_SECONDS, for processes.stop_leftovers
     result.json    {"stage": "setup" | "agent", "exit_code": int | null, "stopped": bool,
                     "error": str | null, "finished_at": float}    written once, in one step
 
@@ -48,6 +48,8 @@ GRACE_SECONDS = 3
 SIGNALS = {signal.SIGTERM, signal.SIGCHLD}
 # How often to look through all processes and save which ones belong to the program.
 CHECK_SECONDS = 2
+# New processes are saved sooner, but not more often than this.
+SAVE_SECONDS = 0.25
 
 
 @dataclass
@@ -171,16 +173,25 @@ def _start(attempt_folder: Path, launch: dict, stage: str) -> subprocess.Popen:
 def _wait(pid: int, family: processes.Family, attempt_folder: Path) -> bool:
     """Wait until a program ends or a stop is requested. Return whether it was a stop."""
     next_check = time.monotonic() + CHECK_SECONDS
+    next_save = time.monotonic()
+    saved = {}
     while True:
         # WNOWAIT keeps the ended program's ID reserved while its group is being stopped.
         has_ended = os.waitid(os.P_PID, pid, os.WEXITED | os.WNOHANG | os.WNOWAIT) is not None
         if has_ended or _stop_requested():
             return _stop_requested()
-        family.follow(max(0, next_check - time.monotonic()))
         if time.monotonic() >= next_check:
             family.refresh()
-            _save(family, attempt_folder)
             next_check = time.monotonic() + CHECK_SECONDS
+        wake = next_check
+        if family.known != saved:
+            if time.monotonic() >= next_save:
+                _save(family, attempt_folder)
+                saved = dict(family.known)
+                next_save = time.monotonic() + SAVE_SECONDS
+            else:
+                wake = min(next_check, next_save)
+        family.follow(max(0, wake - time.monotonic()))
 
 
 def _save(family: processes.Family, attempt_folder: Path) -> None:
