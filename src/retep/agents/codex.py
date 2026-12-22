@@ -1,6 +1,5 @@
 """Runs jobs with the Codex CLI."""
 
-import json
 from pathlib import Path
 
 from retep import codex_cli
@@ -12,13 +11,17 @@ from retep.agents.base import (
     base_environment,
     register,
 )
+from retep.agents.output import (
+    TEXT_LIMIT,
+    bounded,
+    clean,
+    message_text,
+    parse_object,
+    parse_report,
+)
 from retep.models import PROFILES, Report
-from retep.redact import redact
 
 NOT_INSTALLED = "Codex is not installed."
-TEXT_LIMIT = 4000
-OUTCOMES = ["done", "blocked", "needs_approval"]
-REPORT_FIELDS = {"outcome", "summary", "requested_profile", "reason"}
 # In a path these may make Codex read it as a pattern, which then does not match the file.
 PATTERN_CHARACTERS = "*?[]"
 CHANGES = ["add", "update", "delete"]
@@ -81,7 +84,7 @@ class CodexAgent(Agent):
 
     def read_line(self, line: str) -> list[ParsedEvent]:
         """Return the events in one line of Codex's JSON output."""
-        data = _parse_object(line)
+        data = parse_object(line)
         try:
             if data["type"] == "turn.completed":
                 return _usage_events(data["usage"])
@@ -90,7 +93,7 @@ class CodexAgent(Agent):
                 return []
             item = data["item"]
             if item["type"] == "agent_message":
-                return [ParsedEvent("message", _message(item["text"]), {})]
+                return [ParsedEvent("message", message_text(item["text"]), {})]
             if item["type"] == "command_execution":
                 return _command_events(item)
             if item["type"] == "file_change":
@@ -101,7 +104,7 @@ class CodexAgent(Agent):
 
     def session_id(self, line: str) -> str | None:
         """Return the thread ID if this line starts the thread."""
-        data = _parse_object(line)
+        data = parse_object(line)
         if data.get("type") != "thread.started":
             return None
         thread = data.get("thread_id")
@@ -118,7 +121,7 @@ class CodexAgent(Agent):
         try:
             with output.open(encoding="utf-8", errors="replace") as lines:
                 for line in lines:
-                    data = _parse_object(line)
+                    data = parse_object(line)
                     try:
                         if data["type"] != "item.completed":
                             continue
@@ -130,34 +133,7 @@ class CodexAgent(Agent):
             return None
         if type(message) is not str:
             return None
-        return _parse_report(message)
-
-
-def _parse_object(text: str) -> dict:
-    """Return the JSON object in a text, or an empty one."""
-    try:
-        data = json.loads(text)
-    except (ValueError, RecursionError):
-        return {}
-    if type(data) is not dict:
-        return {}
-    return data
-
-
-def _parse_report(message: str) -> Report | None:
-    data = _parse_object(message)
-    if set(data) != REPORT_FIELDS:
-        return None
-    if data["outcome"] not in OUTCOMES or type(data["summary"]) is not str:
-        return None
-    if data["requested_profile"] is not None and data["requested_profile"] not in PROFILES:
-        return None
-    reason = data["reason"]
-    if reason is not None:
-        if type(reason) is not str:
-            return None
-        reason = _clean(reason)
-    return Report(data["outcome"], _clean(data["summary"]), data["requested_profile"], reason)
+        return parse_report(parse_object(message))
 
 
 def _refuse_pattern(path: Path) -> None:
@@ -167,37 +143,14 @@ def _refuse_pattern(path: Path) -> None:
             raise ValueError(f'{message} "{character}".')
 
 
-def _clean(text: str) -> str:
-    """Return a text redacted. A text that is not a string raises TypeError."""
-    # JSON can name half a character, which neither a file nor the database accepts.
-    return redact(text).encode("utf-8", "replace").decode("utf-8")
-
-
-def _bounded(text: str) -> str:
-    """Return the start of a text, cleaned. A text that is not a string raises TypeError."""
-    # Clean first: cutting could leave part of a secret that no longer looks like one.
-    return _clean(text)[:TEXT_LIMIT]
-
-
-def _message(text: str) -> str:
-    """Return what the agent said. Its report is JSON, so only the words in it are kept."""
-    if type(text) is str:
-        report = _parse_report(text)
-        if report is not None:
-            text = report.summary
-            if report.reason:
-                text = f"{text}\nReason: {report.reason}"
-    return _bounded(text)
-
-
 def _command_events(item: dict) -> list[ParsedEvent]:
     exit_code = item.get("exit_code")
     if type(exit_code) is not int:
         exit_code = None
     # The end of the output says how the command ended.
-    output = _clean(item.get("aggregated_output") or "")[-TEXT_LIMIT:]
+    output = clean(item.get("aggregated_output") or "")[-TEXT_LIMIT:]
     data = {"exit_code": exit_code, "output": output}
-    return [ParsedEvent("command", _bounded(item["command"]), data)]
+    return [ParsedEvent("command", bounded(item["command"]), data)]
 
 
 def _file_events(item: dict) -> list[ParsedEvent]:
@@ -208,7 +161,7 @@ def _file_events(item: dict) -> list[ParsedEvent]:
         kind = change["kind"]
         if kind not in CHANGES:
             kind = "update"
-        events.append(ParsedEvent("file", _bounded(change["path"]), {"change": kind}))
+        events.append(ParsedEvent("file", bounded(change["path"]), {"change": kind}))
     return events
 
 

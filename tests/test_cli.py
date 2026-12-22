@@ -10,6 +10,7 @@ from typer.testing import CliRunner
 from retep import (
     cli,
     client,
+    claude_cli,
     codex_cli,
     commands,
     config,
@@ -373,6 +374,7 @@ def test_interrupting_the_daemon_returns_to_the_prompt(monkeypatch, capsys):
 
 def test_doctor_reports_everything_and_changes_nothing(fake, monkeypatch):
     monkeypatch.setattr(codex_cli, "find_codex", lambda: paths.Path("/x/codex"))
+    monkeypatch.setattr(claude_cli, "find_claude", lambda: None)
     monkeypatch.setattr(shutil, "which", lambda name: "/usr/bin/git")
     config.save(config.suggested())
     before = sorted(paths.home().iterdir())
@@ -387,6 +389,7 @@ def test_doctor_reports_everything_and_changes_nothing(fake, monkeypatch):
         "database": False,
         "git": True,
         "codex": True,
+        "claude": False,
     }
     assert sorted(paths.home().iterdir()) == before
 

@@ -1,10 +1,10 @@
 # Retep
 
-A local layer that discovers the state of my projects, helps me decide what to work on, and runs existing coding agents (Codex first, then Claude Code) from my terminal or phone.
+A local layer that discovers the state of my projects, helps me decide what to work on, and runs existing coding agents (Codex and Claude Code) from my terminal or phone.
 
 Retep connects agents rather than being one. Projects, job history and remote access stay with Retep when an agent or model is swapped out.
 
-**Status:** `retep status` works on real projects: 29 repositories, one with about 295 worktrees, refresh in under 10 seconds. Background jobs with Codex work from the terminal. They are tested end to end with a stand-in for Codex, and with the real one on throwaway projects. Phone access is built and tested with a temporary folder in place of iCloud Drive, but nobody has used it from a real phone yet. Claude Code comes later.
+**Status:** `retep status` works on real projects: 29 repositories, one with about 295 worktrees, refresh in under 10 seconds. Background jobs with Codex or Claude Code work from the terminal. They are tested with the real agents on throwaway projects. Phone access is built and tested with a temporary folder in place of iCloud Drive, but nobody has used it from a real phone yet.
 
 ## Setup
 
@@ -34,7 +34,7 @@ Every command takes `--json`. `retep` alone opens a prompt where the same comman
 | `projects relink <name> <path>` | Reconnect a project that moved |
 | `projects allow <name>` | Let agents run in a project, after showing its folder and setup command. `--setup CMD` or `--no-setup` replaces the proposed command |
 | `projects disallow <name>` | Refuse new jobs there |
-| `run <project> <task>` | Start a job. Options: `--profile read`, `edit` (the default) or `edit+network`, `--from REF`, `--agent A`, `--follow`. With `--follow` it exits with 1 unless the job succeeds |
+| `run <project> <task>` | Start a job. Options: `--profile read`, `edit` (the default) or `edit+network`, `--from REF`, `--agent codex` (the default) or `claude`, `--follow`. With `--follow` it exits with 1 unless the job succeeds |
 | `jobs`, `jobs <id>` | List jobs, newest first, or show one with its report, branch, changed files and next step |
 | `logs <id>` | Show a job's events. `--follow` keeps watching, and Ctrl-C ends only the watching. `--raw` shows all output of the setup command and the agent |
 | `stop <id>` | Stop a job, or drop an interrupted one. Its work is kept |
@@ -60,7 +60,8 @@ uv run retep logs <id> --follow
 ```
 
 - In a repository, each job works in its own worktree on the branch `retep/<id>`. It starts from the last commit, so uncommitted changes are not included. Retep commits the result there, and never pushes, merges or touches your main folder.
-- A folder without a repository allows only `--profile read`.
+- A folder without a repository allows only `--profile read`, and only Codex.
+- Claude Code needs version 2.1.355 or newer, signed in. Set `default_agent = "claude"` in `config.toml` to use it for every job. It takes no jobs from the phone yet. Its log does not show how a command ended.
 - Two jobs run at once and the rest wait. Change `max_jobs` in `config.toml` for more.
 - A job keeps running when you close the terminal or restart the daemon. Retep never starts the same attempt twice.
 - When an attempt ends or is stopped, Retep ends everything the agent started in its sandbox. A setup command has no sandbox: a program it leaves behind can go unnoticed if it detaches itself and hides or clears its environment, as macOS's own programs do. Do not start services in a setup command.
