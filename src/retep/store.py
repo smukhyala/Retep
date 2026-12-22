@@ -10,6 +10,7 @@ from pathlib import Path
 
 from retep.discovery import is_same
 from retep.models import Checkout, CollectorError, Fact, FoundProject, Project
+from retep.paths import is_inside, true_path
 
 SCHEMA_VERSION = 1
 
@@ -97,7 +98,7 @@ class Store:
                 found_keys.add(item.local_key)
             found_ids = set()
             for item in found:
-                project_id = self._matching_id(item, found_keys)
+                project_id = self._claim_id(item, found_keys)
                 if project_id is None:
                     project_id = secrets.token_hex(6)
                     self._connection.execute(
@@ -153,7 +154,7 @@ class Store:
                     original = project
                 if project.missing or project.hidden:
                     continue
-                if project.path.resolve() == new_path.resolve():
+                if true_path(project.path) == true_path(new_path):
                     duplicate = project
             if original is None:
                 raise ValueError(f"There is no project named {name}.")
@@ -274,24 +275,26 @@ class Store:
                 return None
             return row["value"]
 
-    def _matching_id(self, item: FoundProject, found_keys: set[str]) -> str | None:
-        row = self._connection.execute(
-            "SELECT id FROM projects WHERE local_key = ?", (item.local_key,)
-        ).fetchone()
-        if row is not None:
-            return row["id"]
-        # The key changes when a folder gains or loses its repository. Same place, same project.
+    def _claim_id(self, item: FoundProject, found_keys: set[str]) -> str | None:
+        """Return the ID that a found project already has, or None if it is new.
+
+        If it was stored more than once, the oldest ID is kept and the others are deleted.
+        """
+        matches = []
         rows = self._connection.execute(
-            "SELECT id, local_key FROM projects WHERE path = ?", (str(item.path),)
+            "SELECT id, local_key, path FROM projects ORDER BY rowid"
         ).fetchall()
         for row in rows:
-            if row["local_key"] not in found_keys:
-                return row["id"]
-        # A Mac's disk ignores letter case, so after such a rename the old path still works.
-        rows = self._connection.execute("SELECT id, local_key, path FROM projects").fetchall()
-        for row in rows:
-            if row["local_key"] not in found_keys and is_same(Path(row["path"]), item.path):
-                return row["id"]
+            if row["local_key"] == item.local_key:
+                matches.append(row["id"])
+            # The key changes when a folder gains or loses its repository, or is renamed by
+            # letter case. Same place, same project.
+            elif row["local_key"] not in found_keys and _is_place(Path(row["path"]), item.path):
+                matches.append(row["id"])
+        for project_id in matches[1:]:
+            self._connection.execute("DELETE FROM projects WHERE id = ?", (project_id,))
+        if matches:
+            return matches[0]
         return None
 
     def _mark_not_found(self, found_ids: set[str], unreadable: list[Path]) -> None:
@@ -299,7 +302,7 @@ class Store:
             path = Path(row["path"])
             unknown = False
             for folder in unreadable:
-                if path.is_relative_to(folder):
+                if is_inside(path, folder):
                     unknown = True
             if row["id"] in found_ids or unknown:
                 continue
@@ -366,6 +369,16 @@ class Store:
         self._connection.execute(
             "DELETE FROM errors WHERE project_id NOT IN (SELECT id FROM projects WHERE missing = 0)"
         )
+
+
+def _is_place(known: Path, found: Path) -> bool:
+    """Say whether two paths are one place, spelled the same but for letter case.
+
+    is_same alone would follow a link left where a deleted project was.
+    """
+    if known == found:
+        return True
+    return str(known).casefold() == str(found).casefold() and is_same(known, found)
 
 
 def _is_gone(folder: Path) -> bool:

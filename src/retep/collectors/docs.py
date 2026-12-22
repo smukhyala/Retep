@@ -5,6 +5,7 @@ from pathlib import Path
 
 from retep.collectors.base import Context, ProjectCollector, register
 from retep.models import Fact, Project
+from retep.paths import true_path
 from retep.redact import redact
 
 KNOWN_NAMES = ["AGENTS.md", "README.md", "STATUS.md", "TASKS.md", "DECISIONS.md"]
@@ -61,19 +62,19 @@ def _documents(project: Project, context: Context) -> list[Path]:
     """Return the known documents that are safe to read, each once."""
     closed = set()
     for path in context.config.exclude:
-        closed.add(path.expanduser().resolve())
+        closed.add(true_path(path.expanduser()))
     for other in context.projects:
         if other.id != project.id:
-            closed.add(other.path.resolve())
-    root = project.path.resolve()
+            closed.add(true_path(other.path))
+    root = true_path(project.path)
     targets = set()
     result = []
     for folder in FOLDERS:
         for name in KNOWN_NAMES:
             path = project.path / folder / name
             # A link may only lead to a known document inside this project.
-            target = path.resolve()
-            if target.name not in KNOWN_NAMES or not target.is_relative_to(root):
+            target = true_path(path)
+            if path.resolve().name not in KNOWN_NAMES or not target.is_relative_to(root):
                 continue
             if target in targets or _is_closed(target, root, closed):
                 continue

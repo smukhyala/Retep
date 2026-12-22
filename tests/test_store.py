@@ -1,10 +1,14 @@
 import sqlite3
 import threading
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from conftest import git, make_repo
 
 from retep import paths
+from retep.config import Config
+from retep.discovery import discover
 from retep.models import Checkout, Fact, FoundProject
 from retep.store import Store
 
@@ -288,3 +292,88 @@ def test_folder_renamed_only_by_letter_case_keeps_its_id(store, tmp_path, kind):
         "App": (ids["app"], new, False, False),
         "other": (ids["other"], other, False, False),
     }
+
+
+@pytest.fixture
+def folding(tmp_path):
+    """An empty approved root on a disk that ignores letter case."""
+    root = tmp_path.resolve() / "projects"
+    root.mkdir()
+    if not (tmp_path / "PROJECTS").exists():
+        pytest.skip("this disk tells letter case apart")
+    return root
+
+
+def scan_and_sync(store: Store, root: Path) -> list:
+    return store.sync_projects(discover(Config(roots=[root], exclude=[]), []))
+
+
+@pytest.mark.parametrize("place", [".worktrees/tree", "../tree"])
+@pytest.mark.parametrize("folder", ["App", "Group/App"])
+def test_case_rename_of_a_repository_with_a_worktree_keeps_one_project(
+    store, folding, place, folder
+):
+    repo = make_repo(folding / folder)
+    git(repo, "worktree", "add", "--quiet", "-b", "side", str(repo / place))
+    before = scan_and_sync(store, folding)[0]
+    top = folder.split("/")[0]
+    (folding / top).rename(folding / top.lower())
+    renamed = folding / folder.replace(top, top.lower())
+    tree = (renamed / place).resolve()
+
+    for repaired in [False, True]:
+        if repaired:
+            git(renamed, "worktree", "repair", str(tree))
+        scan_and_sync(store, folding)
+        after = store.projects()
+        assert len(after) == 1
+        assert after[0].id == before.id
+        assert (after[0].path, after[0].name) == (renamed, renamed.name)
+        assert after[0].hidden is False and after[0].missing is False
+        checkouts = []
+        for checkout in after[0].checkouts:
+            checkouts.append((checkout.path, checkout.is_main))
+        assert checkouts == [(renamed, True), (tree, False)]
+
+
+@pytest.mark.parametrize("final", ["App", "app"])
+def test_duplicate_left_by_a_case_rename_is_merged_into_the_older(store, folding, final):
+    repo = make_repo(folding / "App")
+    git(repo, "worktree", "add", "--quiet", "-b", "side", str(folding / "tree"))
+    make_repo(folding / "other")
+    config = Config(roots=[folding], exclude=[])
+    first = discover(config, [])
+    older = store.sync_projects(first)[0]
+    # What earlier versions stored: the same repository once more, spelled the new way.
+    renamed = folding / "app"
+    second = replace(first[0], local_key=str(renamed / ".git"), path=renamed)
+    younger = None
+    for project in store.sync_projects([*first, second]):
+        if project.path == renamed:
+            younger = project
+    store.replace_facts("git", younger.id, [make_fact(younger.id)], None)
+    repo.rename(folding / final)
+
+    scan_and_sync(store, folding)
+
+    after = {}
+    for project in store.projects():
+        after[project.name] = project
+    assert sorted(after) == [final, "other"]
+    assert after[final].id == older.id
+    assert after[final].hidden is False and after[final].missing is False
+    assert store.facts() == []
+
+
+def test_link_at_a_deleted_projects_place_does_not_pass_on_its_id(store, tmp_path):
+    root = tmp_path.resolve() / "projects"
+    old = make_repo(root / "old")
+    before = scan_and_sync(store, root)[0]
+    old.rename(tmp_path / "away")
+    new = make_repo(root / "new")
+    old.symlink_to(new)
+
+    after = scan_and_sync(store, root)
+
+    assert len(after) == 1 and after[0].path == new
+    assert after[0].id != before.id

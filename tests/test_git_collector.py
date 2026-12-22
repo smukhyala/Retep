@@ -309,3 +309,18 @@ def test_unrelated_nested_repository_is_an_uncommitted_entry(tmp_path):
     repo = make_repo(tmp_path / "repo")
     make_repo(repo / "vendor")
     assert collect(make_project(repo))[0].value["dirty"] == 1
+
+
+def test_worktree_inside_a_project_renamed_by_letter_case_is_not_a_change(tmp_path):
+    root = tmp_path.resolve()
+    repo = make_repo(root / "App")
+    git(repo, "worktree", "add", "--quiet", "-b", "one", str(repo / ".worktrees" / "one"))
+    renamed = repo.rename(root / "app")
+    if not repo.exists():
+        pytest.skip("this disk tells letter case apart")
+    found = discover(Config(roots=[root], exclude=[]), [])[0]
+    assert found.path == renamed
+
+    facts = collect(make_project(found.path, checkouts=found.checkouts))
+
+    assert of_kind(facts, "git.head")[0].value["dirty"] == 0

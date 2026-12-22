@@ -11,6 +11,7 @@ from pathlib import Path
 from retep import discovery
 from retep.collectors.base import Context, MachineCollector, register
 from retep.models import Fact
+from retep.paths import true_path
 
 CLAUDE_LINE_LIMIT = 50
 SECONDS_PER_DAY = 86400
@@ -131,7 +132,7 @@ def _folder(file: Path, line_limit: int, read_cwd) -> Path | None:
                 # A name that is not valid text raises here, as a ValueError.
                 str(folder).encode("utf-8")
                 if folder.is_absolute():
-                    return folder.resolve()
+                    return true_path(folder)
             except (AttributeError, KeyError, TypeError, ValueError, RecursionError):
                 continue
     return None

@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from fnmatch import fnmatchcase
 from pathlib import Path
 
-from retep import gitio
+from retep import gitio, paths
 from retep.config import Config
 from retep.models import Checkout, FoundProject, Project
 from retep.redact import redact
@@ -77,6 +77,7 @@ def unreadable_folder(path: Path, config: Config) -> Path | None:
     """
     if _is_absent(path):
         return None
+    path = paths.true_path(path)
     top = None
     for root in _resolve_all(config.roots):
         if path.is_relative_to(root):
@@ -100,7 +101,7 @@ def unreadable_folder(path: Path, config: Config) -> Path | None:
 
 def project_for(path: Path, projects: list[Project]) -> Project | None:
     """Return the project whose checkout most closely contains path, or None."""
-    path = path.resolve()
+    path = paths.true_path(path)
     best = None
     best_depth = 0
     for project in projects:
@@ -117,6 +118,7 @@ def is_excluded(folder: Path, project: Project, config: Config) -> bool:
 
     An exclusion around the whole project does not count: the user added that project by name.
     """
+    folder = paths.true_path(folder)
     for path in config.exclude:
         excluded = _resolve(path.expanduser())
         if excluded is None or project.path.is_relative_to(excluded):
@@ -152,6 +154,13 @@ class _Repository:
             return common.parent
         return common
 
+    def is_within(self, folder: Path) -> bool:
+        """Say whether every known worktree lies in folder. One elsewhere is in use there."""
+        for worktree in self.worktrees:
+            if not worktree.is_relative_to(folder):
+                return False
+        return True
+
     def has_checkout(self) -> bool:
         """A bare repository without worktrees has none."""
         return self.main is not None or bool(self.worktrees)
@@ -162,7 +171,7 @@ class _Search:
         self.roots = _resolve_all(config.roots)
         self.excluded = _resolve_all(config.exclude)
         self.extra = _resolve_all(config.extra)
-        self.user_home = Path.home().resolve()
+        self.user_home = paths.true_path(Path.home())
         self.repositories: dict[Path, _Repository] = {}
         self.folders: set[Path] = set()
         self.visited: set[Path] = set()
@@ -182,6 +191,13 @@ class _Search:
         for root in self.roots:
             if path.is_relative_to(root):
                 return not self.is_excluded(path)
+        return False
+
+    def has_root_between(self, folder: Path, path: Path) -> bool:
+        """Say whether path is under a root that lies below folder."""
+        for root in self.roots:
+            if root != folder and root.is_relative_to(folder) and path.is_relative_to(root):
+                return True
         return False
 
     def walk(self, start: Path, start_depth: int, start_inside: bool) -> None:
@@ -253,12 +269,12 @@ class _Search:
         dot_git = folder / ".git"
         try:
             if dot_git.is_dir():
-                own = dot_git.resolve()
+                own = paths.true_path(dot_git)
             elif dot_git.is_file():
                 text = dot_git.read_text(encoding="utf-8").strip()
                 if not text.startswith("gitdir:"):
                     return None
-                own = (folder / text.removeprefix("gitdir:").strip()).resolve()
+                own = paths.true_path(folder / text.removeprefix("gitdir:").strip())
             else:
                 return None
             if not (own / "HEAD").is_file():
@@ -267,7 +283,8 @@ class _Search:
             is_moved = False
             is_linked = os.path.lexists(own / "commondir")
             if is_linked:
-                common = (own / (own / "commondir").read_text(encoding="utf-8").strip()).resolve()
+                text = (own / "commondir").read_text(encoding="utf-8").strip()
+                common = paths.true_path(own / text)
                 recorded = _recorded_folder(own, common)
                 if recorded is None:
                     return None
@@ -400,28 +417,34 @@ class _Search:
                 continue
             location = repository.location(common)
             for parent in location.parents:
+                # The user approved this root by name, whatever is ignored above it.
+                if self.has_root_between(parent, location):
+                    break
                 if owners.get(parent, common) != common:
                     outer[common] = owners[parent]
                     name = str(location.relative_to(parent))
                     nested.setdefault(parent, {})[name] = common
                     break
 
-        downloads = set()
+        downloads = {}  # repository to the checkout that ignores it
         for folder, names in nested.items():
             try:
-                for name in gitio.ignored(folder, list(names)):
-                    if name in names:
-                        downloads.add(names[name])
+                ignored = gitio.ignored(folder, list(names))
             except gitio.GitError:
                 # Showing a download is better than hiding a project.
                 continue
+            for name in ignored:
+                common = names.get(name)
+                if common is not None and repositories[common].is_within(folder):
+                    downloads[common] = folder
         # What lies in a download came with it.
         before = -1
         while len(downloads) != before:
             before = len(downloads)
             for common, around in outer.items():
-                if around in downloads:
-                    downloads.add(common)
+                if common not in downloads and around in downloads:
+                    if repositories[common].is_within(downloads[around]):
+                        downloads[common] = downloads[around]
 
         kept = {}
         for common, repository in repositories.items():
@@ -460,9 +483,9 @@ def _resolve_all(paths: list[Path]) -> set[Path]:
 
 
 def _resolve(path: Path) -> Path | None:
-    """Resolve a path, or return None when it cannot be one, such as with a NUL byte."""
+    """Return a path's true path, or None when it cannot be one, such as with a NUL byte."""
     try:
-        return path.resolve()
+        return paths.true_path(path)
     except (OSError, ValueError):
         return None
 

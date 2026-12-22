@@ -264,3 +264,14 @@ def test_ignored_nested_repository_is_skipped(tmp_path):
 
     assert sorted(paths_of(facts, "files.recent")) == [".gitignore", "README.md"]
     assert of_kind(facts, "files.output") == []
+
+
+def test_exclusion_typed_in_another_letter_case_is_respected(tmp_path):
+    root = tmp_path.resolve() / "app"
+    write(root / "open.py")
+    write(root / "Closed" / "a.py")
+    if not (root / "closed").exists():
+        pytest.skip("this disk tells letter case apart")
+    config = Config(roots=[], exclude=[root / "closed"])
+
+    assert paths_of(collect(make_project(root), config=config), "files.recent") == ["open.py"]

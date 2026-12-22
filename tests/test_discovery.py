@@ -6,7 +6,14 @@ import pytest
 
 from conftest import git, make_project, make_repo
 from retep.config import Config
-from retep.discovery import SKIP_DIRS, discover, project_for, unreadable_folder, unreadable_roots
+from retep.discovery import (
+    SKIP_DIRS,
+    discover,
+    is_excluded,
+    project_for,
+    unreadable_folder,
+    unreadable_roots,
+)
 from retep.models import Checkout
 
 
@@ -681,3 +688,75 @@ def test_nested_repositories_are_kept_when_the_check_fails(root, monkeypatch):
     monkeypatch.setenv("PATH", str(root))
 
     assert paths_of(scan(root)) == [outer, inner]
+
+
+@pytest.fixture
+def folding(root):
+    """The root, on a disk that ignores letter case."""
+    if not root.with_name("PROJECTS").exists():
+        pytest.skip("this disk tells letter case apart")
+    return root
+
+
+def test_settings_typed_in_another_letter_case_change_nothing(folding):
+    repo = make_repo(folding / "app")
+    tree = add_worktree(repo, folding / "tree")
+    moved = move_worktree(add_worktree(repo, folding / "tree2"), folding / "moved")
+    make_repo(folding / "old" / "app")
+    named = make_repo(folding.parent / "outside" / "named")
+    config = Config(roots=[folding.with_name("PROJECTS"), folding], exclude=[folding / "OLD"])
+    config.extra = [folding.parent / "OUTSIDE" / "Named", folding / "APP"]
+
+    result = discover(config, [folding / "App", folding / "TREE"])
+
+    assert paths_of(result) == [named, repo]
+    checkouts = []
+    for project in result:
+        if project.path == repo:
+            for checkout in project.checkouts:
+                checkouts.append(checkout.path)
+    assert sorted(checkouts) == sorted([repo, tree, moved])
+
+
+def test_folder_in_another_letter_case_belongs_to_its_project(folding):
+    app = folding / "app"
+    (app / "private" / "deep").mkdir(parents=True)
+    project = make_project(app)
+    config = Config(roots=[], exclude=[app / "PRIVATE"])
+
+    assert project_for(folding / "APP" / "private", [project]) is project
+    # Also when the folder has been deleted since.
+    assert project_for(folding / "APP" / "gone", [project]) is project
+    assert is_excluded(app / "private" / "deep", project, config)
+    assert is_excluded(app / "Private" / "gone", project, config)
+    assert not is_excluded(app / "src", project, config)
+
+
+def test_rule_from_above_an_approved_root_hides_nothing_under_it(root):
+    mono = make_repo(root / "mono")
+    ignore(mono, "apps/", "vendor/")
+    mine = make_repo(mono / "apps" / "mine")
+    make_repo(mono / "vendor" / "lib")
+    ignore(mine, "deps/")
+    make_repo(mine / "deps" / "lib")
+
+    result = discover(Config(roots=[root, mono / "apps"], exclude=[]), [])
+
+    assert paths_of(result) == [mono, mine]
+
+
+def test_ignored_repository_with_a_worktree_outside_is_kept(root):
+    outer = make_repo(root / "outer")
+    ignore(outer, "vendor/")
+    used = make_repo(outer / "vendor" / "used")
+    outside = add_worktree(used, root / "used-tree")
+    unused = make_repo(outer / "vendor" / "unused")
+    # These worktrees lie outside the nested repositories, but still in what outer ignores.
+    add_worktree(unused, outer / "vendor" / "unused-tree")
+    inner = make_repo(unused / "inner")
+    add_worktree(inner, outer / "vendor" / "inner-tree")
+
+    result = scan(root)
+
+    assert paths_of(result) == [outer, used]
+    assert result[1].checkouts[1].path == outside

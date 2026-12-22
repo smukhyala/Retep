@@ -6,6 +6,7 @@ from pathlib import Path
 from retep.collectors.base import Context, ProjectCollector, register
 from retep.gitio import GitError, run_git
 from retep.models import Checkout, Fact, Project
+from retep.paths import true_path
 from retep.redact import redact
 
 ACTIVE_SECONDS = 7 * 86400
@@ -63,7 +64,7 @@ def _is_top(path: Path) -> bool:
     if not (path / ".git").exists():
         return False
     top = run_git(path, ["rev-parse", "--show-toplevel"]).rstrip("\n")
-    return Path(top).resolve() == path.resolve()
+    return true_path(Path(top)) == true_path(path)
 
 
 def _read_status(path: Path, timeout: float = STATUS_SECONDS) -> dict:
@@ -94,7 +95,7 @@ def _read_status(path: Path, timeout: float = STATUS_SECONDS) -> dict:
             if entry.endswith("/"):
                 if worktrees is None:
                     worktrees = _read_worktree_paths(path)
-                if (path / entry[2:]).resolve() in worktrees:
+                if true_path(path / entry[2:]) in worktrees:
                     continue
             value["dirty"] += 1
         elif entry.startswith("2 "):
@@ -109,7 +110,7 @@ def _read_worktree_paths(path: Path) -> set[Path]:
     folders = set()
     for field in run_git(path, ["worktree", "list", "--porcelain", "-z"]).split("\0"):
         if field.startswith("worktree "):
-            folders.add(Path(field.removeprefix("worktree ")).resolve())
+            folders.add(true_path(Path(field.removeprefix("worktree "))))
     return folders
 
 

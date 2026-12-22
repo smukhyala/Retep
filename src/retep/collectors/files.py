@@ -8,6 +8,7 @@ from pathlib import Path
 from retep.collectors.base import Context, ProjectCollector, register
 from retep.discovery import SKIP_DIRS
 from retep.models import Fact, Project
+from retep.paths import true_path
 from retep.redact import is_secret_name, redact
 
 MAX_ENTRIES = 20_000
@@ -82,7 +83,7 @@ def _closed_paths(project: Project, context: Context) -> set[Path]:
     closed = set()
     for path in context.config.exclude:
         # Discovery resolves project paths, so exclusions must be resolved to match.
-        closed.add(path.expanduser().resolve())
+        closed.add(true_path(path.expanduser()))
     for other in context.projects:
         if other.id == project.id:
             continue

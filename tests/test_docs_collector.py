@@ -228,3 +228,15 @@ def test_docs_leaves_excluded_paths_alone(tmp_path):
     (project.path / "README.md").write_text("# public\n")
     facts = collect(project, exclude=[project.path / "docs"])
     assert texts(facts, "docs.heading") == ["public"]
+
+
+@pytest.mark.parametrize("typed", ["Docs", "docs", "DOCS"])
+def test_docs_exclusion_typed_in_another_letter_case_is_respected(tmp_path, typed):
+    project = make_project(tmp_path.resolve() / "app")
+    (project.path / "Docs").mkdir()
+    if not (project.path / "docs").exists():
+        pytest.skip("this disk tells letter case apart")
+    (project.path / "Docs" / "TASKS.md").write_text("- [ ] private\n")
+    assert texts(collect(project), "docs.task") == ["private"]
+
+    assert collect(project, exclude=[project.path / typed]) == []

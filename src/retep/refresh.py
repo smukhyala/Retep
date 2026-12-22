@@ -16,6 +16,7 @@ from retep.collectors.base import (
 from retep.config import Config
 from retep.discovery import discover, unreadable_folder, unreadable_roots
 from retep.models import Fact, FoundProject, Project
+from retep.paths import is_inside
 from retep.redact import redact, redact_value
 from retep.store import Store
 
@@ -69,7 +70,7 @@ def _unreadable_folders(
     for root in unreadable_roots(config):
         relevant = os.path.lexists(root)
         for project in known:
-            if project.path.is_relative_to(root):
+            if is_inside(project.path, root):
                 relevant = True
         if relevant:
             result.append(root)
@@ -81,7 +82,7 @@ def _unreadable_folders(
         # A hidden project was already out of view.
         reported = project.hidden or project.path in found_paths
         for folder in result:
-            if project.path.is_relative_to(folder):
+            if is_inside(project.path, folder):
                 reported = True
         if not reported:
             folder = unreadable_folder(project.path, config)

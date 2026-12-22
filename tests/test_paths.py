@@ -31,3 +31,20 @@ def test_files_live_in_home(retep_home):
 def test_short_home_fits_a_socket(short_home):
     assert paths.home() == short_home
     assert len(str(paths.socket_path())) < 104
+
+
+def test_true_path_uses_the_spelling_on_disk(tmp_path):
+    base = tmp_path.resolve()
+    real = base / "Caf\u00e9" / "App"
+    real.mkdir(parents=True)
+    (base / "link").symlink_to(real)
+    assert paths.true_path(base / "link" / "Gone" / "x") == real / "Gone" / "x"
+    if not (base / "caf\u00e9").exists():
+        pytest.skip("this disk tells letter case apart")
+    assert paths.true_path(base / "CAF\u00c9" / "APP") == real
+    assert paths.true_path(base / "CAF\u00c9" / "APP" / "Gone") == real / "Gone"
+    real.chmod(0)
+    try:
+        assert paths.true_path(base / "caf\u00e9" / "app") == real
+    finally:
+        real.chmod(0o700)

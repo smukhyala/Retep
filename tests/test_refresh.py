@@ -379,6 +379,26 @@ def test_project_in_an_unreadable_folder_keeps_its_state_and_is_a_problem(
     assert store.projects()[0].hidden is True
 
 
+def test_disconnected_root_typed_in_another_letter_case_hides_nothing(
+    store, tmp_path, monkeypatch
+):
+    monkeypatch.setattr(psutil, "process_iter", lambda: iter([]))
+    root = tmp_path.resolve() / "projects"
+    make_repo(root / "app")
+    typed = root.with_name("PROJECTS")
+    if not typed.exists():
+        pytest.skip("this disk tells letter case apart")
+    config = Config(roots=[typed], exclude=[])
+    refresh(config, store, [])
+    before = store.projects()
+    root.rename(root.with_name("disconnected"))
+
+    refresh(config, store, [])
+
+    assert store.projects() == before
+    assert store.errors()[0].message == f"cannot read {typed}"
+
+
 def test_closed_store_ends_the_refresh_without_running_the_rest(
     tmp_path, monkeypatch, empty_registry, retep_home
 ):
