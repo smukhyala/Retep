@@ -13,6 +13,11 @@ def test_existing_open_home_is_made_private(retep_home):
     assert stat.S_IMODE(paths.home().stat().st_mode) == 0o700
 
 
+def test_location_creates_nothing():
+    assert not paths.location().exists()
+    assert paths.home() == paths.location()
+
+
 def test_home_defaults_to_dot_retep(monkeypatch):
     monkeypatch.delenv("RETEP_HOME")
     assert paths.home() == Path.home() / ".retep"

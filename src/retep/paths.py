@@ -4,13 +4,17 @@ import os
 from pathlib import Path
 
 
-def home() -> Path:
-    """Return Retep's private folder, creating it with mode 0700."""
+def location() -> Path:
+    """Return where Retep's private folder is or would be, without creating it."""
     override = os.environ.get("RETEP_HOME")
     if override:
-        folder = Path(override)
-    else:
-        folder = Path.home() / ".retep"
+        return Path(override)
+    return Path.home() / ".retep"
+
+
+def home() -> Path:
+    """Return Retep's private folder, creating it with mode 0700."""
+    folder = location()
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
     folder.chmod(0o700)
     return folder
