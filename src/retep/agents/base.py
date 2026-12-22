@@ -66,6 +66,9 @@ class LaunchRequest:
     schema: Path  # a file holding REPORT_SCHEMA
     session_id: str | None  # the vendor session to continue, or None for a new one
     denied: list[Path]  # files in the workspace that must not be readable
+    # An empty folder that the agent's sandbox must be able to read, but not the folder around
+    # it. By this Retep recognises what the agent started. See processes.SANDBOX_MARK.
+    mark: Path
 
 
 @dataclass

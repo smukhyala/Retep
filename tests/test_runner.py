@@ -13,7 +13,7 @@ from conftest import git
 from fake_agent import FakeAgent
 from job_world import World, kill_supervisor, wait_for_file
 
-from retep import attemptfiles, isolation, jobinput, paths, runner
+from retep import attemptfiles, isolation, jobinput, paths, processes, runner
 from retep.agents import base as agents_base
 from retep.models import JobRequest
 from retep.runner import JobError
@@ -613,3 +613,24 @@ def test_requests_from_many_threads(running):
     for job in made:
         assert running.wait(job.id).state == "succeeded"
     assert len(running.agent.launches()) == 4
+
+
+def test_each_attempt_has_an_empty_mark_before_its_command_is_made(world, monkeypatch):
+    launch = world.agent.launch
+    found = []
+
+    def looking(request):
+        found.append((request.mark, list(request.mark.iterdir())))
+        return launch(request)
+
+    monkeypatch.setattr(world.agent, "launch", looking)
+    world.runner.start()
+    job = world.submit("fake:edit")
+    assert world.wait(job.id).state == "succeeded"
+    world.runner.resume(job.id, "again")
+    assert world.wait(job.id).state == "succeeded"
+    marks = []
+    for number in [1, 2]:
+        # Where the supervisor looks for it.
+        marks.append((world.folder(job.id, number) / processes.SANDBOX_MARK, []))
+    assert found == marks

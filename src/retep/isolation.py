@@ -1,12 +1,20 @@
 """Gives each job its own copy of a project, and collects what changed in it."""
 
 import os
+import shutil
 import time
 from dataclasses import dataclass
 from pathlib import Path
 
 from retep import paths
-from retep.gitio import WRITE_SECONDS, GitError, is_running_in, run_git, run_git_write
+from retep.gitio import (
+    WRITE_SECONDS,
+    GitError,
+    end_worktree_add,
+    is_running_in,
+    run_git,
+    run_git_write,
+)
 from retep.models import Project
 from retep.redact import redact
 
@@ -78,12 +86,17 @@ def discard_unused(project: Project, job_id: str) -> None:
     ref = f"refs/heads/{branch}"
     try:
         common_dir = _common_dir(project)
+        path = paths.worktree_folder(job_id).resolve()
+        # It may have outlived Retep. It would make the branch, or write files, later on.
+        end_worktree_add(path)
         if not run_git(project.path, ["for-each-ref", ref]):
             return  # Git makes the branch first, so there is nothing else.
         others = [f"--exclude={branch}", "--branches", "--tags", "--remotes", "HEAD"]
         if run_git(project.path, ["rev-list", "--max-count=1", ref, "--not", *others]):
             raise IsolationError(f"Branch {branch} already exists.")
-        _discard(common_dir, project.path, paths.worktree_folder(job_id).resolve(), branch)
+        _discard(common_dir, project.path, path, branch)
+        # A git that was ended may have removed its worktree while its checkout wrote on.
+        shutil.rmtree(path, ignore_errors=True)
     except (GitError, OSError, ValueError) as error:
         raise IsolationError(f"An unfinished copy could not be removed: {error}") from error
 

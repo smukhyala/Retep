@@ -433,6 +433,8 @@ class Runner:
             attempt_folder = paths.attempt_folder(job_id, attempt.number)
             schema = attempt_folder / "schema.json"
             schema.write_text(json.dumps(base.REPORT_SCHEMA), encoding="utf-8")
+            mark = attempt_folder / processes.SANDBOX_MARK
+            mark.mkdir()
             launch = agent.launch(
                 base.LaunchRequest(
                     workspace=folder,
@@ -442,6 +444,7 @@ class Runner:
                     schema=schema,
                     session_id=session,
                     denied=denied,
+                    mark=mark,
                 )
             )
             contents = {"setup": setup, "agent": asdict(launch), "folder": str(folder)}

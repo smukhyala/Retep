@@ -48,6 +48,7 @@ class CodexAgent(Agent):
             access = "write"
         temporary = request.temporary.resolve()
         readable = codex_cli.tool_folders()
+        readable.append(request.mark.resolve())
         if request.common_dir is not None:
             readable.append(request.common_dir.resolve())
         denied = []

@@ -83,17 +83,52 @@ def is_running_in(git_dir: Path, work_tree: Path) -> bool:
 
     One that an earlier Retep started may still be, after that Retep was killed.
     """
+    return len(_running_in(git_dir, work_tree)) > 0
+
+
+def end_worktree_add(path: Path) -> None:
+    """End a git that an earlier Retep left making a worktree at path, and wait until it is gone.
+
+    A large checkout can take minutes, for a copy that is thrown away. Any other git in the
+    folder is only waited for.
+    """
+    began = time.monotonic()
+    while True:
+        running = _running_in(path, path)
+        if not running:
+            return
+        waited = time.monotonic() - began
+        if waited >= WRITE_SECONDS:
+            raise GitError("another git is still working in the worktree")
+        number = signal.SIGTERM
+        if waited >= END_SECONDS:
+            number = signal.SIGKILL
+        for process in running:
+            try:
+                command = process.cmdline()
+                # _run made it the leader of a group, which also has the filters it started.
+                is_ours = "worktree" in command and "add" in command and str(path) in command
+                if is_ours and os.getpgid(process.pid) == process.pid:
+                    os.killpg(process.pid, number)
+            except (psutil.Error, OSError):
+                pass  # It has ended.
+        time.sleep(0.1)
+
+
+def _running_in(git_dir: Path, work_tree: Path) -> list[psutil.Process]:
+    """Return every git that names this git data in its command or works in this folder."""
+    running = []
     for process in psutil.process_iter():
         try:
             if process.name() != "git":
                 continue
             if str(git_dir) in process.cmdline():
-                return True
-            if Path(process.cwd()).is_relative_to(work_tree):
-                return True
+                running.append(process)
+            elif Path(process.cwd()).is_relative_to(work_tree):
+                running.append(process)
         except (psutil.Error, OSError):
             continue  # It ended, or belongs to another user.
-    return False
+    return running
 
 
 def ignored(path: Path, names: list[str], timeout: float = 10) -> set[str]:

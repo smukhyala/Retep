@@ -92,6 +92,7 @@ def start(project, workspace, number, task, session=None):
         schema=schema,
         session_id=session,
         denied=[],
+        mark=schema.parent,
     )
     setup = None
     if number == 1:

@@ -60,6 +60,7 @@ uv run retep logs <id> --follow
 - A folder without a repository allows only `--profile read`.
 - Two jobs run at once and the rest wait. Change `max_jobs` in `config.toml` for more.
 - A job keeps running when you close the terminal or restart the daemon. Retep never starts the same attempt twice.
+- When an attempt ends or is stopped, Retep ends everything the agent started in its sandbox. A setup command has no sandbox: a program it leaves behind can go unnoticed if it detaches itself and hides or clears its environment, as macOS's own programs do. Do not start services in a setup command.
 - An agent cannot ask while it works. A job that needs more stops and appears under NEEDS YOU; `approve` grants the request for one attempt.
 - The setup command runs before a job's agent first starts, with network access and outside the agent's sandbox. If it fails or is interrupted, `resume` runs it again; once an agent has worked in the folder, it never runs.
 - Setup runs the code of the commit a job starts from. If that is the work of an earlier job which is on no branch of your own, `run` warns you. Review such work first.

@@ -1,5 +1,7 @@
 import os
+import signal
 import subprocess
+import time
 
 import pytest
 from conftest import git, make_project, make_repo
@@ -338,6 +340,29 @@ def test_copy_cut_off_during_the_checkout_is_removed(repo, monkeypatch):
     isolation.discard_unused(project, "7f3a01")
     copy = isolation.create(project, "7f3a01", None)
     assert (copy.path / "large.bin").read_text() == "x\n"
+
+
+def test_git_that_has_not_made_the_branch_yet_is_ended(repo, tmp_path):
+    begun = tmp_path / "begun"
+    hook = repo / ".git" / "hooks" / "reference-transaction"
+    hook.parent.mkdir(exist_ok=True)
+    hook.write_text(f"#!/bin/sh\ntouch '{begun}'\nsleep 20\n")
+    hook.chmod(0o755)
+    path = paths.worktree_folder("7f3a01").resolve()
+    command = ["git", "-C", str(repo), "worktree", "add", "-b", "retep/7f3a01", str(path)]
+    old = subprocess.Popen(command, process_group=0, stderr=subprocess.DEVNULL)
+    try:
+        while not begun.exists():
+            assert old.poll() is None
+            time.sleep(0.02)
+        project = make_project(repo)
+        isolation.discard_unused(project, "7f3a01")
+        assert old.wait(1) != 0
+        assert isolation.create(project, "7f3a01", None).path == path
+    finally:
+        if old.poll() is None:
+            os.killpg(old.pid, signal.SIGKILL)
+            old.wait(10)
 
 
 def test_branch_with_its_own_commits_is_never_discarded(repo):

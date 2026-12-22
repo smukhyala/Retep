@@ -90,8 +90,8 @@ def attempt_folder(job_id: str, number: int) -> Path:
     """Return the folder of one attempt, creating it.
 
     It holds launch.json, prompt.txt, schema.json, process.json, setup.log, output.jsonl,
-    errors.log, descendants.json, events.jsonl and result.json, and stop-requested once the
-    person has asked for it to end.
+    errors.log, descendants.json, events.jsonl and result.json, the empty folder sandbox-mark,
+    and stop-requested once the person has asked for it to end.
     """
     return _private_folder("jobs", job_id, "attempts", str(number))
 

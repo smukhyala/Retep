@@ -17,7 +17,7 @@ def start(fake_agent, tmp_path):
 
     def run(prompt, profile="edit", session_id=None):
         request = LaunchRequest(
-            tmp_path, tmp_path, None, profile, tmp_path / "schema.json", session_id, []
+            tmp_path, tmp_path, None, profile, tmp_path / "schema.json", session_id, [], tmp_path
         )
         launch = fake_agent.launch(request)
         with (tmp_path / "output.jsonl").open("wb") as output:

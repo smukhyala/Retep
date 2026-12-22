@@ -52,6 +52,7 @@ def request_for(tmp_path):
             schema=tmp_path / "schema.json",
             session_id=session_id,
             denied=denied,
+            mark=make_folder(tmp_path / "attempt" / "sandbox-mark"),
         )
 
     return make
@@ -86,6 +87,7 @@ def test_limits_match_the_trial(codex, agent, request_for, tmp_path, monkeypatch
         str(bin_folder): "read",
         str(certificates): "read",
         str(request.common_dir): "read",
+        str(request.mark): "read",
         str(request.temporary): "write",
         "/tmp": "deny",
         "/private/tmp": "deny",

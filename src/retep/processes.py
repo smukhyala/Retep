@@ -28,10 +28,17 @@ MOST_CHILDREN = 8192
 # From sys/proc_info_private.h: a process's own version, and that of the one that forked it.
 PROC_PIDUNIQIDENTIFIERINFO = 17
 VERSIONS = struct.Struct("16x8x8xii16x")
+# From sandbox.h: ask about a path, and do not log a refusal.
+SANDBOX_FILTER_PATH = 1
+SANDBOX_CHECK_NO_REPORT = 0x40000000
 # In the environment of an attempt's programs: its folder. What they start inherits it.
 MARKER = "RETEP_ATTEMPT"
+# In an attempt's folder: an empty folder that the sandbox of its agent, and no other, can read.
+SANDBOX_MARK = "sandbox-mark"
 
 _system = ctypes.CDLL(None)
+# Declared, because the path that follows these is passed as a variable argument.
+_system.sandbox_check.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int]
 
 
 @dataclass
@@ -80,9 +87,13 @@ class Family:
 
     refresh() finds what follow() missed. The system remembers which process forked another by
     a version, which no other process gets and which changes when it runs another program. If
-    that one was never seen either, the marker in the environment still tells whose it is. One
-    is missed only if its environment is hidden, as for macOS's own programs, or was cleared,
-    and it was forked by a process that ended before it was seen.
+    that one was never seen either, the marker in the environment still tells whose it is.
+
+    A program can hide its environment, as macOS's own do, or clear it. What an agent runs in
+    its sandbox is found all the same: a process cannot leave its sandbox, and that of an
+    attempt is the only one that can read SANDBOX_MARK and not the folder around it. Only what
+    was started outside a sandbox, as by a setup command, can still be missed, if also the
+    process that forked it had ended before it was seen.
     """
 
     def __init__(
@@ -91,7 +102,7 @@ class Family:
         signals: tuple[int, ...] = (),
         marker: str | None = None,
     ) -> None:
-        """Follow the processes, and all whose environment has this value of MARKER.
+        """Follow the processes, and all that belong to the attempt whose folder marker is.
 
         follow() also returns early when one of the signals comes.
         """
@@ -196,11 +207,16 @@ class Family:
             self._versions.add(version)
 
     def _add_marked(self, table: list[Row]) -> None:
-        """Add every process that has the marker in its environment."""
+        """Add every process that has the marker in its environment, or the attempt's sandbox."""
         if self._marker is None:
             return
         for row in table:
-            if row.pid in self.known or self._looked_at.get(row.pid) == row.version:
+            if row.pid in self.known:
+                continue
+            if _has_sandbox_of(row.pid, self._marker):
+                self._add_pid(row.pid)
+                continue
+            if self._looked_at.get(row.pid) == row.version:
                 continue
             if _marker_of(row.pid) == self._marker:
                 self._add_pid(row.pid)
@@ -243,7 +259,7 @@ def stop_tree(record: ProcessRecord, grace: float = 5) -> bool:
 
 
 def stop_leftovers(attempt_folder: Path, grace: float = 5) -> bool:
-    """End what the program of a dead supervisor had started, as far as it was noted or has the marker.
+    """End what the program of a dead supervisor had started, as far as it can be recognised.
 
     The supervisor stops all of this itself. This is for one that was killed. Returns whether
     everything found is gone.
@@ -398,6 +414,21 @@ def _marker_of(pid: int) -> str | None:
     except (psutil.Error, OSError):
         # It ended, or its environment is hidden.
         return None
+
+
+def _has_sandbox_of(pid: int, attempt_folder: str) -> bool:
+    """Say whether a process is in the sandbox of this attempt's agent."""
+    if not _can_read(pid, f"{attempt_folder}/{SANDBOX_MARK}"):
+        return False
+    # Without a sandbox, or in one that is not about these files, it can read both.
+    return not _can_read(pid, attempt_folder)
+
+
+def _can_read(pid: int, path: str) -> bool:
+    """Say whether the sandbox of a process, if it has one, lets it read an existing path."""
+    filter_type = SANDBOX_FILTER_PATH | SANDBOX_CHECK_NO_REPORT
+    given = ctypes.c_char_p(os.fsencode(path))
+    return _system.sandbox_check(pid, b"file-read-data", filter_type, given) == 0
 
 
 def _process_table() -> list[Row]:

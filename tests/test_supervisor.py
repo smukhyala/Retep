@@ -37,7 +37,14 @@ class Attempt:
         """Write what the runner writes. setup is Python code, command replaces the agent's."""
         (self.folder / "prompt.txt").write_text(f"The prompt. fake:{word}")
         request = LaunchRequest(
-            self.workspace, self.folder, None, "edit", self.folder / "schema.json", None, []
+            workspace=self.workspace,
+            temporary=self.folder,
+            common_dir=None,
+            profile="edit",
+            schema=self.folder / "schema.json",
+            session_id=None,
+            denied=[],
+            mark=self.folder / processes.SANDBOX_MARK,
         )
         launch = self.agent.launch(request)
         environment = launch.environment
@@ -565,3 +572,73 @@ def test_leftovers_are_found_by_their_marker_without_any_record(attempt):
     agent = attempt.process()["agent"]
     assert stop_leftovers(attempt.folder) is True
     assert not is_alive(agent)
+
+
+# Loops at the same time, each starting programs that become daemons and drop their environment.
+MANY_DAEMONS = """
+import os, sys
+loops, starts = int(sys.argv[1]), int(sys.argv[2])
+for loop in range(loops):
+    if os.fork() != 0:
+        continue
+    for number in range(starts):
+        if os.fork() == 0:
+            os.setsid()
+            if os.fork() == 0:
+                os.write(1, f"{os.getpid()}\\n".encode())
+                os.execve("/bin/sleep", ["sleep", "60"], {})
+            os._exit(0)
+        os.wait()
+    os._exit(0)
+for loop in range(loops):
+    os.wait()
+"""
+
+
+def sandboxed(attempt, *command):
+    """Return a command in a sandbox like that of an agent, which may read the mark alone."""
+    folder = attempt.folder.resolve()
+    mark = folder / processes.SANDBOX_MARK
+    mark.mkdir()
+    rules = f'(version 1)(allow default)(deny file-read* (subpath "{folder}"))'
+    rules += f'(allow file-read* (subpath "{mark}"))'
+    return ["/usr/bin/sandbox-exec", "-p", rules, *command]
+
+
+def survivors(attempt):
+    """End the daemons that still run, and return how many there were and how many had begun."""
+    left = 0
+    lines = (attempt.folder / "output.jsonl").read_text().splitlines()
+    for line in lines:
+        try:
+            process = psutil.Process(int(line))
+            if process.cmdline() == ["sleep", "60"]:
+                left += 1
+                process.kill()
+        except psutil.Error:
+            pass
+    return left, len(lines)
+
+
+def test_sandboxed_daemons_without_an_environment_are_ended_under_load(attempt):
+    program = [sys.executable, "-c", MANY_DAEMONS, "6", "40"]
+    attempt.prepare(command=sandboxed(attempt, *program))
+    attempt.start()
+    result = attempt.result()
+    assert survivors(attempt) == (0, 240)
+    assert (result["exit_code"], result["error"]) == (0, None)
+
+
+def test_sandboxed_daemon_is_a_leftover_without_any_record(attempt):
+    bystander = subprocess.Popen(["/bin/sleep", "60"])
+    command = sandboxed(attempt, sys.executable, "-c", MANY_DAEMONS, "1", "1")
+    try:
+        with (attempt.folder / "output.jsonl").open("w") as output:
+            subprocess.run(command, stdout=output, check=True, start_new_session=True)
+        assert stop_leftovers(attempt.folder) is True
+        assert survivors(attempt) == (0, 1)
+        assert bystander.poll() is None
+    finally:
+        survivors(attempt)
+        bystander.kill()
+        bystander.wait()

@@ -8,9 +8,9 @@ from pathlib import Path
 
 import pytest
 from conftest import git
-from job_world import World
+from job_world import World, wait_for_file
 
-from retep import paths
+from retep import gitio, paths
 
 SCRIPT = Path(__file__).with_name("crash_at.py")
 KINDS = [
@@ -61,11 +61,16 @@ def world(tmp_path, store, jobs, fake_agent):
     made.runner.close()
 
 
-def crash(world, task: str, point: tuple) -> str:
-    """Submit a job to a Retep that is killed at the point. Return the job's ID."""
+def crashing(world, task: str, point: tuple) -> tuple[list[str], dict[str, str]]:
+    """Return the command and environment of a Retep that submits a job and is killed there."""
     environment = dict(os.environ)
     environment["PYTHONPATH"] = str(SCRIPT.parent)
-    command = [sys.executable, str(SCRIPT), str(world.agent.control), task, *point]
+    return [sys.executable, str(SCRIPT), str(world.agent.control), task, *point], environment
+
+
+def crash(world, task: str, point: tuple) -> str:
+    """Submit a job to a Retep that is killed at the point. Return the job's ID."""
+    command, environment = crashing(world, task, point)
     result = subprocess.run(command, env=environment, capture_output=True, text=True, timeout=40)
     assert result.returncode == -signal.SIGKILL, result.stderr
     found = world.jobs.jobs()
@@ -122,3 +127,34 @@ def test_crash_while_stopping_still_cancels(world, moment):
     assert world.jobs.job(job_id).state == "cancelled"
     assert world.agent.running() == []
     assert world.kinds(job_id).count("finished") == 1
+
+
+def test_job_succeeds_after_a_crash_that_a_slow_checkout_outlived(world, tmp_path):
+    names = []
+    for number in range(8):
+        names.append(f"f{number}.big")
+        (world.repo / names[-1]).write_text(f"{number}\n")
+    (world.repo / ".gitattributes").write_text("*.big filter=slow\n")
+    git(world.repo, "add", ".")
+    git(world.repo, "commit", "--quiet", "-m", "Add large files")
+    begun = tmp_path / "begun"
+    git(world.repo, "config", "filter.slow.smudge", f"touch '{begun}'; sleep 0.4; cat")
+    command, environment = crashing(world, "fake:edit", ("retep.isolation:_settle", "before"))
+    # launchd kills the whole process group of a daemon.
+    daemon = subprocess.Popen(command, env=environment, start_new_session=True)
+    try:
+        wait_for_file(begun)
+    finally:
+        os.killpg(daemon.pid, signal.SIGKILL)
+        daemon.wait(10)
+    job_id = world.jobs.jobs()[0].id
+    copy = paths.worktree_folder(job_id).resolve()
+    assert gitio.is_running_in(copy, copy)
+    world.runner.start()
+    done = world.wait(job_id, seconds=30)
+    assert (done.state, done.error) == ("succeeded", None)
+    assert done.changed_files == ["fake.txt"]
+    for name in names:
+        assert (done.worktree / name).exists()
+    assert not gitio.is_running_in(copy, copy)
+    assert len(world.agent.launches()) == 1

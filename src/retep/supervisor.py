@@ -30,7 +30,8 @@ running now, so in the setup stage it is the setup command. SIGTERM stops the at
 The supervisor may be killed at any moment. A program therefore records itself in process.json
 before it begins, so that whoever finds the supervisor dead can stop what it left behind.
 What a program leaves running, in its own session or another, is ended with it. To recognise
-it, each program also gets the variable processes.MARKER, which holds the attempt folder.
+it, each program also gets the variable processes.MARKER, which holds the attempt folder. The
+agent's sandbox can read the folder processes.SANDBOX_MARK, which the runner makes there.
 
 A disk that is full for a while must not cost the agent's work: descendants.json is only a
 safety net, so it is written when that is possible again, and so is result.json.
