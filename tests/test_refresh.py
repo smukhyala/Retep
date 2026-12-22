@@ -1,0 +1,224 @@
+import hashlib
+import os
+import threading
+import time
+from pathlib import Path
+
+import pytest
+
+import retep.refresh
+from conftest import git, make_repo
+from retep.collectors import base as collectors_base
+from retep.collectors.base import MachineCollector, ProjectCollector, register
+from retep.config import Config
+from retep.gitio import GitError
+from retep.models import Checkout, Fact, FoundProject
+from retep.refresh import refresh
+
+
+class FakeProjectCollector(ProjectCollector):
+    def __init__(self, name, action=None, text="hello"):
+        self.name = name
+        self.action = action
+        self.text = text
+
+    def collect(self, project, context):
+        if self.action is not None:
+            self.action(project)
+        fact_id = f"{self.name}:{project.id}:0"
+        value = {"text": self.text}
+        return [Fact(fact_id, project.id, self.name, self.name, value, "test", context.now)]
+
+
+class FakeMachineCollector(MachineCollector):
+    def __init__(self, name, action=None):
+        self.name = name
+        self.action = action
+
+    def collect(self, context):
+        if self.action is not None:
+            self.action(None)
+        facts = []
+        for project in context.projects:
+            fact_id = f"{self.name}:{project.id}:0"
+            value = {"name": project.name}
+            facts.append(
+                Fact(fact_id, project.id, self.name, self.name, value, "test", context.now)
+            )
+        return facts
+
+
+def time_out(project):
+    raise GitError("git status timed out after 10 s")
+
+
+@pytest.fixture
+def empty_registry(monkeypatch):
+    monkeypatch.setattr(collectors_base, "_collectors", {})
+
+
+def fake_discovery(monkeypatch, paths):
+    found = []
+    for path in paths:
+        checkouts = [Checkout(path=path, is_main=True, last_active=1.0)]
+        found.append(FoundProject(str(path), "folder", path, None, checkouts))
+
+    def discover(config, session_dirs):
+        return found
+
+    monkeypatch.setattr(retep.refresh, "discover", discover)
+
+
+def run(store):
+    refresh(Config(roots=[], exclude=[]), store, [])
+
+
+def kinds(store):
+    result = []
+    for fact in store.facts():
+        result.append(fact.kind)
+    return sorted(result)
+
+
+def test_passes_config_and_session_folders_to_discovery(
+    store, tmp_path, monkeypatch, empty_registry
+):
+    calls = []
+
+    def discover(config, session_dirs):
+        calls.append((config, session_dirs))
+        return []
+
+    monkeypatch.setattr(retep.refresh, "discover", discover)
+    config = Config(roots=[tmp_path], exclude=[])
+    refresh(config, store, [tmp_path / "session"])
+    assert calls == [(config, [tmp_path / "session"])]
+
+
+def test_stores_facts_of_every_collector_and_project(
+    store, tmp_path, monkeypatch, empty_registry
+):
+    fake_discovery(monkeypatch, [tmp_path / "one", tmp_path / "two"])
+    register(FakeProjectCollector("alpha"))
+    register(FakeMachineCollector("beta"))
+    before = time.time()
+    run(store)
+    assert kinds(store) == ["alpha", "alpha", "beta", "beta"]
+    assert store.errors() == []
+    assert store.refreshed_at() >= before
+
+
+def test_one_hanging_collector_does_not_block_others(
+    store, tmp_path, monkeypatch, empty_registry
+):
+    fake_discovery(monkeypatch, [tmp_path / "one"])
+    register(FakeProjectCollector("broken", time_out))
+    register(FakeProjectCollector("fine"))
+    register(FakeMachineCollector("machine"))
+    run(store)
+    assert kinds(store) == ["fine", "machine"]
+    errors = store.errors()
+    assert len(errors) == 1
+    assert errors[0].collector == "broken"
+    assert errors[0].project_id == store.projects()[0].id
+    assert "timed out" in errors[0].message
+    assert store.refreshed_at() is not None
+
+
+def test_collectors_run_at_the_same_time(store, tmp_path, monkeypatch, empty_registry):
+    fake_discovery(monkeypatch, [tmp_path / "one"])
+    barrier = threading.Barrier(2, timeout=5)
+
+    def meet(project):
+        barrier.wait()
+
+    register(FakeProjectCollector("first", meet))
+    register(FakeMachineCollector("second", meet))
+    run(store)
+    assert store.errors() == []
+    assert kinds(store) == ["first", "second"]
+
+
+def test_failure_keeps_old_facts_and_success_clears_the_error(
+    store, tmp_path, monkeypatch, empty_registry
+):
+    fake_discovery(monkeypatch, [tmp_path / "one"])
+    collector = FakeProjectCollector("alpha")
+    register(collector)
+    run(store)
+    collector.action = time_out
+    run(store)
+    assert kinds(store) == ["alpha"]
+    assert len(store.errors()) == 1
+    collector.action = None
+    run(store)
+    assert store.errors() == []
+
+
+def test_error_messages_are_one_redacted_line(store, tmp_path, monkeypatch, empty_registry):
+    fake_discovery(monkeypatch, [tmp_path / "one"])
+    secret = "sk-" + "a" * 40
+
+    def leak(project):
+        raise RuntimeError("bad key " + secret + "\nsecond line")
+
+    def silent(project):
+        raise NotImplementedError
+
+    register(FakeProjectCollector("leaky", leak))
+    register(FakeMachineCollector("silent", silent))
+    run(store)
+    messages = {}
+    for error in store.errors():
+        messages[error.collector] = error.message
+    assert messages["leaky"] == "bad key [redacted]"
+    assert messages["silent"] == "NotImplementedError"
+
+
+def test_fact_text_is_redacted(store, tmp_path, monkeypatch, empty_registry):
+    fake_discovery(monkeypatch, [tmp_path / "one"])
+    secret = "ghp_" + "a" * 36
+    register(FakeProjectCollector("alpha", text="key " + secret))
+    run(store)
+    assert store.facts()[0].value == {"text": "key [redacted]"}
+
+
+def test_unstorable_facts_are_recorded_as_an_error(
+    store, tmp_path, monkeypatch, empty_registry
+):
+    fake_discovery(monkeypatch, [tmp_path / "one"])
+    register(FakeProjectCollector("unstorable", text=object()))
+    register(FakeProjectCollector("fine"))
+    run(store)
+    assert kinds(store) == ["fine"]
+    assert store.errors()[0].collector == "unstorable"
+
+
+def snapshot(folder: Path) -> dict:
+    result = {}
+    for path in sorted(folder.rglob("*")):
+        digest = None
+        if path.is_file():
+            digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        result[str(path.relative_to(folder))] = digest
+    return result
+
+
+@pytest.mark.skip(reason="needs the real discovery and collectors")
+def test_refresh_leaves_projects_untouched(store, tmp_path):
+    root = tmp_path / "projects"
+    project = make_repo(root / "demo")
+    (project / "TASKS.md").write_text("- [ ] write the report\n")
+    git(project, "worktree", "add", "--quiet", "-b", "side", str(root / "demo-side"))
+    (root / "demo-side" / "new.txt").write_text("uncommitted\n")
+    # A changed time on an unchanged file tempts git status to rewrite its index.
+    os.utime(project / "README.md", (time.time() - 60, time.time() - 60))
+    before = snapshot(root)
+
+    refresh(Config(roots=[root], exclude=[]), store, [])
+
+    assert snapshot(root) == before
+    assert store.errors() == []
+    found = kinds(store)
+    assert "git.head" in found
+    assert "docs.task" in found
