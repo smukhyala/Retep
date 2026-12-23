@@ -98,7 +98,7 @@ class Interface:
         """Show the overview. The daemon is started if it does not run."""
         console = Console()
         # It is made of colors, and would wrap in a narrow window.
-        picture = banner.render(console.width) if console.color_system is not None else None
+        picture = banner.render(console.width, console.height) if console.color_system is not None else None
         if picture is not None:
             console.print()
             console.print(picture)

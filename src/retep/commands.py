@@ -254,7 +254,7 @@ def run_banner(args: list[str], as_json: bool) -> int:
         _print_json({"own_picture": banner.file().is_file()})
         return 0
     console = Console()
-    picture = banner.render(console.width)
+    picture = banner.render(console.width, console.height)
     if picture is None or console.color_system is None:
         print("This window has too few colors or columns to show it.")
     else:

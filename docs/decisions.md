@@ -137,7 +137,7 @@ Claude made these without asking Sanjay, on 21 and 22 December 2026. Each line s
   - Why: It documents no API, and its terms bar automated access. Mail and events it makes in Google are seen there.
   - If wrong: once it has an API, add a collector.
 - **I15** The person can put their own picture at the top. Retep comes only with the turtle.
-  - Why: The picture is theirs to choose. macOS's `sips` shrinks it, so no image library is needed.
+  - Why: The picture is theirs to choose. macOS's `sips` shrinks it, so no image library is needed. The copy is up to 192 pixels, and is drawn in quarter cells at the size that fits the window.
   - If wrong: remove `banner.py`.
 
 ## Claude Code (plan 4)

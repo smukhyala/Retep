@@ -42,23 +42,6 @@ GAP = 4
 WIDTH = 2 * len(TURTLE[0]) + GAP
 
 
-def render_pixels(rows: list[list[str | None]], with_reflection: bool) -> Text:
-    """Return a picture of colors, with its reflection beside it if wanted. None is empty."""
-    if len(rows) % 2:
-        rows = [*rows, [None] * len(rows[0])]
-    text = Text(no_wrap=True)
-    for number in range(0, len(rows), 2):
-        upper = rows[number]
-        lower = rows[number + 1]
-        _add_colors(text, upper, lower)
-        if with_reflection:
-            text.append(" " * GAP)
-            _add_colors(text, upper[::-1], lower[::-1])
-        if number + 2 < len(rows):
-            text.append("\n")
-    return text
-
-
 def render_portrait() -> Text:
     """Return the turtle and its reflection, face to face."""
     text = Text(no_wrap=True)
@@ -72,22 +55,12 @@ def render_portrait() -> Text:
 
 
 def _add_line(text: Text, upper: str, lower: str, colors: dict[str, str]) -> None:
-    top = []
-    for letter in upper:
-        top.append(colors.get(letter))
-    bottom = []
-    for letter in lower:
-        bottom.append(colors.get(letter))
-    _add_colors(text, top, bottom)
-
-
-def _add_colors(text: Text, upper: list[str | None], lower: list[str | None]) -> None:
     for top, bottom in zip(upper, lower, strict=True):
-        if top is None and bottom is None:
+        if top == "." and bottom == ".":
             text.append(" ")
-        elif top is None:
-            text.append("▄", Style(color=bottom))
-        elif bottom is None:
-            text.append("▀", Style(color=top))
+        elif top == ".":
+            text.append("▄", Style(color=colors[bottom]))
+        elif bottom == ".":
+            text.append("▀", Style(color=colors[top]))
         else:
-            text.append("▀", Style(color=top, bgcolor=bottom))
+            text.append("▀", Style(color=colors[top], bgcolor=colors[bottom]))
