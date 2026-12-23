@@ -307,6 +307,7 @@ def _project_lines(project: dict, notes: dict[str, str], now: float) -> list[str
     """Describe one active project: a summary line, then one line per other finding."""
     head = None
     commit = None
+    latest = None
     task = None
     changed = None
     output = None
@@ -321,6 +322,8 @@ def _project_lines(project: dict, notes: dict[str, str], now: float) -> list[str
             head = value
         elif kind == "git.commit":
             commit = _newer(commit, value)
+        elif kind == "git.latest":
+            latest = value
         elif kind == "git.worktree":
             if value["dirty"] is None:
                 unknown_worktrees += 1
@@ -337,11 +340,17 @@ def _project_lines(project: dict, notes: dict[str, str], now: float) -> list[str
         elif kind == "session.recent":
             sessions[value["agent"]] = _newer(sessions.get(value["agent"]), value)
 
+    # The main folder's own branch goes without saying; a newer commit elsewhere names its place.
+    place = ""
+    if latest is not None and (commit is None or latest["at"] > commit["at"]):
+        commit = latest
+        place = f" on {latest['branch'] or 'no branch'}"
+
     summary = []
     if head is not None:
         summary.extend(_head_parts(head))
     if commit is not None:
-        summary.append("last commit " + age(commit["at"], now))
+        summary.append("last commit " + age(commit["at"], now) + place)
     # The main folder is not counted as a worktree, and "clean" speaks only for it.
     if head is not None and head["worktrees"] > 0:
         worktrees = f"{_count(head['worktrees'], 'worktree')}, {head['active_worktrees']} active"
