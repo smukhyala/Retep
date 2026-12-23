@@ -5,8 +5,8 @@ from rich.text import Text
 
 from retep.render import (
     DAY,
-    add_due_soon,
     add_jobs_and_processes,
+    add_personal,
     add_section,
     age,
     clean,
@@ -33,7 +33,7 @@ def render_home(view: dict, jobs: list[dict], now: float) -> RenderableType:
     only_jobs = dict(view)
     only_jobs["running"] = []
     add_jobs_and_processes(parts, only_jobs, set(), now)
-    add_due_soon(parts, view, now)
+    add_personal(parts, view, now)
 
     rows = []
     for job in jobs:

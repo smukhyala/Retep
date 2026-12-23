@@ -43,6 +43,10 @@ Every command works in the shell, as `retep status`, and in the interface, as `/
 | `init` | Approve the folders to look in |
 | `connect canvas`, `connect canvas off` | Connect Canvas for reading, after asking for a token, or disconnect it. `connect canvas <site>` is for a Canvas other than bCourses |
 | `assignments` | List what is not handed in on Canvas. `--refresh` asks Canvas now instead of every half hour |
+| `connect google` | Connect Gmail and Google Calendar for reading, with a Google client of your own. It explains the steps. Again for another account. `connect google <address>` signs in again |
+| `connect google off [<address>]` | Take the access back and remove the sign-in |
+| `calendar` | List the next two weeks. `--refresh` asks Google now instead of every ten minutes |
+| `mail` | List unread mail by sender and subject, without promotions, and what Gradescope and Pensieve mailed |
 | `folders` | Show the folders Retep looks in for projects, and those it skips |
 | `folders add <path>`, `skip <path>`, `remove <path>` | Look in another folder, leave out part of one, or take a folder off either list. Files stay as they are |
 | `status` | Show jobs that need you, running jobs and agents, active projects, quiet projects and problems |

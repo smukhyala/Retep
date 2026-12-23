@@ -113,7 +113,7 @@ def test_shell_and_prompt_use_the_same_commands(monkeypatch):
     plan_1 = {"init", "status", "projects", "doctor", "daemon"}
     plan_2 = {"run", "jobs", "logs", "stop", "resume", "approve"}
     plan_3 = {"inbox", "awake"}
-    later = {"guide", "folders", "connect", "assignments"}
+    later = {"guide", "folders", "connect", "assignments", "calendar", "mail"}
     assert set(commands.COMMANDS) == plan_1 | plan_2 | plan_3 | later
     calls = []
 

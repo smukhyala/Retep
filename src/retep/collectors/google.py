@@ -1,0 +1,171 @@
+"""Mail headers and calendar events of the connected Google accounts."""
+
+import base64
+import json
+import re
+import threading
+import time
+from email.utils import parseaddr
+
+from retep import keychain
+from retep.collectors.base import Context, MachineCollector, register
+from retep.google import MAX_UNREAD, NOISE, Google, GoogleError
+from retep.models import Fact
+
+# Refreshes are more frequent than a person looks at mail.
+KEEP_SECONDS = 600
+MAX_RECENT = 100
+COURSE_MAIL_DAYS = 30
+# Course sites with no way in for students. What they mail is the only thing Retep may read.
+COURSE_SENDERS = ("gradescope.com", "pensieve.co", "pensive.com")
+
+
+def secret_name(address: str) -> str:
+    """Return the name an account's sign-in has in the Keychain."""
+    return "google:" + address
+
+
+def pack(kept: dict) -> str:
+    """Write a sign-in as the plain characters the Keychain takes."""
+    return base64.urlsafe_b64encode(json.dumps(kept).encode()).decode()
+
+
+def unpack(text: str) -> dict:
+    """Read what pack wrote."""
+    return json.loads(base64.urlsafe_b64decode(text))
+
+
+class _Account:
+    """What was last read of one account."""
+
+    def __init__(self):
+        self.read_at: float | None = None
+        self.error: str | None = None
+        self.found: list[tuple[str, dict]] = []
+        self.messages: dict[str, dict] = {}  # by ID; a message's headers never change
+
+
+class GoogleCollector(MachineCollector):
+    """Collects these facts, each with the "account" it is from:
+
+    google.account      error, read_at
+    google.event        as google.Google.events has them
+    google.mail         from, subject, at, important: unread in the inbox, without promotions
+    google.course_mail  from, subject, at: mail of COURSE_SENDERS, read or not
+    """
+
+    name = "google"
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._accounts: dict[str, _Account] = {}
+        self._fresh = False
+
+    def forget(self) -> None:
+        """Ask Google again the next time."""
+        with self._lock:
+            self._fresh = False
+
+    def collect(self, context: Context) -> list[Fact]:
+        """Return the facts of the last ten minutes, or ask Google."""
+        with self._lock:
+            now = time.time()
+            facts = []
+            failed = []
+            for address in list(self._accounts):
+                if address not in context.config.google:
+                    del self._accounts[address]
+            for address in context.config.google:
+                account = self._accounts.setdefault(address, _Account())
+                recent = account.read_at is not None and now - account.read_at < KEEP_SECONDS
+                if not (self._fresh and recent and account.error is None):
+                    self._read(address, account, now)
+                if account.error is not None:
+                    failed.append(f"{address}: {account.error}")
+                state = {"error": account.error, "read_at": account.read_at}
+                for kind, value in [("google.account", state), *account.found]:
+                    value = {"account": address, **value}
+                    facts.append(
+                        Fact(f"{kind}:machine:{len(facts)}", None, self.name, kind, value, address, now)
+                    )
+            self._fresh = True
+            if failed and len(failed) == len(context.config.google):
+                nothing_known = True
+                for account in self._accounts.values():
+                    nothing_known = nothing_known and account.read_at is None
+                if nothing_known:
+                    # As after a start without a network: what is stored is better than nothing.
+                    raise GoogleError(" ".join(failed))
+            return facts
+
+    def _read(self, address: str, account: _Account, now: float) -> None:
+        try:
+            text = keychain.load(secret_name(address))
+            if text is None:
+                raise GoogleError("There is no sign-in in the Keychain. Run: retep connect google")
+            google = Google(unpack(text))
+            try:
+                found = []
+                for event in google.events(now):
+                    found.append(("google.event", event))
+                found.extend(self._mail(google, account, now))
+            finally:
+                google.close()
+        except (GoogleError, keychain.KeychainError) as error:
+            account.error = str(error)
+        except (KeyError, TypeError, ValueError, AttributeError):
+            account.error = "Google gave an answer that Retep does not understand."
+        else:
+            account.error = None
+            account.found = found
+            account.read_at = now
+
+    def _mail(self, google: Google, account: _Account, now: float) -> list[tuple[str, dict]]:
+        unread = google.message_ids(["INBOX", "UNREAD"], MAX_UNREAD)
+        recent = google.message_ids([], MAX_RECENT)
+        messages = {}
+        for message_id in dict.fromkeys([*unread, *recent]):
+            known = account.messages.get(message_id)
+            messages[message_id] = known or google.message(message_id)
+        account.messages = messages
+        found = []
+        for message_id, message in messages.items():
+            value = {"from": message["from"], "subject": message["subject"], "at": message["at"]}
+            if message_id in unread and not NOISE & set(message["labels"]):
+                important = "IMPORTANT" in message["labels"]
+                found.append(("google.mail", {**value, "important": important}))
+            if is_course_mail(message["from"]) and now - message["at"] < COURSE_MAIL_DAYS * 86400:
+                found.append(("google.course_mail", value))
+        return found
+
+
+def is_course_mail(sender: str) -> bool:
+    """Say whether a From header names one of COURSE_SENDERS."""
+    domain = parseaddr(sender)[1].lower().rpartition("@")[2]
+    for known in COURSE_SENDERS:
+        if domain == known or domain.endswith("." + known):
+            return True
+    return False
+
+
+def confirmation(assignment: str, mails: list[dict]) -> dict | None:
+    """Return the newest mail that says an assignment of this name was submitted."""
+    wanted = _words(assignment)
+    best = None
+    for mail in mails:
+        subject = _words(mail["subject"])
+        if "submitted" not in subject and "submission" not in subject:
+            continue
+        # Whole words in the same order, so "Homework 1" is not found in "Homework 10".
+        if wanted and f" {' '.join(wanted)} " in f" {' '.join(subject)} ":
+            if best is None or mail["at"] > best["at"]:
+                best = mail
+    return best
+
+
+def _words(text: str) -> list[str]:
+    return re.findall(r"[a-z]+|\d+", text.lower())
+
+
+COLLECTOR = GoogleCollector()
+register(COLLECTOR)

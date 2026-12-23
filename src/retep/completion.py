@@ -25,7 +25,7 @@ OWN_COMMANDS = {
 SUBCOMMANDS = {
     "guide": list(guide.TOPICS),
     "folders": ["add", "skip", "remove"],
-    "connect": ["canvas"],
+    "connect": ["canvas", "google"],
     "projects": ["add", "relink", "allow", "disallow"],
     "daemon": ["start", "stop", "restart", "run", "install", "uninstall"],
     "inbox": ["on", "off"],
@@ -41,6 +41,8 @@ OPTIONS = {
         "--follow": [],
     },
     "assignments": {"--refresh": []},
+    "calendar": {"--refresh": []},
+    "mail": {"--refresh": []},
     "logs": {"--follow": [], "--raw": []},
     "resume": {"--agent": ["codex", "claude"]},
     "projects": {"--setup": None, "--no-setup": []},

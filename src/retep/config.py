@@ -29,6 +29,7 @@ class Config:
     inbox: Path | None = None  # the folder that phone jobs arrive in; None means off
     keep_awake: bool = False
     canvas: str | None = None  # the host name of a connected Canvas; its token is in the Keychain
+    google: list[str] = field(default_factory=list)  # addresses; the sign-ins are in the Keychain
 
 
 def suggested() -> Config:
@@ -57,6 +58,7 @@ def load() -> Config | None:
         config.inbox = _to_folder(data, "inbox")
         if "canvas" in data:
             config.canvas = site_of(_to_name(data, "canvas", ""))
+        config.google = _to_names(data, "google")
         config.keep_awake = _to_switch(data, "keep_awake", config.keep_awake)
     except FileNotFoundError:
         return None
@@ -76,6 +78,7 @@ def save(config: Config) -> None:
         "max_jobs": config.max_jobs,
         "default_agent": config.default_agent,
         "keep_awake": config.keep_awake,
+        "google": config.google,
     }
     # TOML has no null.
     if config.inbox is not None:
@@ -119,6 +122,16 @@ def _to_name(data: dict, name: str, default: str) -> str:
     if type(value) is not str or not value:
         raise ValueError(f"{name} must be a name")
     return value
+
+
+def _to_names(data: dict, name: str) -> list[str]:
+    values = data.get(name, [])
+    if type(values) is not list:
+        raise ValueError(f"{name} must be a list of names")
+    for value in values:
+        if type(value) is not str or not value:
+            raise ValueError(f"{name} must be a list of names")
+    return list(values)
 
 
 def _to_folder(data: dict, name: str) -> Path | None:

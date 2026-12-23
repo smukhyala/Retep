@@ -7,6 +7,7 @@ never reads as markup, after clean() has removed control characters.
 import shlex
 import time
 import unicodedata
+from email.utils import parseaddr
 
 from rich.console import Group, RenderableType
 from rich.table import Table
@@ -22,6 +23,8 @@ JOINERS = "\u200c\u200d"
 TASK_LENGTH = 60
 REASON_LENGTH = 200
 MAX_DUE = 6
+MAX_EVENTS = 6
+MAX_MAIL = 3
 
 
 def render_status(view: dict, now: float) -> RenderableType:
@@ -32,7 +35,7 @@ def render_status(view: dict, now: float) -> RenderableType:
         failed.add((error["collector"], error["project_id"]))
     parts = [Text(header(view, now), style="bold")]
     add_jobs_and_processes(parts, view, failed, now)
-    add_due_soon(parts, view, now)
+    add_personal(parts, view, now)
     if view["active"]:
         rows = []
         for project in view["active"]:
@@ -125,6 +128,74 @@ def add_jobs_and_processes(parts: list, view: dict, failed: set, now: float) -> 
         running.append(row)
     if running:
         add_section(parts, "RUNNING", grid(running))
+
+
+def add_personal(parts: list, view: dict, now: float) -> None:
+    """Add what the connected accounts say: the day ahead, assignments and mail."""
+
+    def begin(event: dict) -> float:
+        return event["start"]
+
+    ahead = []
+    for event in sorted(view.get("events", []), key=begin):
+        if event["end"] > now and event["start"] < now + DAY:
+            ahead.append(event)
+    if ahead:
+        rows = event_rows(ahead[:MAX_EVENTS], now, with_day=True)
+        add_section(parts, "NEXT 24 HOURS", grid(rows))
+        if len(ahead) > MAX_EVENTS:
+            parts.append(Text(f"  and {len(ahead) - MAX_EVENTS} more: retep calendar", style="dim"))
+    add_due_soon(parts, view, now)
+    mail = view.get("mail", [])
+    if mail:
+        important = []
+        for message in mail:
+            if message["important"]:
+                important.append(message)
+        title = f"UNREAD MAIL ({len(mail)}, {len(important)} important)"
+        add_section(parts, title, grid(mail_rows(important or mail, now)[:MAX_MAIL]))
+        if len(mail) > MAX_MAIL:
+            parts.append(Text("  All of it: retep mail", style="dim"))
+
+
+def event_rows(events: list[dict], now: float, with_day: bool) -> list[tuple[str, str]]:
+    """Return when each event is, and what and where."""
+    rows = []
+    today = time.localtime(now).tm_yday
+    for event in events:
+        start = time.localtime(event["start"])
+        if event["all_day"]:
+            when = "all day"
+        elif event["start"] <= now:
+            when = f"now, until {time.strftime('%H:%M', time.localtime(event['end']))}"
+        else:
+            end = time.strftime("%H:%M", time.localtime(event["end"]))
+            when = f"{time.strftime('%H:%M', start)}–{end}"
+        if with_day and event["start"] > now and start.tm_yday != today:
+            when = f"{time.strftime('%a', start)} {when}"
+        details = first_line(event["title"], 80)
+        if event["place"].strip():
+            details += " · " + first_line(event["place"])
+        rows.append((when, details))
+    return rows
+
+
+def mail_rows(mails: list[dict], now: float) -> list[tuple[str, str]]:
+    """Return who wrote, and the subject and age of each message, newest first."""
+
+    def when(mail: dict) -> float:
+        return mail["at"]
+
+    rows = []
+    for mail in sorted(mails, key=when, reverse=True):
+        name, address = parseaddr(mail["from"])
+        rows.append(
+            (
+                clean(name or address or "unknown")[:30],
+                f"{first_line(mail['subject'], 80)} · {age(mail['at'], now)}",
+            )
+        )
+    return rows
 
 
 def add_due_soon(parts: list, view: dict, now: float) -> None:
