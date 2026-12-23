@@ -27,6 +27,7 @@ SUBCOMMANDS = {
     "folders": ["add", "skip", "remove"],
     "connect": ["canvas", "google"],
     "projects": ["add", "relink", "allow", "disallow"],
+    "banner": ["off"],
     "daemon": ["start", "stop", "restart", "run", "install", "uninstall"],
     "inbox": ["on", "off"],
     "awake": ["on", "off"],

@@ -45,8 +45,9 @@ Every command works in the shell, as `retep status`, and in the interface, as `/
 | `assignments` | List what is not handed in on Canvas. `--refresh` asks Canvas now instead of every half hour |
 | `connect google` | Connect Gmail and Google Calendar for reading, with a Google client of your own. It explains the steps. Again for another account. `connect google <address>` signs in again |
 | `connect google off [<address>]` | Take the access back and remove the sign-in |
-| `calendar` | List the next two weeks. `--refresh` asks Google now instead of every ten minutes |
-| `mail` | List unread mail by sender and subject, without promotions, and what Gradescope and Pensieve mailed |
+| `calendar`, `calendar <id>` | List the next two weeks, or show one event with its description and guests. `--refresh` asks Google now instead of every ten minutes |
+| `mail`, `mail <id>` | List unread mail, without promotions, and what Gradescope and Pensieve mailed, or open one message. It stays unread, and its text is not stored |
+| `banner <picture>`, `banner off` | Show your own picture and its reflection at the top of the interface, or the turtle again |
 | `folders` | Show the folders Retep looks in for projects, and those it skips |
 | `folders add <path>`, `skip <path>`, `remove <path>` | Look in another folder, leave out part of one, or take a folder off either list. Files stay as they are |
 | `status` | Show jobs that need you, running jobs and agents, active projects, quiet projects and problems |

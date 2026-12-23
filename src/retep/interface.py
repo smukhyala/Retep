@@ -17,7 +17,7 @@ from prompt_toolkit.styles import Style
 from rich.console import Console
 from rich.text import Text
 
-from retep import client, commands, config, home, launcher, paths, portrait, repl
+from retep import banner, client, commands, config, home, launcher, paths, repl
 from retep.completion import RetepCompleter
 from retep.livestate import LiveState
 
@@ -98,9 +98,10 @@ class Interface:
         """Show the overview. The daemon is started if it does not run."""
         console = Console()
         # It is made of colors, and would wrap in a narrow window.
-        if console.color_system is not None and console.width >= portrait.WIDTH:
+        picture = banner.render(console.width) if console.color_system is not None else None
+        if picture is not None:
             console.print()
-            console.print(portrait.render_portrait())
+            console.print(picture)
         try:
             launcher.ensure_running()
             daemon_client = client.Client()

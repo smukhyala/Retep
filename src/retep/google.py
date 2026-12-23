@@ -1,4 +1,4 @@
-"""Signs in to Google and reads mail headers and calendars. Only the sign-in is not a GET.
+"""Signs in to Google and reads mail and calendars. Only the sign-in is not a GET.
 
 Each person makes their own client in Google Cloud ("Personal" mode, type "Desktop app"), so
 no one else's program stands between them and their account. Described at
@@ -18,13 +18,16 @@ from urllib.parse import parse_qs, quote, urlencode, urlsplit
 
 import httpx
 
+from retep import plaintext
+
 SIGN_IN = "https://accounts.google.com/o/oauth2/v2/auth"
 TOKENS = "https://oauth2.googleapis.com/token"
 REVOKE = "https://oauth2.googleapis.com/revoke"
 GMAIL = "https://gmail.googleapis.com/gmail/v1/users/me"
 CALENDAR = "https://www.googleapis.com/calendar/v3"
-# The narrowest that work. gmail.metadata cannot open a message, only its headers.
-MAIL_SCOPE = "https://www.googleapis.com/auth/gmail.metadata"
+# The narrowest that can open a message. Sign-ins made before had gmail.metadata, which still
+# lists messages but cannot open one.
+MAIL_SCOPE = "https://www.googleapis.com/auth/gmail.readonly"
 EVENTS_SCOPE = "https://www.googleapis.com/auth/calendar.events.readonly"
 CALENDARS_SCOPE = "https://www.googleapis.com/auth/calendar.calendarlist.readonly"
 SCOPES = [MAIL_SCOPE, EVENTS_SCOPE, CALENDARS_SCOPE]
@@ -38,6 +41,10 @@ NOISE = {"CATEGORY_PROMOTIONS", "CATEGORY_SOCIAL", "CATEGORY_FORUMS", "DRAFT", "
 
 class GoogleError(Exception):
     """Google cannot be read. The message is one line, and holds no secret."""
+
+
+class ScopeError(GoogleError):
+    """The sign-in is from before Retep asked to open messages."""
 
 
 def read_client(path: Path) -> dict:
@@ -200,6 +207,40 @@ class Google:
             "labels": answer.get("labelIds", []),
         }
 
+    def open_message(self, message_id: str) -> dict:
+        """Return what a message says, and to whom. Opening it does not mark it as read."""
+        answer = self._get(f"{GMAIL}/messages/{quote(message_id, safe='')}", {"format": "full"})
+        payload = answer.get("payload", {})
+        headers = {}
+        for header in payload.get("headers", []):
+            headers[str(header["name"]).lower()] = str(header["value"])
+        text, files = plaintext.of_message(payload)
+        return {
+            "from": headers.get("from", ""),
+            "to": headers.get("to", ""),
+            "subject": headers.get("subject") or "(no subject)",
+            "at": int(answer.get("internalDate", 0)) / 1000,
+            "text": text,
+            "files": files,
+        }
+
+    def open_event(self, calendar_id: str, event_id: str) -> dict:
+        """Return an event with its description and guests."""
+        event = self._get(
+            f"{CALENDAR}/calendars/{quote(calendar_id, safe='')}/events/{quote(event_id, safe='')}", {}
+        )
+        summary = _event(event, {"id": calendar_id})
+        if summary is None:
+            raise GoogleError("This event was cancelled or declined.")
+        guests = []
+        for guest in event.get("attendees", []):
+            name = str(guest.get("displayName") or guest.get("email") or "")
+            guests.append({"name": name, "answer": str(guest.get("responseStatus") or "")})
+        summary["guests"] = guests
+        summary["link"] = str(event.get("hangoutLink") or "")
+        summary["text"] = plaintext.tidy(plaintext.from_html(_with_breaks(event.get("description"))))
+        return summary
+
     def events(self, now: float) -> list[dict]:
         """Return what is on the shown calendars in the next days, without what was declined."""
         found = {}
@@ -236,6 +277,10 @@ class Google:
         if "SERVICE_DISABLED" in reasons or "accessNotConfigured" in reasons:
             name = "Gmail API" if url.startswith(GMAIL) else "Google Calendar API"
             raise GoogleError(f"The {name} is not turned on in your Google Cloud project.")
+        if "insufficientPermissions" in reasons or "SCOPE_INSUFFICIENT" in reasons:
+            raise ScopeError("This sign-in may only list messages, not open them.")
+        if response.status_code == 404:
+            raise GoogleError("Google does not have it any more.")
         if response.status_code == 429 or "rateLimitExceeded" in reasons:
             raise GoogleError("Google asks to slow down. Retep tries again by itself.")
         raise GoogleError(f"Google answered with HTTP {response.status_code}.")
@@ -283,6 +328,8 @@ def _event(event: dict, calendar: dict) -> dict | None:
     except (KeyError, ValueError):
         return None
     return {
+        "id": str(event.get("id") or ""),
+        "calendar_id": str(calendar.get("id") or ""),
         "title": str(event.get("summary") or "Busy"),
         "calendar": str(calendar.get("summaryOverride") or calendar.get("summary") or ""),
         "start": start,
@@ -290,6 +337,11 @@ def _event(event: dict, calendar: dict) -> dict | None:
         "all_day": all_day,
         "place": str(event.get("location") or ""),
     }
+
+
+def _with_breaks(description: object) -> str:
+    """Return a description as HTML. Calendar has both kinds, and plain ones have line ends."""
+    return str(description or "").replace("\n", "<br>")
 
 
 def _moment(given: dict) -> tuple[float, bool]:

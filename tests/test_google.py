@@ -1,5 +1,6 @@
 """Google, with a stand-in for its servers and for the Keychain."""
 
+import base64
 import io
 import json
 import re
@@ -13,7 +14,7 @@ import pytest
 from fastapi.testclient import TestClient
 from rich.console import Console
 
-from retep import client, daemon, google, googlecommands, home, paths
+from retep import client, daemon, google, googlecommands, home, paths, plaintext
 from retep import config as settings
 from retep.collectors import google as collecting
 from retep.collectors.google import COLLECTOR, confirmation, is_course_mail, pack, unpack
@@ -31,8 +32,12 @@ def iso(seconds):
     return datetime.fromtimestamp(time.time() + seconds, UTC).isoformat()
 
 
+def coded(text, charset="utf-8"):
+    return base64.urlsafe_b64encode(text.encode(charset)).decode().rstrip("=")
+
+
 def event(title, start, end, **more):
-    made = {"iCalUID": title, "summary": title, "start": {"dateTime": iso(start)}, "end": {"dateTime": iso(end)}}
+    made = {"iCalUID": title, "id": title.replace(" ", "-"), "summary": title, "start": {"dateTime": iso(start)}, "end": {"dateTime": iso(end)}}
     made.update(more)
     return made
 
@@ -52,6 +57,18 @@ class Servers:
             "m2": ("Shop <x@shop.example>", "Sale", ["INBOX", "UNREAD", "CATEGORY_PROMOTIONS"]),
             "m3": ("Gradescope <no-reply@gradescope.com>", "Successfully submitted to Homework 1", ["INBOX"]),
             "m4": ("Bob <bob@example.com>", "Notes", ["INBOX", "UNREAD"]),
+        }
+        page = "<style>x{}</style><p>See you&nbsp;at <b>noon</b></p><ul><li>one</li></ul>"
+        self.opened = {
+            "internalDate": "1000",
+            "payload": {
+                "mimeType": "multipart/mixed",
+                "headers": [{"name": "From", "value": "Ann <ann@example.com>"}, {"name": "To", "value": ME}],
+                "parts": [
+                    {"mimeType": "text/html", "body": {"data": coded(page)}},
+                    {"mimeType": "text/plain", "filename": "notes.txt", "body": {"attachmentId": "a"}},
+                ],
+            },
         }
         declined = [{"self": True, "responseStatus": "declined"}]
         self.events = [
@@ -90,6 +107,8 @@ class Servers:
                     found.append({"id": message_id, "threadId": "t"})
             return httpx.Response(200, json={"messages": found})
         if "/messages/" in url:
+            if request.url.params["format"] == "full":
+                return httpx.Response(200, json=self.opened)
             assert request.url.params["format"] == "metadata"
             sender, subject, labels = self.mail[url.rpartition("/")[2]]
             headers = [{"name": "From", "value": sender}, {"name": "Subject", "value": subject}]
@@ -103,6 +122,9 @@ class Servers:
             ]
             return httpx.Response(200, json={"items": items})
         assert "hidden" not in url
+        for one in self.events:
+            if url.endswith("/events/" + one["id"]):
+                return httpx.Response(200, json=one)
         return httpx.Response(200, json={"items": self.events})
 
 
@@ -368,3 +390,68 @@ def test_a_wrong_file_is_refused(tmp_path, text):
 def test_the_course_senders_are_domains():
     for sender in collecting.COURSE_SENDERS:
         assert is_course_mail("x@mail." + sender)
+
+
+def test_a_message_is_opened_and_not_kept(server, servers, store, caplog):
+    ref = connect(server).json()["mail"][0]["ref"]
+    message = server.get("/google/mail/" + ref).json()
+    assert message["text"] == "See you at noon\n\n- one" and message["files"] == ["notes.txt"]
+    text = show(googlecommands.render_message(message, time.time()))
+    assert "See you at noon" in text and "notes.txt" in text and "#all/m1" in text
+    for request in servers.requests:
+        assert request.method == "GET" or str(request.url) == google.TOKENS
+    kept = server.get("/google").text + server.get("/status").text + caplog.text
+    for fact in store.facts():
+        kept += json.dumps(fact.value)
+    for file in paths.home().iterdir():
+        if file.is_file():
+            kept += file.read_bytes().decode(errors="replace")
+    assert "at noon" not in kept
+
+
+def test_an_older_sign_in_lists_but_says_how_to_open(server, servers):
+    ref = connect(server).json()["mail"][0]["ref"]
+    servers.refusal = httpx.Response(403, json={"error": {"errors": [{"reason": "insufficientPermissions"}]}})
+    answer = server.get("/google/mail/" + ref)
+    assert answer.status_code == 400
+    assert answer.json()["detail"].endswith("retep connect google " + ME)
+
+
+def test_an_event_is_shown_with_its_guests(server, servers):
+    servers.events[0]["description"] = "Bring:\nyour <b>laptop</b>\x1b[2J"
+    servers.events[0]["attendees"] = [
+        {"email": ME, "self": True, "responseStatus": "accepted"},
+        {"displayName": "Ann", "responseStatus": "needsAction"},
+    ]
+    ref = connect(server).json()["events"][0]["ref"]
+    text = show(googlecommands.render_event(server.get("/google/event/" + ref).json(), time.time()))
+    assert "Bring:\nyour laptop" in text and "Ann (no answer yet)" in text and f"{ME} (yes)" in text
+    assert "Dwinelle 155" in text and "\x1b" not in text
+
+
+@pytest.mark.parametrize("path", ["/google/mail/nope", "/google/event/nope"])
+def test_an_unknown_id_is_refused(server, path):
+    connect(server)
+    answer = server.get(path)
+    assert answer.status_code == 400 and "nope" in answer.json()["detail"]
+
+
+def test_plain_text_comes_first_in_its_own_charset():
+    plain = {
+        "mimeType": "text/plain",
+        "headers": [{"name": "Content-Type", "value": 'text/plain; charset="iso-8859-1"'}],
+        "body": {"data": coded("caf\u00e9\r\n\r\n\r\n\r\nbye\x1b[31m", "iso-8859-1")},
+    }
+    page = {"mimeType": "text/html", "body": {"data": coded("<p>other</p>")}}
+    assert plaintext.of_message({"mimeType": "multipart/alternative", "parts": [plain, page]}) == (
+        "caf\u00e9\n\nbye[31m",
+        [],
+    )
+    broken = {"mimeType": "text/plain", "body": {"data": "\u00e9"}}
+    assert plaintext.of_message(broken) == ("", [])
+    assert len(plaintext.tidy("x" * 50_000)) < 21_000
+
+
+def test_what_silent_tags_hold_is_left_out():
+    text = plaintext.from_html("<head><title>t</title><meta></head><body>a<script>b</script>c")
+    assert text == "ac"

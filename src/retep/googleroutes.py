@@ -5,13 +5,16 @@
                             Google. Tries it, keeps it in the Keychain, and reads the account
     POST /google/off        body {"account": str}; Google. Removes the sign-in and what was read
     POST /google/refresh    Google. Asks Google now
+    GET  /google/mail/{ref}     what google.Google.open_message returns, with "account" and "id"
+    GET  /google/event/{ref}    what google.Google.open_event returns, with "account"
 
     Google  {"accounts": [{"account", "error", "read_at"}], "error": str | null,
              "events": [...], "mail": [...], "course_mail": [...]}
             the values are those of the facts in collectors.google
 
 A request that cannot be done answers 400 with {"detail": "<one line to show>"}. The sign-in
-is in no answer, message or log.
+is in no answer, message or log. What a message or an event says is asked for each time, and
+neither stored nor logged.
 """
 
 import threading
@@ -111,6 +114,52 @@ def add_google_routes(app: FastAPI, store: Store, config: Config) -> None:
                 return _refusal(str(error))
             read_again()
             return state()
+
+    def find(ref: str, kinds: tuple[str, ...]) -> dict:
+        for fact in store.facts():
+            if fact.kind in kinds and fact.value.get("ref") == ref:
+                return fact.value
+        raise google.GoogleError(f"Nothing in the list has the ID {ref}. The list may be newer now.")
+
+    def signed_in(address: str) -> google.Google:
+        text = keychain.load(secret_name(address))
+        if text is None:
+            raise google.GoogleError("There is no sign-in in the Keychain. Run: retep connect google")
+        return google.Google(unpack(text))
+
+    @app.get("/google/mail/{ref}")
+    def open_mail(ref: str):
+        address = ""
+        try:
+            known = find(ref, ("google.mail", "google.course_mail"))
+            address = known["account"]
+            account = signed_in(address)
+            try:
+                message = account.open_message(known["id"])
+            finally:
+                account.close()
+        except google.ScopeError as error:
+            return _refusal(f"{error} To allow it, sign in again: retep connect google {address}")
+        except (google.GoogleError, keychain.KeychainError) as error:
+            return _refusal(str(error))
+        except (KeyError, TypeError, ValueError, AttributeError):
+            return _refusal("Google gave an answer that Retep does not understand.")
+        return {"account": address, "id": known["id"], **message}
+
+    @app.get("/google/event/{ref}")
+    def open_event(ref: str):
+        try:
+            known = find(ref, ("google.event",))
+            account = signed_in(known["account"])
+            try:
+                event = account.open_event(known["calendar_id"], known["id"])
+            finally:
+                account.close()
+        except (google.GoogleError, keychain.KeychainError) as error:
+            return _refusal(str(error))
+        except (KeyError, TypeError, ValueError, AttributeError):
+            return _refusal("Google gave an answer that Retep does not understand.")
+        return {"account": known["account"], **event, "calendar": known["calendar"]}
 
     @app.post("/google/refresh")
     def read_now() -> dict:

@@ -1,6 +1,10 @@
-"""Mail headers and calendar events of the connected Google accounts."""
+"""Mail headers and calendar events of the connected Google accounts.
+
+What a message says is never a fact: it is asked for when the person opens it, and not kept.
+"""
 
 import base64
+import hashlib
 import json
 import re
 import threading
@@ -49,9 +53,11 @@ class GoogleCollector(MachineCollector):
     """Collects these facts, each with the "account" it is from:
 
     google.account      error, read_at
-    google.event        as google.Google.events has them
-    google.mail         from, subject, at, important: unread in the inbox, without promotions
-    google.course_mail  from, subject, at: mail of COURSE_SENDERS, read or not
+    google.event        ref, and what google.Google.events has
+    google.mail         ref, id, from, subject, at, important: unread in the inbox, without promotions
+    google.course_mail  ref, id, from, subject, at: mail of COURSE_SENDERS, read or not
+
+    ref is a few characters that the person types to open it.
     """
 
     name = "google"
@@ -107,8 +113,9 @@ class GoogleCollector(MachineCollector):
             try:
                 found = []
                 for event in google.events(now):
-                    found.append(("google.event", event))
-                found.extend(self._mail(google, account, now))
+                    ref = _ref(address, event["calendar_id"], event["id"])
+                    found.append(("google.event", {"ref": ref, **event}))
+                found.extend(self._mail(google, address, account, now))
             finally:
                 google.close()
         except (GoogleError, keychain.KeychainError) as error:
@@ -120,7 +127,9 @@ class GoogleCollector(MachineCollector):
             account.found = found
             account.read_at = now
 
-    def _mail(self, google: Google, account: _Account, now: float) -> list[tuple[str, dict]]:
+    def _mail(
+        self, google: Google, address: str, account: _Account, now: float
+    ) -> list[tuple[str, dict]]:
         unread = google.message_ids(["INBOX", "UNREAD"], MAX_UNREAD)
         recent = google.message_ids([], MAX_RECENT)
         messages = {}
@@ -130,13 +139,19 @@ class GoogleCollector(MachineCollector):
         account.messages = messages
         found = []
         for message_id, message in messages.items():
-            value = {"from": message["from"], "subject": message["subject"], "at": message["at"]}
+            value = {"ref": _ref(address, message_id), "id": message_id}
+            for name in ("from", "subject", "at"):
+                value[name] = message[name]
             if message_id in unread and not NOISE & set(message["labels"]):
                 important = "IMPORTANT" in message["labels"]
                 found.append(("google.mail", {**value, "important": important}))
             if is_course_mail(message["from"]) and now - message["at"] < COURSE_MAIL_DAYS * 86400:
                 found.append(("google.course_mail", value))
         return found
+
+
+def _ref(*names: str) -> str:
+    return hashlib.sha256("\n".join(names).encode()).hexdigest()[:6]
 
 
 def is_course_mail(sender: str) -> bool:
