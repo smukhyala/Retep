@@ -81,6 +81,7 @@ class Machine:
             "PYTHONPATH": str(self.base / "guard"),
             "TMPDIR": str(self.base / "tmp"),
             "GIT_CONFIG_NOSYSTEM": "1",
+            "RETEP_NO_AUTOSTART": "1",
             "COLUMNS": "200",
             "LANG": "en_US.UTF-8",
             "RETEP_TEST_PID": str(os.getpid()),
@@ -201,7 +202,13 @@ class Machine:
                     found.append(process)
         return found
 
+    def allow_autostart(self) -> None:
+        """Let commands start the daemon themselves, as they do for a person."""
+        del self.environment["RETEP_NO_AUTOSTART"]
+
     def clean_up(self) -> None:
+        if "RETEP_NO_AUTOSTART" not in self.environment:
+            self.cli("daemon", "stop")
         for process in [self.daemon, self.agent]:
             if process is not None and process.poll() is None:
                 process.kill()

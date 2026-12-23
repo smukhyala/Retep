@@ -26,31 +26,31 @@ Two parts were checked. Retep's own commands and the format of its files are tes
 ## Before you start
 
 - Set Retep up as the [README](../README.md#setup) says.
-- Run the commands below in Terminal on the Mac, in your Retep checkout.
-- Allow at least one project: `uv run retep projects allow <name>`. The phone can use only allowed projects.
+- Run the commands below in Terminal on the Mac, in any folder. `retep` must be [installed](../README.md#setup).
+- Allow at least one project: `retep projects allow <name>`. The phone can use only allowed projects.
 - Commands that start with `sudo` change the Mac for everyone who uses it. They ask for your Mac password.
 
 ## 1. Prepare the Mac
 
 ### Start Retep at login
 
-If the daemon is running in a Terminal window, stop it there with Ctrl-C. Then:
+Commands start the daemon by themselves, but a phone job cannot. This starts it at login, and replaces one that is running now:
 
 ```sh
-uv run retep daemon install
+retep daemon install
 ```
 
 It shows what it will install and asks first. Do this before the next part, because macOS may give the login service and Terminal different permissions.
 
-- **Check:** `uv run retep doctor` says that the daemon is running.
-- **Undo:** `uv run retep daemon uninstall`
+- **Check:** `retep doctor` says that the daemon is running.
+- **Undo:** `retep daemon uninstall`
 
 ### Turn the inbox on (for iCloud)
 
 iCloud Drive must be on, on the Mac and [on the iPhone](https://support.apple.com/guide/iphone/set-up-icloud-drive-iphbbcf8827d/ios), with the same Apple Account.
 
 ```sh
-uv run retep inbox on
+retep inbox on
 ```
 
 It names the folder and asks. Anyone who can get into that Apple Account can then send jobs to your allowed projects. Do not share the `Retep` folder with anyone.
@@ -61,23 +61,23 @@ Stay at the Mac. macOS asks before a program may [read files in iCloud Drive](ht
 
 If it says that the folder `com~apple~CloudDocs` is not there, iCloud Drive is off on this Mac. Turn it on, then run the command again.
 
-- **Check:** `uv run retep inbox` says it is on, without a problem. On the iPhone, open Files > iCloud Drive > Retep. You see `inbox`, `results` and `projects.txt`. Syncing can take a while.
-- **Undo:** `uv run retep inbox off`. The files stay. Jobs already taken go on, but their result files no longer change; `uv run retep jobs` shows them. You can delete the `Retep` folder yourself afterwards.
+- **Check:** `retep inbox` says it is on, without a problem. On the iPhone, open Files > iCloud Drive > Retep. You see `inbox`, `results` and `projects.txt`. Syncing can take a while.
+- **Undo:** `retep inbox off`. The files stay. Jobs already taken go on, but their result files no longer change; `retep jobs` shows them. You can delete the `Retep` folder yourself afterwards.
 
 ### Keep the Mac awake
 
 SSH needs this. For iCloud it is optional: without it, jobs wait until the Mac wakes.
 
 ```sh
-uv run retep awake on
+retep awake on
 ```
 
 The Mac then does not fall asleep by itself while it is plugged in. On battery it stays awake only while a job runs. The screen may still turn off.
 
 **Closing the lid still [puts a Mac laptop to sleep](https://support.apple.com/guide/mac-help/put-your-mac-to-sleep-or-wake-it-mh10330/mac).** Leave it open and plugged in.
 
-- **Check:** `uv run retep awake` says that it is on, and "Now: holding off sleep." `pmset -g assertions` lists `caffeinate`.
-- **Undo:** `uv run retep awake off`
+- **Check:** `retep awake` says that it is on, and "Now: holding off sleep." `pmset -g assertions` lists `caffeinate`.
+- **Undo:** `retep awake off`
 
 ## 2. Send jobs with a Shortcut
 
@@ -131,11 +131,11 @@ A phone job cannot start from the work of an earlier job while that work is only
 
 **Then send a real one.** Change the folder in step 14 to `Retep/inbox` and run the shortcut again, with a small question about a project.
 
-- **Check:** The file leaves `inbox` once the awake Mac has seen it. A file named after the job's ID appears in `results`, and changes as the job goes on. On the Mac, `uv run retep jobs` lists the job.
+- **Check:** The file leaves `inbox` once the awake Mac has seen it. A file named after the job's ID appears in `results`, and changes as the job goes on. On the Mac, `retep jobs` lists the job.
 - **If it was refused:** `results` has a file starting with `refused-` that says why.
 - **If it cannot be read:** Retep tries for ten minutes. Then it moves the file to `inbox/unreadable` and says so in `results`.
 - **If nothing happens:** Do not send it again at once. The Mac may be asleep, or iCloud slow. If 20 phone jobs are already queued or running, further ones wait in `inbox` until one ends. Every run of the shortcut makes a new ID, so a second run is a second job. Copying or renaming the same file is harmless.
-- **Undo:** Delete the shortcut, and the `Retep test` folder in the Files app, which holds the tasks you typed. `uv run retep inbox off` stops the Mac from taking jobs, but not those it has taken.
+- **Undo:** Delete the shortcut, and the `Retep test` folder in the Files app, which holds the tasks you typed. `retep inbox off` stops the Mac from taking jobs, but not those it has taken.
 
 ### "Retep cancel"
 
@@ -264,28 +264,27 @@ After a macOS update, run the three test commands again.
 
 ## 5. Use Retep over SSH
 
-Connect from the phone, then go to your Retep checkout:
+Connect from the phone, then open the interface:
 
 ```sh
-cd <your Retep checkout>
-uv run retep
+retep
 ```
 
 This opens Retep's prompt. Try `/status`. You can also run single commands:
 
 ```sh
-uv run retep run engine "Fix the failing parser test"
-uv run retep jobs
-uv run retep logs <id> --follow
-uv run retep approve <id>
+retep run engine "Fix the failing parser test"
+retep jobs
+retep logs <id> --follow
+retep approve <id>
 ```
 
-If the shell cannot find `uv`, use `.venv/bin/retep` in place of `uv run retep`.
+If the shell cannot find `retep`, use `~/.local/bin/retep`.
 
 - A job belongs to the daemon, not to your connection. It goes on when the phone disconnects.
 - Read what `approve` shows before you say yes. This is how a phone job that needs approval goes on.
-- **Check:** Start a small job, close the SSH app, connect again, and find the job with `uv run retep jobs`.
-- **Undo:** Type `exit`. To stop a job, `uv run retep stop <id>`.
+- **Check:** Start a small job, close the SSH app, connect again, and find the job with `retep jobs`.
+- **Undo:** Type `exit`. To stop a job, `retep stop <id>`.
 
 ## If you lose the phone
 
@@ -293,20 +292,20 @@ Do this from the Mac or another device you trust, in this order.
 
 1. **Cut it off from the Mac.** On Tailscale's Machines page, [remove the phone](https://tailscale.com/docs/features/access-control/device-management/how-to/remove). It loses its connection at once. Unless device approval is on, someone who can sign in to your Tailscale account can add it again, so go on with the next step.
 2. **Remove its key.** On the Mac, run `nano ~/.ssh/authorized_keys` and delete the line that ends with `phone`. Check with `ssh-keygen -lf ~/.ssh/authorized_keys`. This stops new sign-ins, but does not end an open one.
-3. **Stop phone jobs.** The phone may still reach iCloud Drive. Run `uv run retep inbox off`. Look through `uv run retep jobs`, and stop what you did not send.
+3. **Stop phone jobs.** The phone may still reach iCloud Drive. Run `retep inbox off`. Look through `retep jobs`, and stop what you did not send.
 4. **Protect the Apple Account.** [Mark the phone as lost](https://support.apple.com/en-us/101593). If it was stolen, follow [Apple's steps](https://support.apple.com/en-us/120837), and change your Apple Account password.
 5. **End open connections.** Turn Remote Login off in System Settings > General > Sharing. Then restart the Mac in any case. Do not rely on `who`: it does not list connections that only run a command, copy files or forward a port.
 
 If someone may have used the phone's SSH app, they had a full shell as you. Treat everything your Mac account can reach as seen, and possibly changed. Before you turn Remote Login on again, look at every line of `~/.ssh/authorized_keys`, not only the phone's, and remove any key you do not know. Look through System Settings > General > Login Items & Extensions for anything you did not add.
 
 - **Check:** If you still have the phone, try to connect. It must fail.
-- **Undo:** To let a phone back in, add it to Tailscale, make a new key and repeat step 4, which also turns Remote Login on again. Then run `uv run retep inbox on`.
+- **Undo:** To let a phone back in, add it to Tailscale, make a new key and repeat step 4, which also turns Remote Login on again. Then run `retep inbox on`.
 
 ## Turn everything off
 
 ```sh
-uv run retep inbox off
-uv run retep awake off
+retep inbox off
+retep awake off
 ```
 
 Then turn Remote Login off, delete `/etc/ssh/sshd_config.d/050-retep.conf`, remove the phone's key, and remove the devices from Tailscale. Retep goes on working on the Mac.

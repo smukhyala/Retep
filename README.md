@@ -11,17 +11,28 @@ Retep connects agents rather than being one. Projects, job history and remote ac
 Needs macOS, Python 3.13 and [uv](https://docs.astral.sh/uv/).
 
 ```sh
-uv sync
-uv run retep init         # shows the folders Retep may look in, and saves them if you agree
-uv run retep daemon run   # leave this running in its own terminal
-uv run retep status
+uv tool install --editable .   # makes `retep` work in every folder
+retep init                     # shows the folders Retep may look in, and saves them if you agree
+retep
 ```
 
-To start the daemon at login instead, run `uv run retep daemon install`. It shows the service definition and asks first. Run it from the checkout you intend to keep, because the service uses that copy.
+Install from the checkout you intend to keep: `retep` runs its code, so `git pull` there updates it. Run the install command again with `--force` if the dependencies have changed. While working on Retep itself, `uv run retep` runs the code of the current checkout.
+
+There is no service to start. The first command that needs the daemon starts it in the background, where it stays until the Mac restarts. `retep daemon stop` ends it, and jobs go on without it. To have it from login on, which phone jobs need, run `retep daemon install`. It shows the service definition and asks first.
+
+## The interface
+
+`retep` alone opens the interface: an overview, then a prompt that stays open.
+
+- Type `/` to see the commands. Tab completes projects, jobs and options. The slash may be left out.
+- A task needs no quotation marks: `/run engine Fix the parser, it's slow --profile read`. Options count only before and after it. If the task itself ends in one, put it in quotation marks.
+- The bar at the bottom counts running jobs and those that need you. When a job ends, a line above the prompt says so, with the command that shows it.
+- Up brings back earlier lines, also from other days. They are kept in `~/.retep/history`.
+- `/home` shows the overview again. `/exit` or Ctrl-D leaves; Retep and its jobs keep running.
 
 ## Commands
 
-Every command takes `--json`. `retep` alone opens a prompt where the same commands start with a slash, as in `/status`.
+Every command works in the shell, as `retep status`, and in the interface, as `/status`. Every command takes `--json`.
 
 | Command | What it does |
 |---|---|
@@ -44,19 +55,22 @@ Every command takes `--json`. `retep` alone opens a prompt where the same comman
 | `inbox on [folder]`, `inbox off` | Turn that on, after asking, or off. Files stay |
 | `awake`, `awake on`, `awake off` | Show or change whether the Mac is kept awake |
 | `doctor` | Check the installation, changing nothing |
-| `daemon run`, `install`, `uninstall` | Run the background service, or manage it at login |
+| `daemon` | Say whether the background service runs |
+| `daemon start`, `stop`, `restart` | Control it by hand. Restart it after updating Retep |
+| `daemon install`, `uninstall` | Start it at login, or no longer |
+| `daemon run` | Run it in this terminal, to see what it logs |
 
-Commands exit with 0 on success, 1 when something failed, 2 for wrong arguments and 3 when the daemon is not running. `status --explain` needs the Codex CLI, signed in; everything else works without it.
+Commands exit with 0 on success, 1 when something failed, 2 for wrong arguments and 3 when the daemon does not start or answer. `status --explain` needs the Codex CLI, signed in; everything else works without it.
 
 Everything Retep stores is in `~/.retep`; set `RETEP_HOME` to move it. Settings are in `config.toml` there. Restart the daemon after editing them by hand. What the commands change applies at once.
 
 ## Jobs
 
 ```sh
-uv run retep projects allow engine                   # once per project
-uv run retep run engine "Fix the failing parser test"
-uv run retep jobs                                    # find the job's ID
-uv run retep logs <id> --follow
+retep projects allow engine                   # once per project
+retep run engine "Fix the failing parser test"
+retep jobs                                    # find the job's ID
+retep logs <id> --follow
 ```
 
 - In a repository, each job works in its own worktree on the branch `retep/<id>`. It starts from the last commit, so uncommitted changes are not included. Retep commits the result there, and never pushes, merges or touches your main folder.

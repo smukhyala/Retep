@@ -10,6 +10,7 @@ import sys
 import time
 from collections.abc import Callable
 from pathlib import Path
+from xml.parsers.expat import ExpatError
 
 from retep import paths
 
@@ -54,7 +55,7 @@ def plist() -> bytes:
     log = str(home / "daemon.log")
     data = {
         "Label": LABEL,
-        "ProgramArguments": [str(_program()), "daemon", "run"],
+        "ProgramArguments": [str(program()), "daemon", "run"],
         "RunAtLoad": True,
         "KeepAlive": True,
         "EnvironmentVariables": environment,
@@ -76,8 +77,8 @@ def install(
     confirm receives the definition as text, and nothing changes unless it
     returns True. Returns whether the service was installed.
     """
-    if not _program().is_file():
-        raise LaunchdError(f"{_program()} does not exist, so the service could not start.")
+    if not program().is_file():
+        raise LaunchdError(f"{program()} does not exist, so the service could not start.")
     content = plist()
     if not confirm(content.decode()):
         return False
@@ -115,6 +116,36 @@ def uninstall(*, folder: Path | None = None, run: Runner | None = None) -> None:
     _plist_path(folder).unlink(missing_ok=True)
 
 
+def is_loaded(*, folder: Path | None = None, run: Runner | None = None) -> bool:
+    """Say whether the service is installed and launchd starts it again whenever it ends."""
+    if not _serves_this_home(folder):
+        return False
+    if run is None:
+        run = run_launchctl
+    return run(["print", _target()]).returncode == 0
+
+
+def kick(*, folder: Path | None = None, run: Runner | None = None) -> bool:
+    """Start the installed service now. Return False if it is not installed or not loaded."""
+    if not _serves_this_home(folder):
+        return False
+    if run is None:
+        run = run_launchctl
+    return run(["kickstart", _target()]).returncode == 0
+
+
+def _serves_this_home(folder: Path | None) -> bool:
+    """Say whether a service is installed, and for the same RETEP_HOME as this process."""
+    try:
+        definition = plistlib.loads(_plist_path(folder).read_bytes())
+        served = definition.get("EnvironmentVariables", {}).get("RETEP_HOME")
+    except (OSError, plistlib.InvalidFileException, ExpatError, ValueError, AttributeError):
+        return False
+    if served is None:
+        served = Path.home() / ".retep"
+    return Path(str(served)).resolve() == paths.location().resolve()
+
+
 def _stop_earlier(run: Runner) -> None:
     """Unload an earlier copy and wait until it has gone. None being loaded is fine."""
     result = run(["bootout", _target()])
@@ -144,7 +175,7 @@ def _write(path: Path, content: bytes) -> None:
     temporary.replace(path)
 
 
-def _program() -> Path:
+def program() -> Path:
     """Return the retep script, which sits beside the interpreter that is running now."""
     return Path(sys.executable).parent / "retep"
 

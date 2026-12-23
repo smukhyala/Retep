@@ -28,7 +28,7 @@ def test_the_dictionary_to_build_makes_the_example():
 
 def test_every_command_named_exists():
     text = GUIDE + (DOCS / "README.md").read_text(encoding="utf-8")
-    names = re.findall(r"uv run retep ([a-z]+)", text)
+    names = re.findall(r"[`\n]retep ([a-z]+)", text)
     assert len(names) > 20
     for name in names:
         assert name in COMMANDS

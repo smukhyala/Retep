@@ -92,6 +92,24 @@ Claude made these without asking Sanjay, on 21 and 22 December 2026. Each line s
   - Why: Setup runs outside the sandbox.
   - If wrong: such follow-up jobs must be started on the Mac or over SSH.
 
+## Interface
+
+- **I1** A command that needs the daemon starts it, as an ordinary background process and not as a login service.
+  - Why: Sanjay asked not to set it up every time. A login service changes the Mac, and still needs their yes.
+  - If wrong: after a restart of the Mac nothing runs, and no phone job is taken, until the first command or `retep daemon install`.
+- **I2** The interface prints line by line in the normal screen, instead of taking over the whole window.
+  - Why: Output can be scrolled, copied and read on a phone, and every command works in it unchanged.
+  - If wrong: a full-screen view would be a second front end on the same daemon.
+- **I3** A daemon with older code is pointed out, not restarted.
+  - Why: Two copies of Retep on one Mac would otherwise keep restarting each other's.
+  - If wrong: one line to change in launcher.py.
+- **I4** Typed lines are kept in `~/.retep/history`, readable only by the user.
+  - Why: To bring back earlier tasks. Tasks are stored with their jobs anyway.
+  - If wrong: delete the file, and use a history in memory.
+- **I5** Plain words that are no command are refused, with a hint.
+  - Why: Guessing a project and starting an agent there could cost allowance by accident.
+  - If wrong: `/ask` is the place for this later.
+
 ## Claude Code (plan 4)
 
 C1 to C6 are in the [plan](superpowers/plans/2026-12-22-retep-4-claude.md#decisions).
