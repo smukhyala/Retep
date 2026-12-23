@@ -428,6 +428,8 @@ def test_unknown_prompt_command_does_not_exit(fake, capsys):
 
 def test_prompt_survives_errors_and_leaves_on_exit(fake, capsys):
     fake.answers["/status"] = KeyError("boom")
+    assert prompt("/quit", "/projects") == 0
+    assert fake.requests == []
     assert prompt("/status", "/help", "/exit", "/projects") == 0
     output = capsys.readouterr()
     assert "boom" in output.err and "/doctor" in output.out

@@ -19,7 +19,8 @@ from retep.render import clean, first_line, state_name
 OWN_COMMANDS = {
     "home": "Clear the screen and show the overview.",
     "help": "List the commands.",
-    "exit": "Leave. Retep and its jobs keep running.",
+    "quit": "Leave. Retep and its jobs keep running.",
+    "exit": "The same as /quit.",
 }
 SUBCOMMANDS = {
     "guide": list(guide.TOPICS),

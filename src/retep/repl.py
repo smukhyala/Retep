@@ -58,7 +58,7 @@ def run_prompt(
                 print(f"/{command.name:<10} {command.help}")
             for name in extra or {}:
                 print(f"/{name:<10} Clear the screen and show the overview.")
-            print("/exit       Leave. Retep and its jobs keep running.")
+            print("/quit       Leave. Retep and its jobs keep running. /exit does the same.")
             continue
         name = words[0].removeprefix("/")
         try:

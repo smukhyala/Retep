@@ -65,7 +65,7 @@ There is no service to start. The first command that needs the daemon starts it 
 - The bar at the bottom counts running jobs and those that need you. When a job ends, a line above the prompt says so, with the command that shows it.
 - Up brings back earlier lines, also from other days. They are kept in `~/.retep/history`.
 - `/guide` explains what you can do, with examples, and `/guide folders` one part of it.
-- `/home` shows the overview again. `/exit` or Ctrl-D leaves; Retep and its jobs keep running.
+- `/home` shows the overview again. `/quit` or Ctrl-D leaves; Retep and its jobs keep running.
 
 ## Commands
 

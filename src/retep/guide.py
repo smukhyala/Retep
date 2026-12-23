@@ -117,7 +117,7 @@ TOPICS: dict[str, Topic] = {
             ("/guide folders", "One part of this guide: " + "status, jobs, track, folders, connect, phone."),
             ("/home", "Clear the screen and show the overview."),
             ("/doctor", "Check the installation."),
-            ("/exit", "Leave. Retep and its jobs keep running."),
+            ("/quit", "Leave. Retep and its jobs keep running."),
         ],
         [],
     ),

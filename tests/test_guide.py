@@ -33,7 +33,7 @@ def test_every_example_is_a_command_that_exists():
             assert example.startswith("/")
             words = repl.split_line(example)
             command = words[0][1:]
-            if command in ("home", "exit"):
+            if command in ("home", "quit"):
                 continue
             seen.add(command)
             assert command in commands.COMMANDS
