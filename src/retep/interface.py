@@ -16,7 +16,7 @@ from prompt_toolkit.styles import Style
 from rich.console import Console
 from rich.text import Text
 
-from retep import client, commands, config, home, launcher, paths, repl
+from retep import client, commands, config, home, launcher, paths, portrait, repl
 from retep.completion import RetepCompleter
 from retep.livestate import LiveState
 
@@ -95,6 +95,11 @@ class Interface:
 
     def show_home(self) -> None:
         """Show the overview. The daemon is started if it does not run."""
+        console = Console()
+        # It is made of colors, and would wrap in a narrow window.
+        if console.color_system is not None and console.width >= portrait.WIDTH:
+            console.print()
+            console.print(portrait.render_portrait())
         try:
             launcher.ensure_running()
             daemon_client = client.Client()
@@ -113,14 +118,13 @@ class Interface:
             print(commands.one_line(str(error)), file=sys.stderr)
             print("To see what is wrong: /doctor", file=sys.stderr)
             return
-        console = Console()
         console.print(home.render_home(view, jobs, time.time()))
         if code != launcher.code_version():
             console.print(
                 Text("\nThe background service runs another version of Retep. /daemon restart"),
                 style="yellow",
             )
-        console.print(Text("\n/run <project> <task> starts an agent · /help lists commands", style="dim"))
+        console.print(Text("\n/guide shows what you can do, with examples · /help lists commands", style="dim"))
 
     def _clear_and_show_home(self) -> None:
         Console().clear()

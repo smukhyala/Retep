@@ -109,6 +109,12 @@ Claude made these without asking Sanjay, on 21 and 22 December 2026. Each line s
 - **I5** Plain words that are no command are refused, with a hint.
   - Why: Guessing a project and starting an agent there could cost allowance by accident.
   - If wrong: `/ask` is the place for this later.
+- **I6** `folders add` refuses the home folder, anything above it, `~/Library` and Retep's own folder.
+  - Why: Retep must not look through the whole device. Folders inside the home folder are fine.
+  - If wrong: they can still be written into `config.toml` by hand.
+- **I7** The mascot is a turtle with its mirror image, and not a character from a show.
+  - Why: Those characters are not ours to copy. A narrow window or one without color shows none.
+  - If wrong: replace the pixels in `portrait.py`.
 
 ## Claude Code (plan 4)
 

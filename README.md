@@ -28,6 +28,7 @@ There is no service to start. The first command that needs the daemon starts it 
 - A task needs no quotation marks: `/run engine Fix the parser, it's slow --profile read`. Options count only before and after it. If the task itself ends in one, put it in quotation marks.
 - The bar at the bottom counts running jobs and those that need you. When a job ends, a line above the prompt says so, with the command that shows it.
 - Up brings back earlier lines, also from other days. They are kept in `~/.retep/history`.
+- `/guide` explains what you can do, with examples, and `/guide folders` one part of it.
 - `/home` shows the overview again. `/exit` or Ctrl-D leaves; Retep and its jobs keep running.
 
 ## Commands
@@ -36,7 +37,10 @@ Every command works in the shell, as `retep status`, and in the interface, as `/
 
 | Command | What it does |
 |---|---|
+| `guide`, `guide <topic>` | Explain what Retep can do, with examples |
 | `init` | Approve the folders to look in |
+| `folders` | Show the folders Retep looks in for projects, and those it skips |
+| `folders add <path>`, `skip <path>`, `remove <path>` | Look in another folder, leave out part of one, or take a folder off either list. Files stay as they are |
 | `status` | Show jobs that need you, running jobs and agents, active projects, quiet projects and problems |
 | `status --refresh` | Look again first, then show |
 | `status --explain` | Add a summary written by Codex, with the facts it rests on |

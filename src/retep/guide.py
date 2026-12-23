@@ -1,0 +1,135 @@
+"""What Retep can do, told with examples. It needs no daemon, so it works before setup too."""
+
+from dataclasses import dataclass
+
+from rich.console import Group, RenderableType
+from rich.padding import Padding
+from rich.text import Text
+
+COMMAND_STYLE = "bold #6b9e5b"
+
+
+@dataclass
+class Topic:
+    """One part of the guide. An example is what to type and what that does."""
+
+    title: str
+    intro: str
+    examples: list[tuple[str, str]]
+    notes: list[str]
+
+
+TOPICS: dict[str, Topic] = {
+    "status": Topic(
+        "SEE WHERE THINGS STAND",
+        "Retep looks at your folders itself, so there is nothing to keep up to date.",
+        [
+            ("/status", "What is running, your active projects and their latest commits. Uses no AI."),
+            ("/status --refresh", "Look again first, then show."),
+            ("/status --explain", "Add a summary written by Codex, marked as inferred."),
+            ("/projects", "Every project Retep found."),
+        ],
+        [],
+    ),
+    "jobs": Topic(
+        "GIVE AN AGENT A JOB",
+        "A job runs in the background, also after you close the terminal.",
+        [
+            ("/projects allow PokerSandbox", "Let agents work in a project. Once per project."),
+            (
+                "/run PokerSandbox What should I work on next? --profile read",
+                "Look, but do not edit.",
+            ),
+            (
+                "/run PokerSandbox Add a test for the grading endpoint",
+                "Edit in a separate copy. The changes wait on a retep/<id> branch for you.",
+            ),
+            (
+                "/run PokerSandbox Fix the slow page --agent claude",
+                "Use Claude Code. Without this, jobs use Codex.",
+            ),
+        ],
+        ["A task needs no quotation marks. Options go before or after it."],
+    ),
+    "track": Topic(
+        "FOLLOW YOUR JOBS",
+        "Every job has a short ID, such as e8a40d. Tab completes it.",
+        [
+            ("/jobs", "All jobs, newest first."),
+            ("/jobs e8a40d", "One job's report, branch and next step."),
+            ("/logs e8a40d --follow", "Watch it live. Ctrl-C ends only the watching."),
+            ("/resume e8a40d Show me the smallest fix", "Ask a follow-up, or continue a stopped job."),
+            ("/resume e8a40d --agent claude", "Hand it over to Claude."),
+            ("/stop e8a40d", "Cancel it. Its work is kept."),
+            ("/approve e8a40d", "Answer a job that asks for more permission."),
+        ],
+        [],
+    ),
+    "folders": Topic(
+        "CHOOSE WHERE RETEP LOOKS",
+        "Retep finds projects only in folders you have chosen, and never moves or changes them.",
+        [
+            ("/folders", "The folders it looks in, and those it skips."),
+            ("/folders add ~/Documents/school", "Look there too. Tab completes the path."),
+            ("/folders skip ~/projects/archive", "Leave out a part of a chosen folder."),
+            ("/folders remove ~/Documents/school", "Take a folder off either list. Its files stay."),
+            ("/projects add ~/Desktop/essay", "Add one single folder as a project."),
+        ],
+        [
+            "A project is a git repository, or a folder with a README or a file such as package.json.",
+            "macOS may ask whether to allow access to Documents, Desktop or Downloads.",
+        ],
+    ),
+    "connect": Topic(
+        "CANVAS, GMAIL AND CALENDAR",
+        "Not built yet: there is nothing to turn on today. This is what each will need from you.",
+        [
+            ("Canvas", "An access token from your Canvas account settings, if Berkeley allows them."),
+            ("Gmail", "Signing in with Google in your browser, for reading only."),
+            ("Google Calendar", "The same sign-in, also for reading only."),
+        ],
+        [
+            "Berkeley may not allow this for your school Google account. A personal one is likelier.",
+            "Never paste a token or password into a task: tasks are stored, and sent to the agent.",
+        ],
+    ),
+    "phone": Topic(
+        "FROM YOUR PHONE",
+        "Built, but not tried with a real phone yet. Both are off until you turn them on.",
+        [
+            ("/inbox on", "Take jobs from a folder in iCloud Drive. Explains and asks first."),
+            ("/awake on", "Keep the Mac awake on power, and while a job runs."),
+        ],
+        ["The steps for the phone itself are in docs/phone.md."],
+    ),
+    "around": Topic(
+        "GETTING AROUND",
+        "Everything also works in the shell: retep status, retep jobs. There, quote the task.",
+        [
+            ("/", "See the commands while you type. Tab completes."),
+            ("/guide folders", "One part of this guide: " + "status, jobs, track, folders, connect, phone."),
+            ("/home", "Clear the screen and show the overview."),
+            ("/doctor", "Check the installation."),
+            ("/exit", "Leave. Retep and its jobs keep running."),
+        ],
+        [],
+    ),
+}
+
+
+def render_guide(names: list[str]) -> RenderableType:
+    """Lay out the named topics, with each explanation below its example."""
+    parts = []
+    for name in names:
+        topic = TOPICS[name]
+        parts.append(Text("\n" + topic.title, style="bold"))
+        parts.append(Text(topic.intro, style="dim"))
+        for example, meaning in topic.examples:
+            parts.append(Text(""))
+            parts.append(Padding(Text(example, style=COMMAND_STYLE), (0, 0, 0, 2)))
+            parts.append(Padding(Text(meaning), (0, 0, 0, 4)))
+        if topic.notes:
+            parts.append(Text(""))
+        for note in topic.notes:
+            parts.append(Padding(Text(note, style="dim"), (0, 0, 0, 2)))
+    return Group(*parts)
