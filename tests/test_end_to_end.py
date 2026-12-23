@@ -223,7 +223,7 @@ def test_stopped_daemon_gives_one_line_and_exit_code_3(running):
         assert result.returncode == 3
         assert result.stdout == ""
         assert result.stderr.splitlines() == [
-            "Retep's daemon is not answering. Start it with: retep daemon run"
+            "Retep's daemon is not answering. Start it with: retep daemon start"
         ]
     assert "Traceback" not in running.log.read_text()
 

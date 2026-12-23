@@ -1,22 +1,42 @@
-"""The interactive prompt."""
+"""Reads commands line by line. interface adds everything a terminal can show around them."""
 
+import difflib
+import re
 import shlex
 import sys
 from collections.abc import Callable
 
-from prompt_toolkit import PromptSession
-
 from retep import commands
 
+# These end in the person's own words, in which an apostrophe is no quotation mark. With
+# each go its options, and whether they take a value.
+FREE_TEXT = {
+    "run": {"--profile": True, "--from": True, "--agent": True, "--follow": False, "--json": False},
+    "resume": {"--agent": True, "--json": False},
+}
+# An option's value at the end of a text: a plain word, or one quoted as a whole.
+VALUE = r"""(?:"[^"]*"|'[^']*'|[^\s"'\\]+)"""
+# The one option that must never be lost: without it a job may edit. Phones and macOS may
+# turn two hyphens into a dash.
+PROFILE = re.compile(r"(?:^|\s)(?:-{1,2}|[\u2013\u2014])profile\b")
+SHELL_WORD = r"""(?:\\.|"(?:\\.|[^"\\])*"|'[^']*'|[^\s"'\\])+"""
 
-def run_prompt(read: Callable[[str], str] | None = None) -> int:
-    """Read slash commands until the user leaves, and return an exit code.
 
-    read shows a message and returns one line. It defaults to a prompt_toolkit session.
+def run_prompt(
+    read: Callable[[str], str] | None = None, extra: dict[str, Callable[[], None]] | None = None
+) -> int:
+    """Read commands until the user leaves, and return an exit code.
+
+    read shows a message and returns one line. Without it, a terminal gets the interface, and
+    other input is read as plain lines. extra holds commands that only the interface has.
     """
     if read is None:
-        read = PromptSession().prompt
-    print("Retep. Type /help for commands, /exit to leave.")
+        if sys.stdin.isatty() and sys.stdout.isatty():
+            # Imported here so that other commands do not pay for loading it.
+            from retep import interface
+
+            return interface.Interface().run()
+        read = _read_plain
     while True:
         try:
             line = read("retep> ")
@@ -25,25 +45,136 @@ def run_prompt(read: Callable[[str], str] | None = None) -> int:
         except EOFError:
             return 0
         try:
-            words = shlex.split(line)
+            words = split_line(line)
         except ValueError as error:
             print(f"Cannot read that line: {error}.", file=sys.stderr)
             continue
         if not words:
             continue
-        if words[0] in ("/exit", "/quit"):
+        if words[0] in ("/exit", "/quit", "exit", "quit"):
             return 0
-        if words[0] == "/help":
+        if words[0] in ("/help", "help"):
             for command in commands.COMMANDS.values():
                 print(f"/{command.name:<10} {command.help}")
+            for name in extra or {}:
+                print(f"/{name:<10} Clear the screen and show the overview.")
+            print("/exit       Leave. Retep and its jobs keep running.")
             continue
-        if not words[0].startswith("/"):
-            print(f"Commands start with a slash, as in /{words[0]}. See /help.", file=sys.stderr)
-            continue
+        name = words[0].removeprefix("/")
         try:
-            commands.dispatch(words[0][1:], words[1:])
+            if extra and name in extra:
+                extra[name]()
+            elif extra and name == "daemon" and "run" in words[1:]:
+                # Stopping that daemon would end the interface, which is the same process.
+                print("In the interface: /daemon start. To see its log: retep daemon run, in a shell.")
+            elif words[0].startswith("/") or name in commands.COMMANDS:
+                commands.dispatch(name, words[1:])
+            else:
+                print("That is not a command. To give an agent a task:", file=sys.stderr)
+                print("  /run <project> <task>     All commands: /help", file=sys.stderr)
         except KeyboardInterrupt:
             print()
         except Exception as error:
             # One failing command must not close the prompt.
             print(f"That command failed: {error!r}", file=sys.stderr)
+
+
+def split_line(line: str) -> list[str]:
+    """Split a line into the command and its arguments, as a shell would.
+
+    The task of /run and the message of /resume are kept exactly as typed, as one argument.
+    Options are read only before and after them, never in their middle. Quotation marks
+    around the whole text are dropped, and then nothing in it is an option. A line copied
+    from the shell may start with "retep".
+    """
+    line = re.sub(r"^\s*(uv run )?retep\s+", "", line).strip()
+    command = re.match(r"\S*", line).group()
+    options = FREE_TEXT.get(command.removeprefix("/"))
+    if options is None:
+        return shlex.split(line)
+    words = [command]
+    rest = line[len(command) :].lstrip()
+    # Options may stand on both sides of the project or job.
+    rest = _take_options(rest, options, words)
+    if rest:
+        name, rest = _take_word(rest)
+        words.append(name)
+        rest = _take_options(rest, options, words)
+    text, after = _split_end(rest, options)
+    literal = False
+    if text:
+        quoted = re.fullmatch(r"""(["'])(.*)\1""", text, re.DOTALL)
+        if quoted and quoted.group(1) not in quoted.group(2):
+            text = quoted.group(2)
+            literal = text.startswith("--")
+        else:
+            _refuse_unclear(text, options)
+    _take_options(after, options, words)
+    if literal:
+        words.append("--")
+    if text:
+        words.append(text)
+    return words
+
+
+def _take_options(rest: str, options: dict[str, bool], words: list[str]) -> str:
+    """Move the options at the start of rest to words, and return what follows them."""
+    while True:
+        match = re.match(r"(--[\w-]+)(=|\s+|$)", rest)
+        if match is None or match.group(1) not in options:
+            return rest
+        name = match.group(1)
+        after = rest[match.end() :]
+        if not options[name]:
+            if match.group(2) == "=":
+                return rest
+            words.append(name)
+        elif match.group(2) == "=" and after[:1].strip():
+            value, after = _take_word(after)
+            words.append(f"{name}={value}")
+        elif after and not after.startswith("--") and match.group(2) != "=":
+            value, after = _take_word(after)
+            words.extend([name, value])
+        else:
+            # Its value is missing, which the command itself explains.
+            words.append(name)
+        rest = after
+
+
+def _take_word(rest: str) -> tuple[str, str]:
+    """Return the first word by the shell's rules for quoting, and what follows it."""
+    match = re.match(SHELL_WORD + r"(?=\s|$)", rest)
+    if match is None:
+        raise ValueError("No closing quotation")
+    return shlex.split(match.group())[0], rest[match.end() :].lstrip()
+
+
+def _split_end(rest: str, options: dict[str, bool]) -> tuple[str, str]:
+    """Split rest into the free text and the unbroken run of options that ends it."""
+    choices = []
+    for name, has_value in options.items():
+        choices.append(re.escape(name) + (rf"(?:=|\s+){VALUE}" if has_value else ""))
+    run = re.search(rf"(?:(?:^|(?<!\s)\s+)(?:{'|'.join(choices)}))+$", rest)
+    if run is None:
+        return rest, ""
+    return rest[: run.start()], run.group().lstrip()
+
+
+def _refuse_unclear(text: str, options: dict[str, bool]) -> None:
+    """Stop at what may be meant as an option: a slip must not start an editing job."""
+    if "--profile" in options and PROFILE.search(text):
+        raise ValueError(
+            "--profile must come first or last, with read, edit or edit+network. If it belongs"
+            " to the task, put the whole task in quotation marks"
+        )
+    for word in re.findall(r"(?:^|\s)(--[\w-]+)", text):
+        close = difflib.get_close_matches(word, options, n=1, cutoff=0.75)
+        if word not in options and close:
+            raise ValueError(
+                f"there is no option {word}, but there is {close[0]}. If it belongs to the"
+                " text, put the whole text in quotation marks"
+            )
+
+
+def _read_plain(message: str) -> str:
+    return input()

@@ -145,7 +145,7 @@ def test_status_without_daemon_exits_3_with_one_line(fake, words):
     result = shell(*words)
     assert result.exit_code == 3
     assert len(result.output.strip().splitlines()) == 1
-    assert "retep daemon run" in result.output
+    assert "retep daemon start" in result.output
     assert "Traceback" not in result.output
 
 
@@ -234,7 +234,7 @@ def test_projects_add_and_relink_send_absolute_paths(fake, tmp_path, monkeypatch
 
 @pytest.mark.parametrize(
     "words",
-    [["status", "--bogus"], ["projects", "add"], ["projects", "nope"], ["daemon"], ["init", "x"]],
+    [["status", "--bogus"], ["projects", "add"], ["projects", "nope"], ["daemon", "later"], ["init", "x"]],
 )
 def test_bad_arguments_exit_2_with_usage(fake, words):
     result = shell(*words)
@@ -411,7 +411,7 @@ def test_doctor_names_problems(fake, monkeypatch):
     fake.answers["/health"] = client.DaemonUnavailable()
     result = shell("doctor")
     assert result.exit_code == 1
-    assert "retep init" in result.output and "retep daemon run" in result.output
+    assert "retep init" in result.output and "not running" in result.output
     for name in ["config", "daemon", "database", "git", "codex"]:
         assert name in result.output
 
@@ -421,7 +421,8 @@ def test_unknown_prompt_command_does_not_exit(fake, capsys):
     output = capsys.readouterr()
     assert "nope" in output.out + output.err
     assert "FACTS" in output.out
-    assert fake.requests == [("GET", "/status", None)]
+    # The slash may be left out.
+    assert fake.requests == [("GET", "/status", None)] * 2
 
 
 def test_prompt_survives_errors_and_leaves_on_exit(fake, capsys):

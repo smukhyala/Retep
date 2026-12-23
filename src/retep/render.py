@@ -29,15 +29,15 @@ def render_status(view: dict, now: float) -> RenderableType:
     failed = set()
     for error in view["errors"]:
         failed.add((error["collector"], error["project_id"]))
-    parts = [Text(_header(view, now), style="bold")]
-    _add_jobs_and_processes(parts, view, failed, now)
+    parts = [Text(header(view, now), style="bold")]
+    add_jobs_and_processes(parts, view, failed, now)
     if view["active"]:
         rows = []
         for project in view["active"]:
-            notes = _stale_notes(project, view["refreshed_at"], failed, now)
-            lines = _project_lines(project, notes, now)
+            notes = stale_notes(project, view["refreshed_at"], failed, now)
+            lines = project_lines(project, notes, now)
             rows.append((clean(project["name"]), "\n".join(lines)))
-        _add_section(parts, "ACTIVE PROJECTS", _grid(rows))
+        add_section(parts, "ACTIVE PROJECTS", grid(rows))
     _add_names(parts, "QUIET", view["quiet"])
     _add_names(parts, "MISSING", view["missing"])
     if view["missing"]:
@@ -47,7 +47,7 @@ def render_status(view: dict, now: float) -> RenderableType:
         for error in view["errors"]:
             owner = _project_name(error["project_id"], names)
             lines.append(f"  {owner}: {clean(error['collector'])}: {clean(error['message'])}")
-        _add_section(parts, "PROBLEMS", Text("\n".join(lines)))
+        add_section(parts, "PROBLEMS", Text("\n".join(lines)))
     return Group(*parts)
 
 
@@ -95,7 +95,7 @@ def state_name(state: str) -> str:
     return clean(state).replace("_", " ")
 
 
-def _add_jobs_and_processes(parts: list, view: dict, failed: set, now: float) -> None:
+def add_jobs_and_processes(parts: list, view: dict, failed: set, now: float) -> None:
     """Add NEEDS YOU, then RUNNING with its jobs ahead of other processes."""
     names = view["project_names"]
     needs_you = []
@@ -111,7 +111,7 @@ def _add_jobs_and_processes(parts: list, view: dict, failed: set, now: float) ->
             attempt = view.get("job_attempts", {}).get(job["id"])
             running.append((label, name, _job_progress(job, attempt, now)))
     if needs_you:
-        _add_section(parts, "NEEDS YOU", _grid(needs_you))
+        add_section(parts, "NEEDS YOU", grid(needs_you))
         parts.append(Text("  What to do: retep jobs <id>", style="dim"))
     has_jobs = bool(running)
     for fact, count in _running_groups(view["running"]):
@@ -122,7 +122,7 @@ def _add_jobs_and_processes(parts: list, view: dict, failed: set, now: float) ->
             row = ("", *row)
         running.append(row)
     if running:
-        _add_section(parts, "RUNNING", _grid(running))
+        add_section(parts, "RUNNING", grid(running))
 
 
 def _request(job: dict) -> str:
@@ -165,7 +165,7 @@ def _relink_lines(view: dict) -> list[str]:
     return lines
 
 
-def _stale_notes(
+def stale_notes(
     project: dict, refreshed_at: float | None, failed: set, now: float
 ) -> dict[str, str]:
     """Return, by collector, a note giving the age of facts the last refresh did not renew."""
@@ -180,7 +180,7 @@ def _stale_notes(
     return notes
 
 
-def _header(view: dict, now: float) -> str:
+def header(view: dict, now: float) -> str:
     refreshed_at = view["refreshed_at"]
     if refreshed_at is None:
         state = "no facts yet, the first refresh has not finished"
@@ -232,7 +232,7 @@ def _duration(since: float, now: float) -> str:
     return _count(int(seconds // DAY), "day")
 
 
-def _add_section(parts: list, title: str, body: RenderableType) -> None:
+def add_section(parts: list, title: str, body: RenderableType) -> None:
     parts.append(Text(""))
     parts.append(Text(title, style="bold"))
     parts.append(body)
@@ -252,7 +252,7 @@ def _add_names(parts: list, title: str, names: list[str]) -> None:
     parts.append(line)
 
 
-def _grid(rows: list[tuple[str, ...]]) -> Table:
+def grid(rows: list[tuple[str, ...]]) -> Table:
     """Indented columns: one or more names, then the details. Rows have equal length."""
     grid = Table.grid(padding=(0, 2))
     grid.add_column()
@@ -303,7 +303,7 @@ def _running_row(
     return _project_name(fact["project_id"], names), details
 
 
-def _project_lines(project: dict, notes: dict[str, str], now: float) -> list[str]:
+def project_lines(project: dict, notes: dict[str, str], now: float) -> list[str]:
     """Describe one active project: a summary line, then one line per other finding."""
     head = None
     commit = None

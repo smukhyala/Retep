@@ -40,6 +40,8 @@ LEAKY_VARIABLES = [
 # gone. What it then writes must not reach the person's real ~/.retep.
 AFTER_TESTS = tempfile.mkdtemp(prefix="retep-after-tests-")
 os.environ["RETEP_HOME"] = AFTER_TESTS
+# Nor may a command under test start a daemon that would outlive it.
+os.environ["RETEP_NO_AUTOSTART"] = "1"
 
 
 def pytest_unconfigure():

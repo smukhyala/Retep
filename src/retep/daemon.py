@@ -2,7 +2,8 @@
 
 Routes, all JSON. This is the contract between daemon, client and commands:
 
-    GET  /health            {"ok": true, "pid": int}
+    GET  /health            {"ok": true, "pid": int, "code": str}
+                            where code is the launcher.code_version() it was started with
     GET  /status            status.to_dict(StatusView)
     POST /refresh           waits, joining a run in progress; returns the same as GET /status
     GET  /projects          {"projects": [{"id", "name", "kind", "path", "missing", "checkouts"}]}
@@ -38,7 +39,7 @@ from pydantic import BaseModel
 
 from retep import collectors  # noqa: F401  (registers the built-in collectors)
 from retep import config as settings
-from retep import liveconfig, paths, status
+from retep import launcher, liveconfig, paths, status
 from retep.awake import KeepAwake, is_on_power, start_caffeinate
 from retep.channel.folder import FolderChannel
 from retep.config import Config
@@ -89,6 +90,7 @@ def create_app(
     for phone access only with an inbox and a KeepAwake.
     """
     refresher = Refresher(store, config)
+    code = launcher.code_version()
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -121,7 +123,7 @@ def create_app(
 
     @app.get("/health")
     def health() -> dict:
-        return {"ok": True, "pid": os.getpid()}
+        return {"ok": True, "pid": os.getpid(), "code": code}
 
     @app.get("/status")
     def get_status() -> dict:
@@ -221,7 +223,7 @@ def serve() -> None:
                 listener.close()
                 path.unlink(missing_ok=True)
     except AlreadyRunning:
-        raise SystemExit("The Retep daemon is already running.") from None
+        raise SystemExit(launcher.ALREADY_RUNNING) from None
 
 
 def _serve_with_jobs(store: Store, config: Config, listener: socket.socket) -> None:
@@ -260,7 +262,7 @@ def _serve_with_phone(
 def bind_socket(path: Path) -> socket.socket:
     """Return a listening socket only this user can open, replacing a stale one."""
     if path.exists():
-        if _answers(path):
+        if launcher.listens(path):
             raise AlreadyRunning(str(path))
         path.unlink(missing_ok=True)
     listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -275,21 +277,6 @@ def bind_socket(path: Path) -> socket.socket:
     finally:
         os.umask(previous)
     return listener
-
-
-def _answers(path: Path) -> bool:
-    """Say whether something is listening on the socket."""
-    probe = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    probe.settimeout(1)
-    try:
-        probe.connect(str(path))
-    except (ConnectionRefusedError, FileNotFoundError):
-        return False
-    except TimeoutError:
-        return True
-    finally:
-        probe.close()
-    return True
 
 
 @contextmanager
