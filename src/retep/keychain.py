@@ -19,7 +19,7 @@ class KeychainError(Exception):
 def save(name: str, secret: str) -> None:
     """Store a secret under a name, replacing an earlier one."""
     # Both go into a line that `security` parses, so nothing in them may have a meaning there.
-    if re.fullmatch(r"[\w.:-]+", name, re.ASCII) is None:
+    if re.fullmatch(r"[\w.:@+-]+", name, re.ASCII) is None:
         raise ValueError(f"{name} cannot name a secret.")
     if re.fullmatch(r"[\w~.+/=-]+", secret, re.ASCII) is None:
         raise ValueError("The token has characters that no token has. Copy it again.")

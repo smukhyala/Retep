@@ -19,6 +19,7 @@ from retep import (
     client,
     codex_cli,
     config,
+    googlecommands,
     guide,
     jobcommands,
     launchd,
@@ -478,13 +479,23 @@ COMMANDS: dict[str, Command] = {
     ),
     "connect": Command(
         "connect",
-        "Show what is connected. Also: canvas, canvas off.",
+        "Show what is connected. Also: canvas, google, canvas off, google off.",
         canvascommands.run_connect,
     ),
     "assignments": Command(
         "assignments",
         "List what you have not handed in on Canvas. Option: --refresh.",
         canvascommands.run_assignments,
+    ),
+    "calendar": Command(
+        "calendar",
+        "List what is coming up in Google Calendar. Option: --refresh.",
+        googlecommands.run_calendar,
+    ),
+    "mail": Command(
+        "mail",
+        "List unread Gmail, without promotions. Option: --refresh.",
+        googlecommands.run_mail,
     ),
     "run": Command(
         "run",

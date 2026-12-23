@@ -1,0 +1,303 @@
+"""Signs in to Google and reads mail headers and calendars. Only the sign-in is not a GET.
+
+Each person makes their own client in Google Cloud ("Personal" mode, type "Desktop app"), so
+no one else's program stands between them and their account. Described at
+https://developers.google.com/identity/protocols/oauth2/native-app.
+"""
+
+import base64
+import hashlib
+import html
+import json
+import secrets
+import time
+from datetime import UTC, datetime
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, quote, urlencode, urlsplit
+
+import httpx
+
+SIGN_IN = "https://accounts.google.com/o/oauth2/v2/auth"
+TOKENS = "https://oauth2.googleapis.com/token"
+REVOKE = "https://oauth2.googleapis.com/revoke"
+GMAIL = "https://gmail.googleapis.com/gmail/v1/users/me"
+CALENDAR = "https://www.googleapis.com/calendar/v3"
+# The narrowest that work. gmail.metadata cannot open a message, only its headers.
+MAIL_SCOPE = "https://www.googleapis.com/auth/gmail.metadata"
+EVENTS_SCOPE = "https://www.googleapis.com/auth/calendar.events.readonly"
+CALENDARS_SCOPE = "https://www.googleapis.com/auth/calendar.calendarlist.readonly"
+SCOPES = [MAIL_SCOPE, EVENTS_SCOPE, CALENDARS_SCOPE]
+TIMEOUT = 15.0
+SIGN_IN_SECONDS = 300
+MAX_CLIENT_FILE = 20_000
+DAYS_AHEAD = 14
+MAX_UNREAD = 50
+NOISE = {"CATEGORY_PROMOTIONS", "CATEGORY_SOCIAL", "CATEGORY_FORUMS", "DRAFT", "SENT"}
+
+
+class GoogleError(Exception):
+    """Google cannot be read. The message is one line, and holds no secret."""
+
+
+def read_client(path: Path) -> dict:
+    """Return the id and secret in the file Google gives for a Desktop client."""
+    try:
+        with path.open("rb") as file:
+            data = json.loads(file.read(MAX_CLIENT_FILE))
+        installed = data["installed"]
+        client = {"id": installed["client_id"], "secret": installed["client_secret"]}
+    except OSError as error:
+        raise GoogleError(f"{path} cannot be read: {error.strerror}.") from None
+    except (ValueError, KeyError, TypeError):
+        raise GoogleError(
+            f'{path} is not the file of a Google client of the type "Desktop app".'
+        ) from None
+    for text in client.values():
+        if type(text) is not str or not text:
+            raise GoogleError(f"{path} lacks the client's ID or secret.")
+    return client
+
+
+class SignIn:
+    """One sign-in in the browser, which comes back to a port that only this Mac can reach."""
+
+    def __init__(self, client: dict):
+        self._client = client
+        self._state = secrets.token_urlsafe(24)
+        self._verifier = secrets.token_urlsafe(64)
+        self._answer: dict[str, str] | None = None
+        self._server = HTTPServer(("127.0.0.1", 0), self._handler())
+        self._address = f"http://127.0.0.1:{self._server.server_port}"
+        digest = hashlib.sha256(self._verifier.encode()).digest()
+        self.url = SIGN_IN + "?" + urlencode(
+            {
+                "client_id": client["id"],
+                "redirect_uri": self._address,
+                "response_type": "code",
+                "scope": " ".join(SCOPES),
+                "state": self._state,
+                "code_challenge": base64.urlsafe_b64encode(digest).decode().rstrip("="),
+                "code_challenge_method": "S256",
+                "access_type": "offline",
+                # Without this, a second sign-in would give no lasting token.
+                "prompt": "consent select_account",
+            }
+        )
+
+    def wait(self) -> dict:
+        """Wait for the person, and return {"client", "refresh_token"} to keep."""
+        end = time.monotonic() + SIGN_IN_SECONDS
+        try:
+            while self._answer is None:
+                self._server.timeout = end - time.monotonic()
+                if self._server.timeout <= 0:
+                    raise GoogleError("Nobody signed in within five minutes. Nothing was changed.")
+                self._server.handle_request()
+        finally:
+            self._server.server_close()
+        if "code" not in self._answer:
+            reason = self._answer.get("error", "")
+            if reason == "admin_policy_enforced":
+                raise GoogleError("The administrator of this account does not allow this.")
+            raise GoogleError(f"Google did not allow it ({reason[:60]}). Nothing was changed.")
+        answer = _ask_token(
+            {
+                "client_id": self._client["id"],
+                "client_secret": self._client["secret"],
+                "code": self._answer["code"],
+                "code_verifier": self._verifier,
+                "grant_type": "authorization_code",
+                "redirect_uri": self._address,
+            }
+        )
+        if set(SCOPES) - set(str(answer.get("scope", "")).split()):
+            raise GoogleError("Retep needs every box ticked on Google's page. Please try again.")
+        if not answer.get("refresh_token"):
+            raise GoogleError("Google gave no lasting access. Please try again.")
+        return {"client": self._client, "refresh_token": answer["refresh_token"]}
+
+    def _handler(self) -> type[BaseHTTPRequestHandler]:
+        sign_in = self
+
+        class Handler(BaseHTTPRequestHandler):
+            timeout = 5
+
+            def do_GET(self) -> None:
+                given = {}
+                for name, values in parse_qs(urlsplit(self.path).query).items():
+                    given[name] = values[0]
+                # Any page in the browser can call this port, but none knows the state.
+                known = secrets.compare_digest(
+                    given.get("state", "").encode(), sign_in._state.encode()
+                )
+                if known and ("code" in given or "error" in given):
+                    sign_in._answer = given
+                    self._say(200, "Done. You can close this tab and go back to Retep.")
+                else:
+                    self._say(404, "This is not a page.")
+
+            def _say(self, status: int, text: str) -> None:
+                body = f"<!doctype html><title>Retep</title><p>{html.escape(text)}</p>".encode()
+                self.send_response(status)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, format: str, *args) -> None:
+                """Say nothing: the address holds the code."""
+
+        return Handler
+
+
+class Google:
+    """One signed-in account. kept is what SignIn.wait returned."""
+
+    def __init__(self, kept: dict):
+        answer = _ask_token(
+            {
+                "client_id": kept["client"]["id"],
+                "client_secret": kept["client"]["secret"],
+                "refresh_token": kept["refresh_token"],
+                "grant_type": "refresh_token",
+            }
+        )
+        self._connection = httpx.Client(
+            headers={"Authorization": f"Bearer {answer['access_token']}"}, timeout=TIMEOUT
+        )
+
+    def close(self) -> None:
+        """Close the connection."""
+        self._connection.close()
+
+    def address(self) -> str:
+        """Return the account's email address."""
+        return str(self._get(GMAIL + "/profile", {})["emailAddress"]).lower()
+
+    def message_ids(self, labels: list[str], limit: int) -> list[str]:
+        """Return the newest messages that have all the labels."""
+        answer = self._get(GMAIL + "/messages", {"labelIds": labels, "maxResults": limit})
+        ids = []
+        for message in answer.get("messages", []):
+            ids.append(str(message["id"]))
+        return ids
+
+    def message(self, message_id: str) -> dict:
+        """Return a message's sender, subject, time, and labels."""
+        answer = self._get(
+            f"{GMAIL}/messages/{quote(message_id, safe='')}",
+            {"format": "metadata", "metadataHeaders": ["From", "Subject"]},
+        )
+        headers = {}
+        for header in answer.get("payload", {}).get("headers", []):
+            headers[str(header["name"]).lower()] = str(header["value"])
+        return {
+            "id": message_id,
+            "from": headers.get("from", ""),
+            "subject": headers.get("subject") or "(no subject)",
+            "at": int(answer.get("internalDate", 0)) / 1000,
+            "labels": answer.get("labelIds", []),
+        }
+
+    def events(self, now: float) -> list[dict]:
+        """Return what is on the shown calendars in the next days, without what was declined."""
+        found = {}
+        calendars = self._get(CALENDAR + "/users/me/calendarList", {"maxResults": 250})
+        for calendar in calendars.get("items", []):
+            if not (calendar.get("selected") or calendar.get("primary")):
+                continue
+            answer = self._get(
+                f"{CALENDAR}/calendars/{quote(calendar['id'], safe='')}/events",
+                {
+                    "singleEvents": "true",
+                    "orderBy": "startTime",
+                    "timeMin": _written(now),
+                    "timeMax": _written(now + DAYS_AHEAD * 86400),
+                    "maxResults": 250,
+                },
+            )
+            for event in answer.get("items", []):
+                summary = _event(event, calendar)
+                if summary is not None:
+                    # An invitation can be on several of the person's calendars.
+                    found.setdefault((event.get("iCalUID"), summary["start"]), summary)
+        return list(found.values())
+
+    def _get(self, url: str, params: dict) -> dict:
+        try:
+            response = self._connection.get(url, params=params)
+        except httpx.HTTPError as error:
+            raise GoogleError(f"Google cannot be reached ({type(error).__name__}).") from None
+        data = _object(response)
+        if response.status_code == 200:
+            return data
+        reasons = json.dumps(data)
+        if "SERVICE_DISABLED" in reasons or "accessNotConfigured" in reasons:
+            name = "Gmail API" if url.startswith(GMAIL) else "Google Calendar API"
+            raise GoogleError(f"The {name} is not turned on in your Google Cloud project.")
+        if response.status_code == 429 or "rateLimitExceeded" in reasons:
+            raise GoogleError("Google asks to slow down. Retep tries again by itself.")
+        raise GoogleError(f"Google answered with HTTP {response.status_code}.")
+
+
+def revoke(kept: dict) -> bool:
+    """Take the access back at Google. Say whether that worked."""
+    try:
+        answer = httpx.post(REVOKE, data={"token": kept["refresh_token"]}, timeout=TIMEOUT)
+    except httpx.HTTPError:
+        return False
+    return answer.status_code == 200
+
+
+def _ask_token(body: dict) -> dict:
+    try:
+        response = httpx.post(TOKENS, data=body, timeout=TIMEOUT)
+    except httpx.HTTPError as error:
+        raise GoogleError(f"Google cannot be reached ({type(error).__name__}).") from None
+    data = _object(response)
+    if response.status_code == 200 and data.get("access_token"):
+        return data
+    if data.get("error") == "invalid_grant":
+        raise GoogleError("Google ended the sign-in. Sign in again: retep connect google")
+    raise GoogleError(f"Google refused the sign-in ({str(data.get('error', 'unknown'))[:60]}).")
+
+
+def _object(response: httpx.Response) -> dict:
+    try:
+        data = response.json()
+    except ValueError:
+        return {}
+    return data if type(data) is dict else {}
+
+
+def _event(event: dict, calendar: dict) -> dict | None:
+    if event.get("status") == "cancelled" or event.get("eventType") in ("workingLocation", "birthday"):
+        return None
+    for guest in event.get("attendees", []):
+        if guest.get("self") and guest.get("responseStatus") == "declined":
+            return None
+    try:
+        start, all_day = _moment(event["start"])
+        end, _ = _moment(event["end"])
+    except (KeyError, ValueError):
+        return None
+    return {
+        "title": str(event.get("summary") or "Busy"),
+        "calendar": str(calendar.get("summaryOverride") or calendar.get("summary") or ""),
+        "start": start,
+        "end": end,
+        "all_day": all_day,
+        "place": str(event.get("location") or ""),
+    }
+
+
+def _moment(given: dict) -> tuple[float, bool]:
+    if "dateTime" in given:
+        return datetime.fromisoformat(given["dateTime"]).timestamp(), False
+    # A whole day is that day wherever the person is.
+    return datetime.fromisoformat(given["date"]).timestamp(), True
+
+
+def _written(at: float) -> str:
+    return datetime.fromtimestamp(at, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")

@@ -48,6 +48,8 @@ class StatusView:
     jobs: list[Job] = field(default_factory=list)
     job_attempts: dict[str, dict] = field(default_factory=dict)
     assignments: list[dict] = field(default_factory=list)  # as canvas.open_assignments has them
+    events: list[dict] = field(default_factory=list)  # these two as collectors.google has them
+    mail: list[dict] = field(default_factory=list)
 
 
 def build_status(
@@ -63,9 +65,19 @@ def build_status(
     facts_by_project = {}
     running = []
     assignments = []
+    events = []
+    mail = []
+    problems = []
     for fact in store.facts():
         if fact.kind == "canvas.assignment":
             assignments.append(fact.value)
+        elif fact.kind == "google.event":
+            events.append(fact.value)
+        elif fact.kind == "google.mail":
+            mail.append(fact.value)
+        elif fact.kind == "google.account" and fact.value["error"] is not None:
+            message = f"{fact.value['account']}: {fact.value['error']}"
+            problems.append(CollectorError("google", None, message, fact.observed_at))
         if fact.kind == "process.running":
             running.append(fact)
         facts_by_project.setdefault(fact.project_id, []).append(fact)
@@ -117,11 +129,13 @@ def build_status(
         missing=missing,
         moved=moved,
         running=running,
-        errors=store.errors(),
+        errors=[*store.errors(), *problems],
         project_names=project_names,
         jobs=jobs,
         job_attempts=_job_attempts(job_store, jobs),
         assignments=assignments,
+        events=events,
+        mail=mail,
     )
 
 

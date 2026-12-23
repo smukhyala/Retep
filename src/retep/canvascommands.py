@@ -11,22 +11,28 @@ import time
 from rich.console import Console, Group
 from rich.text import Text
 
-from retep import canvas, client
+from retep import canvas, client, googlecommands
+from retep.collectors.google import confirmation
 from retep.render import add_section, age, clean, due_rows, grid
 
 DEFAULT_SITE = "bcourses.berkeley.edu"
 # Every course is asked, one after another.
 CANVAS_TIMEOUT = 300
-CONNECT_USAGE = "connect [canvas [site | off]] [--json]"
+CONNECT_USAGE = "connect [canvas [site | off] | google [...]] [--json]"
 MAX_ROWS = 25
 
 
 def run_connect(args: list[str], as_json: bool) -> int:
-    """connect [canvas [site | off]]: show, make or end the connection to Canvas."""
+    """connect [canvas [site | off] | google [...]]: show, make or end a connection."""
+    if args and args[0] == "google":
+        return googlecommands.run_connect_google(args[1:], as_json)
     if len(args) > 2 or (args and args[0] != "canvas"):
         raise _commands().UsageError(CONNECT_USAGE)
     if not args:
         answer = client.Client().get("/canvas")
+        google_answer = client.Client().get("/google")
+        if as_json:
+            answer = {"canvas": answer, "google": google_answer}
     elif args[1:] == ["off"]:
         answer = client.Client().post("/canvas/off", timeout=CANVAS_TIMEOUT)
     else:
@@ -48,13 +54,15 @@ def run_connect(args: list[str], as_json: bool) -> int:
         print("The token still works until you also delete it in Canvas: Account > Settings.")
     elif answer["site"] is None:
         print("Canvas: not connected. To connect it: retep connect canvas")
-        print("Gmail and Google Calendar: not built yet.")
     else:
         print(f"Canvas: connected to {clean(answer['site'])}")
         if answer["error"] is not None:
             print(f"Problem: {clean(answer['error'])}")
         else:
             print(f"{len(answer['assignments'])} open assignments. See them: retep assignments")
+    if not args:
+        googlecommands.print_accounts(google_answer)
+        print("Gradescope and Pensieve: no way in for students. See: retep guide connect")
     return 0
 
 
@@ -91,6 +99,13 @@ def run_assignments(args: list[str], as_json: bool) -> int:
     if answer["site"] is None:
         print("Canvas is not connected. To connect it: retep connect canvas")
         return 1
+    # Gradescope tells nobody but the person's mail that something was handed in.
+    mails = client.Client().get("/google")["course_mail"]
+    for assignment in answer["assignments"]:
+        found = confirmation(assignment["name"], mails) if assignment["elsewhere"] else None
+        if found is not None:
+            when = age(found["at"], time.time())
+            assignment["name"] += f" · mail says submitted {when}, check that it is this course"
     Console().print(render_assignments(answer, time.time()))
     return 0
 

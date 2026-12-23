@@ -28,7 +28,7 @@ def names(collectors):
 
 def test_built_in_collectors_are_registered():
     assert names(base.project_collectors()) == ["docs", "files", "git"]
-    assert names(base.machine_collectors()) == ["canvas", "processes", "sessions"]
+    assert names(base.machine_collectors()) == ["canvas", "google", "processes", "sessions"]
 
 
 def test_registered_collectors_are_listed_by_scope():

@@ -121,6 +121,15 @@ Claude made these without asking Sanjay, on 21 and 22 December 2026. Each line s
 - **I9** Assignments are not part of what `status --explain` sends to Codex.
   - Why: Coursework is personal, and nobody has asked for it to leave the Mac.
   - If wrong: add the facts in `explain.py`.
+- **I10** Each person makes their own Google client, in Google's Personal mode, and Retep asks for `gmail.metadata` and two read-only calendar scopes.
+  - Why: Personal mode needs no review by Google, and its sign-in does not end after 7 days. `gmail.metadata` cannot open a message, so neither can Retep.
+  - If wrong: `gmail.readonly` would allow searching and reading messages.
+- **I11** Gradescope and Pensieve are not connected. Retep only shows what they mail.
+  - Why: Neither has an official way in for students. Pensieve's terms forbid bots, and Gradescope's forbid scraping and any access it has not authorized. Unofficial clients need the person's password or session.
+  - If wrong: with written permission, or once there is an API, add a collector.
+- **I12** A Gradescope confirmation is a hint beside an assignment, and never takes it off the list.
+  - Why: Two courses can both have a "Homework 5", and the mail's wording is not documented.
+  - If wrong: match the course as well, once real subjects are known.
 
 ## Claude Code (plan 4)
 
