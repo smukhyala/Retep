@@ -169,6 +169,7 @@ def complete(text):
     [
         ("/sta", ["/status"]),
         ("/ex", ["/exit"]),
+        ("/q", ["/quit"]),
         ("/run ", ["engine", "'My App'"]),
         ("/run my", ["'My App'"]),
         ("/run engine fix the ", []),
@@ -219,7 +220,7 @@ def test_every_option_offered_is_one_the_command_knows(monkeypatch, capsys):
             raise client.RequestFailed("asked")
 
     monkeypatch.setattr(client, "Client", Refusing)
-    words = {"status": [], "run": ["app", "go"], "logs": ["7f"], "resume": ["7f"], "projects": ["allow", "app"]}
+    words = {"status": [], "assignments": [], "run": ["app", "go"], "logs": ["7f"], "resume": ["7f"], "projects": ["allow", "app"]}
     assert set(words) == set(OPTIONS)
     for command, options in OPTIONS.items():
         for option, values in options.items():
@@ -384,6 +385,15 @@ class Terminal:
         self.text = self.text.split(wanted, 1)[1]
 
     def exit_code(self):
+        # macOS lets a program end only once its terminal has read all it wrote.
+        end = time.monotonic() + 20
+        while time.monotonic() < end:
+            if select.select([self.keyboard], [], [], 0.2)[0]:
+                try:
+                    if not os.read(self.keyboard, 65536):
+                        break
+                except OSError:
+                    break
         return os.waitstatus_to_exitcode(os.waitpid(self.pid, 0)[1])
 
 
@@ -406,6 +416,10 @@ def test_a_session_in_a_terminal(machine):
         terminal.wait_for("Write apples, it's quick")
         terminal.type("/daemon --json run\r")
         terminal.wait_for("In the interface: /daemon start.")
+        terminal.type("/connect canvas\r")
+        terminal.wait_for("then Enter: ")
+        terminal.type("   \r")
+        terminal.wait_for("Nothing was changed.")
         terminal.type("/projects allow engine\r")
         terminal.wait_for("[y/N]")
         terminal.type("n\r")

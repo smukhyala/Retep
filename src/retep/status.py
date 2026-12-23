@@ -47,6 +47,7 @@ class StatusView:
     project_names: dict[str, str]  # every project's name by ID, for running and errors
     jobs: list[Job] = field(default_factory=list)
     job_attempts: dict[str, dict] = field(default_factory=dict)
+    assignments: list[dict] = field(default_factory=list)  # as canvas.open_assignments has them
 
 
 def build_status(
@@ -61,7 +62,10 @@ def build_status(
     refreshed_at = store.refreshed_at()
     facts_by_project = {}
     running = []
+    assignments = []
     for fact in store.facts():
+        if fact.kind == "canvas.assignment":
+            assignments.append(fact.value)
         if fact.kind == "process.running":
             running.append(fact)
         facts_by_project.setdefault(fact.project_id, []).append(fact)
@@ -117,6 +121,7 @@ def build_status(
         project_names=project_names,
         jobs=jobs,
         job_attempts=_job_attempts(job_store, jobs),
+        assignments=assignments,
     )
 
 

@@ -113,7 +113,7 @@ def test_shell_and_prompt_use_the_same_commands(monkeypatch):
     plan_1 = {"init", "status", "projects", "doctor", "daemon"}
     plan_2 = {"run", "jobs", "logs", "stop", "resume", "approve"}
     plan_3 = {"inbox", "awake"}
-    later = {"guide", "folders"}
+    later = {"guide", "folders", "connect", "assignments"}
     assert set(commands.COMMANDS) == plan_1 | plan_2 | plan_3 | later
     calls = []
 
@@ -428,6 +428,8 @@ def test_unknown_prompt_command_does_not_exit(fake, capsys):
 
 def test_prompt_survives_errors_and_leaves_on_exit(fake, capsys):
     fake.answers["/status"] = KeyError("boom")
+    assert prompt("/quit", "/projects") == 0
+    assert fake.requests == []
     assert prompt("/status", "/help", "/exit", "/projects") == 0
     output = capsys.readouterr()
     assert "boom" in output.err and "/doctor" in output.out

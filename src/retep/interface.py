@@ -4,6 +4,7 @@ It works in the normal screen, line by line: what commands print stays in the te
 history, can be copied, and reads the same in an SSH app on a phone.
 """
 
+import re
 import sys
 import threading
 import time
@@ -74,7 +75,7 @@ class Interface:
         self.notices = Notices()
         self.state = LiveState(self.notices.add, self._redraw)
         self.session = PromptSession(
-            history=FileHistory(str(_history_file())),
+            history=_History(str(_history_file())),
             auto_suggest=AutoSuggestFromHistory(),
             completer=RetepCompleter(self.state),
             complete_while_typing=True,
@@ -164,6 +165,14 @@ class Interface:
             parts.append(("", " · "))
             parts.append(("class:bottom-toolbar.needs", f"{needs} {verb} you"))
         return parts
+
+
+class _History(FileHistory):
+    """Keeps typed lines, except one that may hold a token given in the wrong place."""
+
+    def store_string(self, string: str) -> None:
+        if re.match(r"\s*(retep\s+)?/?connect\s+\S+\s+\S", string) is None:
+            super().store_string(string)
 
 
 def _history_file():

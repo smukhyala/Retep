@@ -65,7 +65,7 @@ There is no service to start. The first command that needs the daemon starts it 
 - The bar at the bottom counts running jobs and those that need you. When a job ends, a line above the prompt says so, with the command that shows it.
 - Up brings back earlier lines, also from other days. They are kept in `~/.retep/history`.
 - `/guide` explains what you can do, with examples, and `/guide folders` one part of it.
-- `/home` shows the overview again. `/exit` or Ctrl-D leaves; Retep and its jobs keep running.
+- `/home` shows the overview again. `/quit` or Ctrl-D leaves; Retep and its jobs keep running.
 
 ## Commands
 
@@ -75,6 +75,8 @@ Every command works in the shell, as `retep status`, and in the interface, as `/
 |---|---|
 | `guide`, `guide <topic>` | Explain what Retep can do, with examples |
 | `init` | Approve the folders to look in |
+| `connect canvas`, `connect canvas off` | Connect Canvas for reading, after asking for a token, or disconnect it. `connect canvas <site>` is for a Canvas other than bCourses |
+| `assignments` | List what is not handed in on Canvas. `--refresh` asks Canvas now instead of every half hour |
 | `folders` | Show the folders Retep looks in for projects, and those it skips |
 | `folders add <path>`, `skip <path>`, `remove <path>` | Look in another folder, leave out part of one, or take a folder off either list. Files stay as they are |
 | `status` | Show jobs that need you, running jobs and agents, active projects, quiet projects and problems |

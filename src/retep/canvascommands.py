@@ -1,0 +1,142 @@
+"""The commands about Canvas. Each takes (args, as_json), prints, and returns an exit code.
+
+commands imports this module to build its table, so this module imports commands only
+inside functions.
+"""
+
+import getpass
+import sys
+import time
+
+from rich.console import Console, Group
+from rich.text import Text
+
+from retep import canvas, client
+from retep.render import add_section, age, clean, due_rows, grid
+
+DEFAULT_SITE = "bcourses.berkeley.edu"
+# Every course is asked, one after another.
+CANVAS_TIMEOUT = 300
+CONNECT_USAGE = "connect [canvas [site | off]] [--json]"
+MAX_ROWS = 25
+
+
+def run_connect(args: list[str], as_json: bool) -> int:
+    """connect [canvas [site | off]]: show, make or end the connection to Canvas."""
+    if len(args) > 2 or (args and args[0] != "canvas"):
+        raise _commands().UsageError(CONNECT_USAGE)
+    if not args:
+        answer = client.Client().get("/canvas")
+    elif args[1:] == ["off"]:
+        answer = client.Client().post("/canvas/off", timeout=CANVAS_TIMEOUT)
+    else:
+        try:
+            site = canvas.site_of(args[1] if len(args) == 2 else DEFAULT_SITE)
+        except ValueError as error:
+            print(error, file=sys.stderr)
+            return 2
+        token = _ask_token(site)
+        if token is None:
+            return 1
+        body = {"site": site, "token": token}
+        answer = client.Client().post("/canvas", body, timeout=CANVAS_TIMEOUT)
+    if as_json:
+        _commands()._print_json(answer)
+        return 0
+    if args[1:] == ["off"]:
+        print("Canvas is not connected any more, and its token is gone from your Keychain.")
+        print("The token still works until you also delete it in Canvas: Account > Settings.")
+    elif answer["site"] is None:
+        print("Canvas: not connected. To connect it: retep connect canvas")
+        print("Gmail and Google Calendar: not built yet.")
+    else:
+        print(f"Canvas: connected to {clean(answer['site'])}")
+        if answer["error"] is not None:
+            print(f"Problem: {clean(answer['error'])}")
+        else:
+            print(f"{len(answer['assignments'])} open assignments. See them: retep assignments")
+    return 0
+
+
+def _ask_token(site: str) -> str | None:
+    """Explain, then read the token without showing it. None means there is none."""
+    if not sys.stdin.isatty():
+        print("This needs a terminal to type the token in.", file=sys.stderr)
+        return None
+    print(f"This connects Retep to your Canvas at {site}, for reading only.", file=sys.stderr)
+    print("The token is kept in your Mac's Keychain, and sent to that site alone.", file=sys.stderr)
+    try:
+        token = getpass.getpass("Paste your token (it stays invisible), then Enter: ").strip()
+    except (EOFError, KeyboardInterrupt):
+        print(file=sys.stderr)
+        token = ""
+    if not token:
+        print("Nothing was changed.", file=sys.stderr)
+        return None
+    print("Asking Canvas...", file=sys.stderr)
+    return token
+
+
+def run_assignments(args: list[str], as_json: bool) -> int:
+    """assignments [--refresh]: list what is not handed in."""
+    if args not in ([], ["--refresh"]):
+        raise _commands().UsageError("assignments [--refresh] [--json]")
+    if args:
+        answer = client.Client().post("/canvas/refresh", timeout=CANVAS_TIMEOUT)
+    else:
+        answer = client.Client().get("/canvas")
+    if as_json:
+        _commands()._print_json(answer)
+        return 0
+    if answer["site"] is None:
+        print("Canvas is not connected. To connect it: retep connect canvas")
+        return 1
+    Console().print(render_assignments(answer, time.time()))
+    return 0
+
+
+def render_assignments(answer: dict, now: float) -> Group:
+    """Lay out open assignments by what they ask of the person."""
+    overdue = []
+    upcoming = []
+    unsure = []
+    undated = []
+    for assignment in answer["assignments"]:
+        if assignment["due_at"] is None:
+            undated.append(assignment)
+        elif assignment["due_at"] >= now:
+            upcoming.append(assignment)
+        elif assignment["elsewhere"] and not assignment["missing"]:
+            unsure.append(assignment)
+        else:
+            overdue.append(assignment)
+    parts = []
+    _add(parts, "OVERDUE", overdue, now, newest_first=True)
+    _add(parts, "DUE", upcoming, now)
+    _add(parts, "PAST, AND CANVAS CANNOT TELL IF YOU DID IT", unsure, now, newest_first=True)
+    _add(parts, "NO DUE DATE", undated, now)
+    if not answer["assignments"] and answer["error"] is None:
+        parts.append(Text("Canvas shows nothing left to hand in."))
+    if answer["closed"]:
+        names = ", ".join(answer["closed"])
+        parts.append(Text(f"\nCanvas does not show the assignments of: {clean(names)}", style="dim"))
+    if answer["error"] is not None:
+        parts.append(Text(f"\nProblem: {clean(answer['error'])}", style="yellow"))
+    if answer["checked_at"] is not None:
+        parts.append(Text(f"\nFrom Canvas, {age(answer['checked_at'], now)}", style="dim"))
+    return Group(*parts)
+
+
+def _add(parts: list, title: str, found: list[dict], now: float, newest_first: bool = False) -> None:
+    if not found:
+        return
+    rows = due_rows(found, now, newest_first)
+    add_section(parts, f"{title} ({len(found)})", grid(rows[:MAX_ROWS]))
+    if len(rows) > MAX_ROWS:
+        parts.append(Text(f"  and {len(rows) - MAX_ROWS} more: retep assignments --json", style="dim"))
+
+
+def _commands():
+    from retep import commands
+
+    return commands

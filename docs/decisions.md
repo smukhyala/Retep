@@ -115,6 +115,12 @@ Claude made these without asking Sanjay, on 21 and 22 December 2026. Each line s
 - **I7** The mascot is a turtle with its mirror image, and not a character from a show.
   - Why: Those characters are not ours to copy. A narrow window or one without color shows none.
   - If wrong: replace the pixels in `portrait.py`.
+- **I8** The Canvas token is kept in the login Keychain, and Retep sends Canvas only GET requests.
+  - Why: A Canvas token cannot be limited to reading, so Retep has to limit itself. Codex's sandbox could not read a test item. A project's setup command has no sandbox and could.
+  - If wrong: `retep connect canvas off`, and delete the token in Canvas.
+- **I9** Assignments are not part of what `status --explain` sends to Codex.
+  - Why: Coursework is personal, and nobody has asked for it to leave the Mac.
+  - If wrong: add the facts in `explain.py`.
 
 ## Claude Code (plan 4)
 

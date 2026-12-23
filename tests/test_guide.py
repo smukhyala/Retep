@@ -26,21 +26,21 @@ def test_the_guide_works_before_setup_and_shows_every_topic():
 
 def test_every_example_is_a_command_that_exists():
     seen = set()
-    for name, topic in guide.TOPICS.items():
+    for topic in guide.TOPICS.values():
         for example, _ in topic.examples:
-            if name == "connect" or example == "/":
+            if example == "/":
                 continue
             assert example.startswith("/")
             words = repl.split_line(example)
             command = words[0][1:]
-            if command in ("home", "exit"):
+            if command in ("home", "quit"):
                 continue
             seen.add(command)
             assert command in commands.COMMANDS
             for word in words[1:]:
                 if word.startswith("--"):
                     assert word in OPTIONS[command]
-            if command in ("folders", "projects", "inbox", "awake", "guide") and len(words) > 1:
+            if command in ("folders", "projects", "inbox", "awake", "guide", "connect") and len(words) > 1:
                 assert words[1] in SUBCOMMANDS[command]
     # Those left out are explained by /help.
     assert set(commands.COMMANDS) - seen == {"init", "daemon"}

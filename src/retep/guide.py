@@ -82,13 +82,20 @@ TOPICS: dict[str, Topic] = {
     ),
     "connect": Topic(
         "CANVAS, GMAIL AND CALENDAR",
-        "Not built yet: there is nothing to turn on today. This is what each will need from you.",
+        "Canvas works. Gmail and Google Calendar are not built yet.",
         [
-            ("Canvas", "An access token from your Canvas account settings, if Berkeley allows them."),
-            ("Gmail", "Signing in with Google in your browser, for reading only."),
-            ("Google Calendar", "The same sign-in, also for reading only."),
+            (
+                "/connect canvas",
+                "Asks for your token, invisibly. Make one in Canvas: Account, Settings, New Access Token.",
+            ),
+            ("/assignments", "What you have not handed in. What is due soon also shows in /status."),
+            ("/connect canvas off", "Disconnect, and remove the token from this Mac."),
         ],
         [
+            "Retep only reads Canvas. The token stays in your Mac's Keychain, out of reach of agents.",
+            "Canvas cannot see work handed in elsewhere, such as on Gradescope. Retep marks it.",
+            "To drop such an item from the list, tick it off in the to-do list on your Canvas dashboard.",
+            "Gmail and Calendar will need you to sign in with Google, for reading only.",
             "Berkeley may not allow this for your school Google account. A personal one is likelier.",
             "Never paste a token or password into a task: tasks are stored, and sent to the agent.",
         ],
@@ -110,7 +117,7 @@ TOPICS: dict[str, Topic] = {
             ("/guide folders", "One part of this guide: " + "status, jobs, track, folders, connect, phone."),
             ("/home", "Clear the screen and show the overview."),
             ("/doctor", "Check the installation."),
-            ("/exit", "Leave. Retep and its jobs keep running."),
+            ("/quit", "Leave. Retep and its jobs keep running."),
         ],
         [],
     ),

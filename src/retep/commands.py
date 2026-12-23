@@ -14,6 +14,7 @@ from rich.table import Table
 from rich.text import Text
 
 from retep import (
+    canvascommands,
     claude_cli,
     client,
     codex_cli,
@@ -474,6 +475,16 @@ COMMANDS: dict[str, Command] = {
         "folders",
         "Show where Retep looks. Also: add <path>, skip <path>, remove <path>.",
         run_folders,
+    ),
+    "connect": Command(
+        "connect",
+        "Show what is connected. Also: canvas, canvas off.",
+        canvascommands.run_connect,
+    ),
+    "assignments": Command(
+        "assignments",
+        "List what you have not handed in on Canvas. Option: --refresh.",
+        canvascommands.run_assignments,
     ),
     "run": Command(
         "run",

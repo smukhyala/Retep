@@ -8,6 +8,7 @@ from pathlib import Path
 import tomli_w
 
 from retep import paths
+from retep.canvas import site_of
 
 
 class ConfigError(ValueError):
@@ -27,6 +28,7 @@ class Config:
     default_agent: str = "codex"
     inbox: Path | None = None  # the folder that phone jobs arrive in; None means off
     keep_awake: bool = False
+    canvas: str | None = None  # the host name of a connected Canvas; its token is in the Keychain
 
 
 def suggested() -> Config:
@@ -53,6 +55,8 @@ def load() -> Config | None:
         config.max_jobs = _to_number(data, "max_jobs", config.max_jobs)
         config.default_agent = _to_name(data, "default_agent", config.default_agent)
         config.inbox = _to_folder(data, "inbox")
+        if "canvas" in data:
+            config.canvas = site_of(_to_name(data, "canvas", ""))
         config.keep_awake = _to_switch(data, "keep_awake", config.keep_awake)
     except FileNotFoundError:
         return None
@@ -76,6 +80,8 @@ def save(config: Config) -> None:
     # TOML has no null.
     if config.inbox is not None:
         data["inbox"] = str(config.inbox)
+    if config.canvas is not None:
+        data["canvas"] = config.canvas
     target = paths.home() / file().name
     temporary = target.with_suffix(".toml.new")
     temporary.write_text(tomli_w.dumps(data), encoding="utf-8")
