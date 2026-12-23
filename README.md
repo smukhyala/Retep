@@ -1,8 +1,6 @@
 # Retep
 
-```text
 <img width="1720" height="854" alt="image" src="https://github.com/user-attachments/assets/0896f849-98cf-46e3-93aa-3d4be4e3d83c" />
-```
 
 A local layer that discovers the state of my projects, helps me decide what to work on, and runs existing coding agents (Codex and Claude Code) from my terminal or phone.
 
