@@ -6,7 +6,7 @@ import subprocess
 import sys
 import time
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from pathlib import Path
 
 from rich.console import Console
@@ -18,6 +18,7 @@ from retep import (
     client,
     codex_cli,
     config,
+    guide,
     jobcommands,
     launchd,
     launcher,
@@ -157,7 +158,7 @@ def run_init(args: list[str], as_json: bool) -> int:
         print(f"  {one_line(folder)}", file=out)
     written = False
     if existing:
-        print(f"These are already set. Edit {target} to change them.", file=out)
+        print(f"These are already set. To change them: retep folders", file=out)
     elif _confirm(f"Write these to {target}?", out):
         config.save(current)
         written = True
@@ -203,6 +204,50 @@ def run_projects(args: list[str], as_json: bool) -> int:
             Text(one_line(path), overflow="fold"),
         )
     Console().print(table)
+    return 0
+
+
+def run_folders(args: list[str], as_json: bool) -> int:
+    """Show the folders Retep looks in, or change them."""
+    if not args:
+        answer = client.Client().get("/folders")
+    elif len(args) == 2 and args[0] in ("add", "skip", "remove") and args[1].strip():
+        if not as_json:
+            print("Looking through your folders...", flush=True)
+        body = {"action": args[0], "path": _absolute(args[1])}
+        answer = client.Client().post("/folders", body, timeout=REFRESH_TIMEOUT)
+    else:
+        raise UsageError("folders [add <path> | skip <path> | remove <path>] [--json]")
+    if as_json:
+        _print_json(answer)
+        return 0
+    print("Retep looks for projects in:")
+    for root in answer["roots"]:
+        detail = f"{root['projects']} project{'' if root['projects'] == 1 else 's'}"
+        if root["problem"] is not None:
+            detail = root["problem"]
+        print(f"  {one_line(root['path'])}  ({one_line(detail)})")
+    if not answer["roots"]:
+        print("  no folder. Choose one: retep folders add <path>")
+    if answer["exclude"]:
+        print("and skips:")
+        for folder in answer["exclude"]:
+            print(f"  {one_line(folder)}")
+    return 0
+
+
+def run_guide(args: list[str], as_json: bool) -> int:
+    """Explain what Retep can do, with examples."""
+    if len(args) > 1 or (args and args[0] not in guide.TOPICS):
+        raise UsageError(f"guide [{' | '.join(guide.TOPICS)}] [--json]")
+    names = args or list(guide.TOPICS)
+    if as_json:
+        topics = {}
+        for name in names:
+            topics[name] = asdict(guide.TOPICS[name])
+        _print_json(topics)
+    else:
+        Console().print(guide.render_guide(names))
     return 0
 
 
@@ -408,6 +453,12 @@ def _print_json(value: dict) -> None:
 
 
 COMMANDS: dict[str, Command] = {
+    "guide": Command(
+        "guide",
+        "What you can do here, with examples. Also: " + ", ".join(guide.TOPICS) + ".",
+        run_guide,
+        needs_daemon=False,
+    ),
     "init": Command("init", "Approve the folders Retep may look in.", run_init, needs_daemon=False),
     "status": Command(
         "status",
@@ -418,6 +469,11 @@ COMMANDS: dict[str, Command] = {
         "projects",
         "List projects. Also: add <path>, relink <name> <path>, allow <name>, disallow <name>.",
         run_projects,
+    ),
+    "folders": Command(
+        "folders",
+        "Show where Retep looks. Also: add <path>, skip <path>, remove <path>.",
+        run_folders,
     ),
     "run": Command(
         "run",

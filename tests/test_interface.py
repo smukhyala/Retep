@@ -184,11 +184,27 @@ def complete(text):
         ("/projects al", ["allow"]),
         ("/projects allow e", ["engine"]),
         ("/daemon re", ["restart"]),
+        ("/guide fo", ["folders"]),
+        ("/folders s", ["skip"]),
         ("plain words", []),
     ],
 )
 def test_completions(text, expected):
     assert complete(text) == expected
+
+
+def test_folders_are_completed_as_they_can_be_read_back(tmp_path):
+    for name in ("My School", "music", ".hidden"):
+        (tmp_path / name).mkdir()
+    (tmp_path / "my-file").write_text("")
+    assert complete(f"/folders add {tmp_path}/m") == [f"{tmp_path}/music", f"'{tmp_path}/My School'"]
+    for typed in (f"{tmp_path}/My S", f"'{tmp_path}/My S", f"{tmp_path}/My\\ S"):
+        found = complete(f"/folders add {typed}")
+        assert repl.split_line(f"/folders add {found[0]}") == ["/folders", "add", f"{tmp_path}/My School"]
+    assert complete(f"projects add {tmp_path}/.h") == [f"{tmp_path}/.hidden"]
+    assert complete("/folders add ~") == ["~/"]
+    assert complete(f"/folders add {tmp_path}/none/x") == []
+    assert complete("/run add /") == []
 
 
 def test_every_option_offered_is_one_the_command_knows(monkeypatch, capsys):
@@ -374,6 +390,7 @@ class Terminal:
 def test_a_session_in_a_terminal(machine):
     terminal = Terminal(machine)
     try:
+        terminal.wait_for("▀")
         terminal.wait_for("ACTIVE PROJECTS")
         terminal.wait_for("retep> ")
         terminal.type("/run engine Write apples, it's quick\r")

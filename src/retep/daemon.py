@@ -14,7 +14,8 @@ Routes, all JSON. This is the contract between daemon, client and commands:
                             where facts are the cited ones. A refresh can give their IDs to
                             other facts, so look them up here and not in an earlier status
 
-The routes for jobs are listed in jobroutes, those for phone access in phoneroutes.
+The routes for jobs are listed in jobroutes, those for phone access in phoneroutes, and
+those for the folders Retep looks in in folders.
 
 A request that cannot be done answers 400 with {"detail": "<one line to show>"}.
 """
@@ -39,7 +40,7 @@ from pydantic import BaseModel
 
 from retep import collectors  # noqa: F401  (registers the built-in collectors)
 from retep import config as settings
-from retep import launcher, liveconfig, paths, status
+from retep import folders, launcher, liveconfig, paths, status
 from retep.awake import KeepAwake, is_on_power, start_caffeinate
 from retep.channel.folder import FolderChannel
 from retep.config import Config
@@ -73,6 +74,11 @@ class AddRequest(BaseModel):
 
 class RelinkRequest(BaseModel):
     name: str
+    path: str
+
+
+class FolderRequest(BaseModel):
+    action: str
     path: str
 
 
@@ -170,6 +176,22 @@ def create_app(
         except Exception as error:
             return _refusal(f"The project was relinked, but the refresh failed: {_one_line(error)}")
         return _project_list(store)
+
+    @app.get("/folders")
+    def get_folders() -> dict:
+        return folders.describe(config, store)
+
+    @app.post("/folders")
+    def change_folders(body: FolderRequest):
+        try:
+            folders.change(config, body.action, body.path)
+        except (ValueError, TypeError, OSError, RuntimeError) as error:
+            return _refusal(_one_line(error))
+        try:
+            refresher.run(after_now=True)
+        except Exception as error:
+            return _refusal(f"The folders were saved, but the refresh failed: {_one_line(error)}")
+        return folders.describe(config, store)
 
     @app.post("/explain")
     def explain() -> dict:

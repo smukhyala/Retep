@@ -3,6 +3,7 @@
 It only reads what livestate last heard, so typing never waits for the daemon.
 """
 
+import os
 import re
 import shlex
 from collections.abc import Iterable
@@ -10,7 +11,7 @@ from collections.abc import Iterable
 from prompt_toolkit.completion import CompleteEvent, Completer, Completion
 from prompt_toolkit.document import Document
 
-from retep import commands
+from retep import commands, guide
 from retep.livestate import LiveState
 from retep.render import clean, first_line, state_name
 
@@ -21,6 +22,8 @@ OWN_COMMANDS = {
     "exit": "Leave. Retep and its jobs keep running.",
 }
 SUBCOMMANDS = {
+    "guide": list(guide.TOPICS),
+    "folders": ["add", "skip", "remove"],
     "projects": ["add", "relink", "allow", "disallow"],
     "daemon": ["start", "stop", "restart", "run", "install", "uninstall"],
     "inbox": ["on", "off"],
@@ -48,6 +51,7 @@ JOB_STATES = {
     "approve": ["needs_approval"],
 }
 NAMED_PROJECT = ("relink", "allow", "disallow")
+TAKES_FOLDER = {"folders": ("add", "skip", "remove"), "projects": ("add",)}
 
 
 class RetepCompleter(Completer):
@@ -60,6 +64,10 @@ class RetepCompleter(Completer):
         self, document: Document, complete_event: CompleteEvent
     ) -> Iterable[Completion]:
         """Yield what fits the word before the cursor."""
+        folder = re.fullmatch(r"\s*/?(\w+)\s+(\w+)\s+(.*)", document.text_before_cursor)
+        if folder and folder.group(2) in TAKES_FOLDER.get(folder.group(1), ()):
+            yield from _folders(folder.group(3))
+            return
         words = re.split(r"\s+", document.text_before_cursor.lstrip())
         typed = words[-1]
         if len(words) == 1:
@@ -108,6 +116,36 @@ def _commands(typed: str) -> Iterable[Completion]:
     for name, help_text in OWN_COMMANDS.items():
         if name.startswith(typed[1:]):
             yield Completion("/" + name, -len(typed), display_meta=help_text)
+
+
+def _folders(typed: str) -> Iterable[Completion]:
+    """Offer the folders that continue a path. The path may have spaces, plain or quoted."""
+    plain = typed.lstrip("'\"").replace("\\ ", " ")
+    if plain == "~":
+        yield Completion("~/", -len(typed))
+        return
+    if not plain.startswith(("~/", "/")):
+        return
+    above, _, start = plain.rpartition("/")
+    names = []
+    try:
+        with os.scandir(os.path.expanduser(above + "/")) as entries:
+            for entry in entries:
+                hidden = entry.name.startswith(".") and not start.startswith(".")
+                if entry.name.casefold().startswith(start.casefold()) and not hidden:
+                    if entry.is_dir() and clean(entry.name) == entry.name:
+                        names.append(entry.name)
+    except OSError:
+        return
+    for name in sorted(names, key=str.casefold):
+        yield Completion(_quoted(f"{above}/{name}"), -len(typed), display=name + "/")
+
+
+def _quoted(path: str) -> str:
+    """Quote a path only if it needs that. The daemon's side expands the "~" itself."""
+    if re.fullmatch(r"[\w@%+=:,./~-]+", path):
+        return path
+    return shlex.quote(path)
 
 
 def _options(command: str, before: list[str]) -> list[str]:

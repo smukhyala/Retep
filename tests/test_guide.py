@@ -1,0 +1,59 @@
+import io
+import json
+
+import pytest
+from rich.console import Console
+from typer.testing import CliRunner
+
+from retep import cli, commands, guide, portrait, repl
+from retep.completion import OPTIONS, SUBCOMMANDS
+
+
+def shell(*words):
+    return CliRunner().invoke(cli.app, list(words))
+
+
+def test_the_guide_works_before_setup_and_shows_every_topic():
+    result = shell("guide")
+    assert result.exit_code == 0
+    for topic in guide.TOPICS.values():
+        assert topic.title in result.output
+    one = shell("guide", "folders").output
+    assert "/folders add" in one and "/run" not in one
+    assert list(json.loads(shell("guide", "jobs", "--json").output)) == ["jobs"]
+    assert shell("guide", "nope").exit_code == 2
+
+
+def test_every_example_is_a_command_that_exists():
+    seen = set()
+    for name, topic in guide.TOPICS.items():
+        for example, _ in topic.examples:
+            if name == "connect" or example == "/":
+                continue
+            assert example.startswith("/")
+            words = repl.split_line(example)
+            command = words[0][1:]
+            if command in ("home", "exit"):
+                continue
+            seen.add(command)
+            assert command in commands.COMMANDS
+            for word in words[1:]:
+                if word.startswith("--"):
+                    assert word in OPTIONS[command]
+            if command in ("folders", "projects", "inbox", "awake", "guide") and len(words) > 1:
+                assert words[1] in SUBCOMMANDS[command]
+    # Those left out are explained by /help.
+    assert set(commands.COMMANDS) - seen == {"init", "daemon"}
+
+
+@pytest.mark.parametrize("width", [44, 120])
+def test_the_picture_fits_its_width(width):
+    output = io.StringIO()
+    Console(file=output, width=width, color_system=None).print(portrait.render_portrait())
+    lines = output.getvalue().splitlines()
+    assert len(lines) == len(portrait.TURTLE) // 2
+    for row in portrait.TURTLE:
+        assert len(row) == len(portrait.TURTLE[0])
+    for line in lines:
+        assert len(line) <= portrait.WIDTH
+        assert line.rstrip() == line.ljust(portrait.WIDTH)[::-1].rstrip()
