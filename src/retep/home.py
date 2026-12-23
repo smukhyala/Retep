@@ -5,6 +5,7 @@ from rich.text import Text
 
 from retep.render import (
     DAY,
+    add_due_soon,
     add_jobs_and_processes,
     add_section,
     age,
@@ -32,6 +33,7 @@ def render_home(view: dict, jobs: list[dict], now: float) -> RenderableType:
     only_jobs = dict(view)
     only_jobs["running"] = []
     add_jobs_and_processes(parts, only_jobs, set(), now)
+    add_due_soon(parts, view, now)
 
     rows = []
     for job in jobs:

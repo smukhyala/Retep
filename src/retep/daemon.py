@@ -15,7 +15,7 @@ Routes, all JSON. This is the contract between daemon, client and commands:
                             other facts, so look them up here and not in an earlier status
 
 The routes for jobs are listed in jobroutes, those for phone access in phoneroutes, and
-those for the folders Retep looks in in folders.
+those for the folders Retep looks in in folders, and those for Canvas in canvasroutes.
 
 A request that cannot be done answers 400 with {"detail": "<one line to show>"}.
 """
@@ -42,6 +42,7 @@ from retep import collectors  # noqa: F401  (registers the built-in collectors)
 from retep import config as settings
 from retep import folders, launcher, liveconfig, paths, status
 from retep.awake import KeepAwake, is_on_power, start_caffeinate
+from retep.canvasroutes import add_canvas_routes
 from retep.channel.folder import FolderChannel
 from retep.config import Config
 from retep.explain import explain_input
@@ -218,6 +219,7 @@ def create_app(
             return {"statements": [], "facts": [], "error": _one_line(error)}
         return {"statements": answer, "facts": used, "error": None}
 
+    add_canvas_routes(app, store, config)
     if runner is not None and jobs is not None:
         add_routes(app, runner, jobs, store)
     if inbox is not None and awake is not None:

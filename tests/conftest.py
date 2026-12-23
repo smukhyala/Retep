@@ -15,7 +15,7 @@ from pathlib import Path
 import pytest
 from fake_agent import FakeAgent
 
-from retep import paths
+from retep import keychain, paths
 from retep.agents import base as agents_base
 from retep.collectors import base as collectors_base
 from retep.collectors.base import Context
@@ -59,6 +59,16 @@ def isolated_machine(tmp_path_factory, monkeypatch):
     monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
     for name in LEAKY_VARIABLES:
         monkeypatch.delenv(name, raising=False)
+
+
+@pytest.fixture(autouse=True)
+def secrets(monkeypatch) -> dict[str, str]:
+    """Stands in for the person's real Keychain, which no test may touch."""
+    kept = {}
+    monkeypatch.setattr(keychain, "save", kept.__setitem__)
+    monkeypatch.setattr(keychain, "load", kept.get)
+    monkeypatch.setattr(keychain, "delete", lambda name: kept.pop(name, None))
+    return kept
 
 
 @pytest.fixture(autouse=True)

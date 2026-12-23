@@ -21,6 +21,7 @@ JOINERS = "\u200c\u200d"
 # How much of a job's task or reason a one-line listing shows.
 TASK_LENGTH = 60
 REASON_LENGTH = 200
+MAX_DUE = 6
 
 
 def render_status(view: dict, now: float) -> RenderableType:
@@ -31,6 +32,7 @@ def render_status(view: dict, now: float) -> RenderableType:
         failed.add((error["collector"], error["project_id"]))
     parts = [Text(header(view, now), style="bold")]
     add_jobs_and_processes(parts, view, failed, now)
+    add_due_soon(parts, view, now)
     if view["active"]:
         rows = []
         for project in view["active"]:
@@ -123,6 +125,54 @@ def add_jobs_and_processes(parts: list, view: dict, failed: set, now: float) -> 
         running.append(row)
     if running:
         add_section(parts, "RUNNING", grid(running))
+
+
+def add_due_soon(parts: list, view: dict, now: float) -> None:
+    """Add the assignments due within a week, and those of the last week that are missing."""
+    soon = []
+    for assignment in view.get("assignments", []):
+        due_at = assignment["due_at"]
+        if due_at is None or abs(due_at - now) > 7 * DAY:
+            continue
+        if due_at >= now or assignment["missing"] or not assignment["elsewhere"]:
+            soon.append(assignment)
+    if soon:
+        rows = due_rows(soon, now)
+        add_section(parts, "ASSIGNMENTS", grid(rows[:MAX_DUE]))
+        if len(rows) > MAX_DUE:
+            parts.append(Text(f"  and {len(rows) - MAX_DUE} more: retep assignments", style="dim"))
+
+
+def due_rows(
+    assignments: list[dict], now: float, newest_first: bool = False
+) -> list[tuple[str, str, str]]:
+    """Return course, when it is due, and name for each, in order of the due date."""
+
+    def when(assignment: dict) -> float:
+        return assignment["due_at"] or 0.0
+
+    rows = []
+    for assignment in sorted(assignments, key=when, reverse=newest_first):
+        name = first_line(assignment["name"], 80)
+        if assignment["elsewhere"]:
+            name += " · not handed in through Canvas"
+        rows.append((clean(assignment["course"]), _due(assignment["due_at"], now), name))
+    return rows
+
+
+def _due(at: float | None, now: float) -> str:
+    if at is None:
+        return "no date"
+    if at < now:
+        return "was due " + _date(at, now)
+    then = time.localtime(at)
+    if at - now > 6 * DAY:
+        day = _date(at, now)
+    elif then.tm_yday == time.localtime(now).tm_yday:
+        day = "today"
+    else:
+        day = time.strftime("%a", then)
+    return f"due {day} {time.strftime('%H:%M', then)}"
 
 
 def _request(job: dict) -> str:

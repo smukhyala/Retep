@@ -75,6 +75,8 @@ Every command works in the shell, as `retep status`, and in the interface, as `/
 |---|---|
 | `guide`, `guide <topic>` | Explain what Retep can do, with examples |
 | `init` | Approve the folders to look in |
+| `connect canvas`, `connect canvas off` | Connect Canvas for reading, after asking for a token, or disconnect it. `connect canvas <site>` is for a Canvas other than bCourses |
+| `assignments` | List what is not handed in on Canvas. `--refresh` asks Canvas now instead of every half hour |
 | `folders` | Show the folders Retep looks in for projects, and those it skips |
 | `folders add <path>`, `skip <path>`, `remove <path>` | Look in another folder, leave out part of one, or take a folder off either list. Files stay as they are |
 | `status` | Show jobs that need you, running jobs and agents, active projects, quiet projects and problems |

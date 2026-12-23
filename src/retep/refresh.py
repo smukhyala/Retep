@@ -57,6 +57,11 @@ def refresh(config: Config, store: Store, session_dirs: list[Path]) -> None:
     store.set_refreshed(time.time())
 
 
+def run_machine_collector(config: Config, store: Store, collector: MachineCollector) -> None:
+    """Run one collector now, without a whole refresh. Its failure is stored, not raised."""
+    _run(store, collector, None, Context(config=config, projects=store.projects(), now=time.time()))
+
+
 def _unreadable_folders(
     config: Config, store: Store, found: list[FoundProject]
 ) -> list[Path]:
