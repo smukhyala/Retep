@@ -99,7 +99,7 @@ TOPICS: dict[str, Topic] = {
             ("/assignments", "What you have not handed in."),
             ("/connect canvas off", "Disconnect, and remove the token from this Mac."),
             ("/connect google", "Gmail and Calendar together. Explains the steps, then opens your browser."),
-            ("/connect google add", "Add another account, such as your school one, with the same Google client."),
+            ("/connect google add", "Add another account, such as your school one. It needs its own Google client."),
             ("/calendar", "A recap of the next day, then the next week."),
             ("/calendar day", "Only the next 24 hours. Also: week, and all for two weeks."),
             ("/calendar 3f9a1c", "One event, with its description and guests. IDs are in the list."),

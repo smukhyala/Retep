@@ -123,6 +123,7 @@ Claude made these without asking Sanjay, on 21 and 22 December 2026. Each line s
   - If wrong: add the facts in `explain.py`.
 - **I10** Each person makes their own Google client, in Google's Personal mode, and Retep asks for `gmail.readonly` and two read-only calendar scopes.
   - Why: Personal mode needs no review by Google, and its sign-in does not end after 7 days. `gmail.readonly` is the narrowest scope that can open a message. It cannot send, change or delete.
+  - Google lets only the account that made a Personal client sign in with it, so each account needs its own.
   - If wrong: `gmail.metadata`, used at first, only lists messages. Such sign-ins still work for that.
 - **I11** Gradescope and Pensieve are not connected. Retep only shows what they mail.
   - Why: Neither has an official way in for students. Pensieve's terms forbid bots, and Gradescope's forbid scraping and any access it has not authorized. Unofficial clients need the person's password or session.

@@ -44,6 +44,11 @@ Google needs three things from you. Use the account you want to connect for all 
 
   3. Drag the downloaded file into this window.
 """
+ADD_STEPS = """\
+Each account needs its own Google client, because Google lets only the account that made a
+Personal client sign in with it. In the browser, first switch to the account you want to add.
+A school or work account may not be allowed to make one.
+"""
 
 
 def run_connect_google(args: list[str], as_json: bool) -> int:
@@ -56,16 +61,15 @@ def run_connect_google(args: list[str], as_json: bool) -> int:
         print("This needs a terminal, and a browser on this Mac.", file=sys.stderr)
         return 1
     given = args[0] if args else None
-    if given is None:
+    if given is None or given == "add":
+        if given == "add":
+            print(ADD_STEPS, file=sys.stderr)
         print(STEPS, file=sys.stderr)
         given = _ask_file()
         if given is None:
             print("Nothing was changed.", file=sys.stderr)
             return 1
     try:
-        if given == "add":
-            given = _connected_address()
-            print("Choose the account to add, such as your school one.", file=sys.stderr)
         google_client, file = _find_client(given)
         sign_in = google.SignIn(google_client)
         print("\nSign in on the page that opens, and tick every box. If none opens:", file=sys.stderr)
@@ -103,14 +107,6 @@ def _ask_file() -> str | None:
         return shlex.split(text)[0]
     except ValueError:
         return text
-
-
-def _connected_address() -> str:
-    """Return an account whose Google client can sign in another one."""
-    accounts = client.Client().get("/google")["accounts"]
-    if not accounts:
-        raise google.GoogleError("Connect a first account, with: retep connect google")
-    return accounts[0]["account"]
 
 
 def _find_client(given: str) -> tuple[dict, Path | None]:

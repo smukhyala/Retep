@@ -43,7 +43,7 @@ Every command works in the shell, as `retep status`, and in the interface, as `/
 | `init` | Approve the folders to look in |
 | `connect canvas`, `connect canvas off` | Connect Canvas for reading, after asking for a token, or disconnect it. `connect canvas <site>` is for a Canvas other than bCourses |
 | `assignments` | List what is not handed in on Canvas. `--refresh` asks Canvas now instead of every half hour |
-| `connect google` | Connect Gmail and Google Calendar for reading, with a Google client of your own. It explains the steps. `connect google add` adds another account, such as a school one, with the same client. `connect google <address>` signs in again |
+| `connect google` | Connect Gmail and Google Calendar for reading, with a Google client of your own. It explains the steps. `connect google add` adds another account, such as a school one, which needs a client of its own. `connect google <address>` signs in again |
 | `connect google off [<address>]` | Take the access back and remove the sign-in |
 | `github`, `github <project>` | Open pull requests, checks and what was last worked on, read through `gh` |
 | `usage` | What is left of the Codex and Claude plans, when each resets, and which to use first |

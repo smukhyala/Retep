@@ -348,11 +348,18 @@ def test_signing_in_from_the_file_to_the_calendar(monkeypatch, capsys, person, r
     exchange = parse_qs(servers.requests[0].content.decode())
     assert exchange["code"] == ["good"] and len(exchange["code_verifier"][0]) >= 43
     assert googlecommands.run_calendar([], False) == 0 and googlecommands.run_mail(["--refresh"], False) == 0
+    # Another account brings its own client: Google refuses the first one's.
+    school = {"client_id": "school-client", "client_secret": "CLIENT-SECRET"}
+    person.write_text(json.dumps({"installed": school}))
+    servers.address = "school@example.edu"
+    before = len(servers.requests)
+    capsys.readouterr()
+    assert googlecommands.run_connect_google(["add"], False) == 0
+    assert "its own Google client" in capsys.readouterr().err
+    exchange = parse_qs(servers.requests[before].content.decode())
+    assert exchange["client_id"] == ["school-client"]
     # Signing in again needs no file.
     person.unlink()
-    # Nor does another account.
-    servers.address = "school@example.edu"
-    assert googlecommands.run_connect_google(["add"], False) == 0
     assert settings.load().google == [ME, "school@example.edu"]
     assert googlecommands.run_connect_google(["off", "school@example.edu"], False) == 0
     servers.address = ME
