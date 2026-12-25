@@ -2,6 +2,7 @@
 
 import os
 import shutil
+import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -22,6 +23,9 @@ STATUS_SECONDS = 60
 GITLINK_MODE = "160000"
 # Git holds the lock of a branch only for a moment. An older one was left behind.
 OLD_LOCK_SECONDS = 10
+# By repository. While git adds a worktree it reads the data of the others, and fails on one
+# that another git has only half made.
+_adding: dict[Path, threading.Lock] = {}
 
 
 class IsolationError(Exception):
@@ -58,7 +62,8 @@ def create(project: Project, job_id: str, from_ref: str | None) -> Workspace:
         try:
             args = ["worktree", "add", "--quiet", "--no-track", "-b", branch]
             args.extend([str(path), base_commit])
-            run_git_write(common_dir, project.path, args)
+            with _adding.setdefault(common_dir, threading.Lock()):
+                run_git_write(common_dir, project.path, args)
             git_dir = Path(_line(path, ["rev-parse", "--absolute-git-dir"]))
             _settle(git_dir, path)
         except (GitError, OSError):
