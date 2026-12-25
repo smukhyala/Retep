@@ -31,6 +31,10 @@ TOPICS: dict[str, Topic] = {
             ("/github", "Open pull requests, and what was last worked on, for each project on GitHub."),
             ("/github PokerSandbox", "One project: its pull requests, failing checks and latest commits."),
             ("/agents", "Every agent at work: Retep's jobs, and Claude and Codex sessions you opened."),
+            (
+                "/skydive Export my invoices as PDFs",
+                "Open ChatGPT's Skydive with the task copied, to paste. It works on your real desktop: watch it.",
+            ),
             ("/usage", "What is left of your Codex and Claude plans, and which to use first."),
         ],
         [],

@@ -148,6 +148,9 @@ Claude made these without asking Sanjay, on 21 and 22 December 2026. Each line s
 - **I18** `github` asks GitHub through `gh` when the person asks. Nothing is stored, and no model sees it.
   - Why: `gh` already has the sign-in. Titles are written by others, so an agent could take them as instructions.
   - If wrong: showing it in `status` would need a collector.
+- **I19** `skydive` only opens Skydive and copies the task. It is no agent that `run` can use.
+  - Why: The ChatGPT app's `codex://skydive` link takes no task and reports nothing, and OpenAI documents no other way in. The app's private connections are left alone.
+  - If wrong: the link is undocumented and may change. With an official way in, add an agent.
 
 ## Claude Code (plan 4)
 

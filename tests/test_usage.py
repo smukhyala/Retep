@@ -2,12 +2,13 @@
 
 import io
 import json
+import subprocess
 import time
 
 import pytest
 from rich.console import Console
 
-from retep import agentsview, claude_cli, client, codex_cli, commands, github, usage
+from retep import agentsview, claude_cli, client, codex_cli, commands, github, skydive, usage
 from retep.usage import Plan, Window
 
 NOW = 1_800_000_000.0
@@ -221,3 +222,24 @@ def test_a_repository_that_is_gone_does_not_hide_the_others(tmp_path, monkeypatc
     program(tmp_path / "gh", "import sys\nsys.exit('To get started, run: gh auth login')")
     with pytest.raises(github.GitHubError, match="not signed in"):
         github.read([("me", "one")])
+
+
+def test_skydive_is_opened_with_the_task_copied(monkeypatch, capsys):
+    calls = []
+    code = 0
+
+    def run(command, **options):
+        calls.append((command, options.get("input")))
+        return subprocess.CompletedProcess(command, code)
+
+    monkeypatch.setattr(skydive.subprocess, "run", run)
+    assert commands.dispatch("skydive", ["Sort", "my; $(files)"]) == 0
+    opened = ["/usr/bin/open", "-b", "com.openai.codex", "codex://skydive"]
+    assert calls == [(opened, None), (["/usr/bin/pbcopy"], b"Sort my; $(files)")]
+    calls.clear()
+    assert commands.dispatch("skydive", []) == 0 and calls == [(opened, None)]
+    calls.clear()
+    code = 1
+    # The clipboard is left alone if there is nothing to paste into.
+    assert commands.dispatch("skydive", ["Sort"]) == 1 and len(calls) == 1
+    assert "could not be opened" in capsys.readouterr().err

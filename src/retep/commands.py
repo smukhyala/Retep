@@ -30,6 +30,7 @@ from retep import (
     paths,
     phonecommands,
     render,
+    skydive,
     usage,
 )
 
@@ -547,6 +548,12 @@ COMMANDS: dict[str, Command] = {
         "agents",
         "Show every agent at work on this Mac: Retep's jobs, and Claude and Codex sessions.",
         agentsview.run_agents,
+    ),
+    "skydive": Command(
+        "skydive",
+        "Open Skydive in the ChatGPT app, with a task to paste: skydive <task>.",
+        skydive.run_skydive,
+        needs_daemon=False,
     ),
     "run": Command(
         "run",
