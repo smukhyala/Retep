@@ -37,6 +37,16 @@ from retep import (
 # Adding or relinking a project waits for a refresh, like status --refresh.
 REFRESH_TIMEOUT = 600
 OTHER_CODE = "it runs another version of Retep; run: retep daemon restart"
+STATUS_USAGE = (
+    "status [--refresh] [--explain] | status projects [all]"
+    " | status project <name> on|off|auto [--json]"
+)
+MARKS = {"on": True, "off": False, "auto": None}
+MARKED = {
+    "on": "is active, and stays so until you change it.",
+    "off": "is inactive. Its files and jobs are untouched.",
+    "auto": "is active again whenever you work on it.",
+}
 NO_ANSWER = "Retep's daemon did not answer in time. It may still be working on the request."
 NO_DAEMON = "Retep's daemon is not answering. Start it with: retep daemon start"
 
@@ -100,10 +110,12 @@ def dispatch(name: str, args: list[str]) -> int:
 
 
 def run_status(args: list[str], as_json: bool) -> int:
-    """Show the current state of projects."""
+    """Show the current state of projects, or choose which of them count as active."""
+    if args and args[0] in ("projects", "project"):
+        return _status_projects(args[1:], as_json)
     for arg in args:
         if arg not in ("--refresh", "--explain"):
-            raise UsageError("status [--refresh] [--explain] [--json]")
+            raise UsageError(STATUS_USAGE)
     daemon_client = client.Client()
     if "--refresh" in args:
         view = daemon_client.post("/refresh", timeout=REFRESH_TIMEOUT)
@@ -126,6 +138,31 @@ def run_status(args: list[str], as_json: bool) -> int:
         print(one_line(f"The summary failed: {result['error']}"))
     else:
         Console().print(render.render_explanation(result, view))
+    return 0
+
+
+def _status_projects(args: list[str], as_json: bool) -> int:
+    """List every project as active or inactive, or mark one: <name> on, off or auto."""
+    daemon_client = client.Client()
+    if args not in ([], ["all"]):
+        # A name may have spaces, and come unquoted.
+        name = " ".join(args[:-1])
+        if not name or args[-1] not in MARKS:
+            raise UsageError(STATUS_USAGE)
+        answer = daemon_client.post("/projects/mark", {"name": name, "active": MARKS[args[-1]]})
+        if as_json:
+            _print_json(answer)
+        else:
+            print(one_line(f"{answer['name']} {MARKED[args[-1]]}"))
+        return 0
+    view = daemon_client.get("/status")
+    if as_json:
+        active = []
+        for project in view["active"]:
+            active.append(project["name"])
+        _print_json({"active": active, "inactive": view["quiet"], "marked": view["marks"]})
+    else:
+        Console().print(render.render_project_marks(view, time.time()))
     return 0
 
 
@@ -494,7 +531,8 @@ COMMANDS: dict[str, Command] = {
     "init": Command("init", "Approve the folders Retep may look in.", run_init, needs_daemon=False),
     "status": Command(
         "status",
-        "Show the current state of projects. Options: --refresh, --explain.",
+        "Show the current state of projects. Options: --refresh, --explain."
+        " Which are active: status projects, status project <name> on|off|auto.",
         run_status,
     ),
     "projects": Command(
@@ -546,7 +584,7 @@ COMMANDS: dict[str, Command] = {
     ),
     "agents": Command(
         "agents",
-        "Show every agent at work on this Mac: Retep's jobs, and Claude and Codex sessions.",
+        "Show every agent at work on this Mac. End a Claude or Codex session: agents stop <id>.",
         agentsview.run_agents,
     ),
     "skydive": Command(

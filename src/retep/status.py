@@ -50,6 +50,8 @@ class StatusView:
     assignments: list[dict] = field(default_factory=list)  # as canvas.open_assignments has them
     events: list[dict] = field(default_factory=list)  # these two as collectors.google has them
     mail: list[dict] = field(default_factory=list)
+    # What the person marked, by name: True keeps a project active, False keeps it quiet.
+    marks: dict[str, bool] = field(default_factory=dict)
 
 
 def build_status(
@@ -111,9 +113,13 @@ def build_status(
 
     active = []
     quiet = []
+    marks = {}
+    for project_id, mark in store.marks().items():
+        if project_id in project_names:
+            marks[project_names[project_id]] = mark
     oldest_active = now - config.active_days * SECONDS_PER_DAY
     for view in present:
-        if view.last_active >= oldest_active:
+        if marks.get(view.name, view.last_active >= oldest_active):
             active.append(view)
         else:
             quiet.append(view.name)
@@ -136,6 +142,7 @@ def build_status(
         assignments=assignments,
         events=events,
         mail=mail,
+        marks=marks,
     )
 
 

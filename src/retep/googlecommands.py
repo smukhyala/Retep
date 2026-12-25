@@ -25,7 +25,11 @@ GMAIL_PAGE = "https://console.cloud.google.com/apis/library/gmail.googleapis.com
 CALENDAR_PAGE = "https://console.cloud.google.com/apis/library/calendar-json.googleapis.com"
 DAY = 24 * 3600
 WEEK = 7 * DAY
-USAGE = "connect google [<downloaded file> | add | <address> | off [<address>]] [--json]"
+MAIL_ONLY = "--mail-only"
+USAGE = (
+    "connect google [<downloaded file> | add | <address>] [--mail-only]"
+    " | connect google off [<address>] [--json]"
+)
 CALENDAR_USAGE = "calendar [day | week | all | <id> | --refresh] [--json]"
 MAIL_USAGE = "mail [<id> | --all | --refresh] [--json]"
 ANSWERS = {"accepted": "yes", "declined": "no", "tentative": "maybe"}
@@ -49,13 +53,20 @@ Each account needs its own Google client, because Google lets only the account t
 Personal client sign in with it. In the browser, first switch to the account you want to add.
 A school or work account may not be allowed to make one.
 """
+MAIL_ONLY_NOTE = "Only mail is asked for, so skip the calendar page in step 2.\n"
 
 
 def run_connect_google(args: list[str], as_json: bool) -> int:
     """Sign in to an account, or take one away. args are what follows "connect google"."""
     if args[:1] == ["off"] and len(args) <= 2:
         return _disconnect(args[1:], as_json)
-    if len(args) > 1:
+    mail_only = MAIL_ONLY in args
+    rest = []
+    for arg in args:
+        if arg != MAIL_ONLY:
+            rest.append(arg)
+    args = rest
+    if len(args) > 1 or args[:1] == ["off"]:
         raise _commands().UsageError(USAGE)
     if not sys.stdin.isatty():
         print("This needs a terminal, and a browser on this Mac.", file=sys.stderr)
@@ -65,13 +76,16 @@ def run_connect_google(args: list[str], as_json: bool) -> int:
         if given == "add":
             print(ADD_STEPS, file=sys.stderr)
         print(STEPS, file=sys.stderr)
+        if mail_only:
+            print(MAIL_ONLY_NOTE, file=sys.stderr)
         given = _ask_file()
         if given is None:
             print("Nothing was changed.", file=sys.stderr)
             return 1
     try:
-        google_client, file = _find_client(given)
-        sign_in = google.SignIn(google_client)
+        google_client, file, was_mail_only = _find_client(given)
+        mail_only = mail_only or was_mail_only
+        sign_in = google.SignIn(google_client, mail_only)
         print("\nSign in on the page that opens, and tick every box. If none opens:", file=sys.stderr)
         print(sign_in.url + "\n", file=sys.stderr)
         webbrowser.open(sign_in.url)
@@ -82,7 +96,8 @@ def run_connect_google(args: list[str], as_json: bool) -> int:
     except KeyboardInterrupt:
         print("\nNothing was changed.", file=sys.stderr)
         return 1
-    print("Signed in. Reading your calendar and mail headers...", file=sys.stderr)
+    what = "mail headers" if mail_only else "calendar and mail headers"
+    print(f"Signed in. Reading your {what}...", file=sys.stderr)
     answer = client.Client().post("/google", {"kept": pack(kept)}, timeout=GOOGLE_TIMEOUT)
     if as_json:
         _commands()._print_json(answer)
@@ -109,15 +124,19 @@ def _ask_file() -> str | None:
         return text
 
 
-def _find_client(given: str) -> tuple[dict, Path | None]:
-    """Return the Google client in a file, or that of an account connected before."""
+def _find_client(given: str) -> tuple[dict, Path | None, bool]:
+    """Return the Google client in a file, or that of an account connected before.
+
+    The last value says whether that account was connected for its mail only.
+    """
     if "@" in given and "/" not in given:
         text = keychain.load(secret_name(given.lower()))
         if text is None:
             raise google.GoogleError(f"{given} was not connected before. Run: retep connect google")
-        return unpack(text)["client"], None
+        kept = unpack(text)
+        return kept["client"], None, bool(kept.get("mail_only"))
     file = Path(given).expanduser().absolute()
-    return google.read_client(file), file
+    return google.read_client(file), file, False
 
 
 def _disconnect(args: list[str], as_json: bool) -> int:

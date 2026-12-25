@@ -79,7 +79,7 @@ def test_version_two_database_is_upgraded_with_its_jobs(retep_home):
     assert jobs.cancel_submission("s2", 9.0) is None
     assert jobs.published("7f3a01.md") is None
     jobs.close()
-    assert {"inbox", "published"} <= tables()
+    assert {"inbox", "published", "marks"} <= tables()
 
 
 def test_failed_migration_changes_nothing(retep_home, monkeypatch):

@@ -56,6 +56,28 @@ def render_status(view: dict, now: float) -> RenderableType:
     return Group(*parts)
 
 
+def render_project_marks(view: dict, now: float) -> RenderableType:
+    """List the active and the inactive projects, and which of them the person marked."""
+    marks = view["marks"]
+    rows = []
+    for project in view["active"]:
+        name = project["name"]
+        about = "no activity seen"
+        if project["last_active"] > 0:
+            about = "last activity " + age(project["last_active"], now)
+        rows.append((clean(name), about + (" · you turned it on" if name in marks else "")))
+    parts = [Text("")]
+    if rows:
+        add_section(parts, f"ACTIVE ({len(rows)})", grid(rows))
+    rows = []
+    for name in view["quiet"]:
+        rows.append((clean(name), "you turned it off" if name in marks else "no recent activity"))
+    if rows:
+        add_section(parts, f"INACTIVE ({len(rows)})", grid(rows))
+    parts.append(Text("\nChange one: retep status project <name> on, off or auto", style="dim"))
+    return Group(*parts)
+
+
 def render_explanation(result: dict, view: dict) -> RenderableType:
     """Lay out a POST /explain answer without an error, as a separate Inferred section."""
     parts = [Text(""), Text("Inferred", style="bold")]

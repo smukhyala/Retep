@@ -220,7 +220,7 @@ def test_every_option_offered_is_one_the_command_knows(monkeypatch, capsys):
             raise client.RequestFailed("asked")
 
     monkeypatch.setattr(client, "Client", Refusing)
-    words = {"status": [], "assignments": [], "calendar": [], "mail": [], "run": ["app", "go"], "logs": ["7f"], "resume": ["7f"], "projects": ["allow", "app"]}
+    words = {"status": [], "assignments": [], "calendar": [], "mail": [], "run": ["app", "go"], "logs": ["7f"], "resume": ["7f"], "projects": ["allow", "app"], "agents": ["stop", "7f"], "connect": ["google", "me@example.com"]}
     assert set(words) == set(OPTIONS)
     for command, options in OPTIONS.items():
         for option, values in options.items():
@@ -228,7 +228,8 @@ def test_every_option_offered_is_one_the_command_knows(monkeypatch, capsys):
             if values != []:
                 given.append((values or ["x"])[0])
             assert commands.dispatch(command, given) == 1, given
-            assert capsys.readouterr().err.strip() == "asked"
+            # Signing in to Google looks for a terminal before it asks.
+            assert capsys.readouterr().err.strip() in ("asked", "This needs a terminal, and a browser on this Mac.")
 
 
 def test_news_tells_only_what_ended_since():

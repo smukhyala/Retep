@@ -153,6 +153,13 @@ Claude made these without asking Sanjay, on 21 and 22 December 2026. Each line s
   - Why: OpenAI documents no way to give Skydive a task or read its result. Its private connections are left alone.
   - If wrong: the app may move from `~/.codex/skydive`, and is then opened by its identifier. With an official way in, add an agent.
 
+- **I20** `status project <name> on` or `off` is stored by project, apart from what Retep finds.
+  - Why: Activity still decides for every other project, so there is nothing to keep up to date.
+  - If wrong: `auto` removes the mark.
+- **I21** `agents stop` ends only a session that `agents` lists, after asking. Retep never does it by itself.
+  - Why: A background Claude session is stopped by Claude Code, which keeps its conversation. Others are asked to end, and killed only with `--force`.
+  - If wrong: what a session started may go on without it.
+
 ## Claude Code (plan 4)
 
 C1 to C6 are in the [plan](superpowers/plans/2026-12-22-retep-4-claude.md#decisions).

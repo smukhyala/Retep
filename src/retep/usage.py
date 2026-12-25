@@ -55,6 +55,7 @@ class Plan:
     windows: list[Window] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
     error: str | None = None
+    account: str = ""  # the address it is signed in with, if the program says
 
 
 class PlanReader(ABC):
@@ -78,7 +79,10 @@ class CodexReader(PlanReader):
         if codex is None:
             raise UsageProblem("Codex is not installed.")
         try:
-            return codex_plan(_ask_codex(codex))
+            limits, account = _ask_codex(codex)
+            plan = codex_plan(limits)
+            plan.account = str((account.get("account") or {}).get("email") or "")
+            return plan
         except (KeyError, TypeError, ValueError, AttributeError):
             raise UsageProblem("Codex answered in a way that Retep does not understand.") from None
 
@@ -98,22 +102,34 @@ class ClaudeReader(PlanReader):
         command += ["--no-session-persistence", "--setting-sources", "", "--strict-mcp-config"]
         with tempfile.TemporaryDirectory(prefix="retep-usage-") as folder:
             try:
-                done = subprocess.run(
-                    command, cwd=folder, stdin=subprocess.DEVNULL, capture_output=True,
-                    text=True, timeout=SECONDS, check=False,
-                )
+                done = _run_claude(command, folder)
             except (OSError, subprocess.TimeoutExpired):
                 raise UsageProblem("Claude Code did not answer.") from None
-        try:
-            return claude_plan(str(json.loads(done.stdout)["result"]))
-        except (KeyError, TypeError, ValueError):
-            raise UsageProblem("Claude Code did not say how much is used.") from None
+            try:
+                plan = claude_plan(str(json.loads(done.stdout)["result"]))
+            except (KeyError, TypeError, ValueError):
+                raise UsageProblem("Claude Code did not say how much is used.") from None
+            try:
+                status = json.loads(_run_claude([str(claude), "auth", "status", "--json"], folder).stdout)
+                plan.account = str(status.get("email") or "")
+                plan.plan = str(status.get("subscriptionType") or "")
+            except (OSError, subprocess.TimeoutExpired, ValueError, AttributeError):
+                pass  # What is left matters more than whose it is.
+        return plan
 
 
 READERS: list[PlanReader] = [CodexReader(), ClaudeReader()]
 
 
-def _ask_codex(codex: Path) -> dict:
+def _run_claude(command: list[str], folder: str) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        command, cwd=folder, stdin=subprocess.DEVNULL, capture_output=True,
+        text=True, timeout=SECONDS, check=False,
+    )
+
+
+def _ask_codex(codex: Path) -> tuple[dict, dict]:
+    """Return the answers about the limits and about the account."""
     try:
         process = subprocess.Popen(
             [str(codex), "app-server"],
@@ -128,7 +144,13 @@ def _ask_codex(codex: Path) -> dict:
         _answer(process, 1, end)
         _send(process, {"method": "initialized"})
         _send(process, {"id": 2, "method": "account/rateLimits/read"})
-        return _answer(process, 2, end)
+        limits = _answer(process, 2, end)
+        try:
+            _send(process, {"id": 3, "method": "account/read", "params": {}})
+            account = _answer(process, 3, end)
+        except (UsageProblem, OSError):
+            account = {}  # What is left matters more than whose it is.
+        return limits, account
     except OSError:
         raise UsageProblem("Codex ended without an answer.") from None
     finally:
@@ -280,6 +302,8 @@ def render_usage(plans: list[Plan], now: float) -> Group:
         title = Text("\n" + _title(plan.agent), style="bold")
         if plan.plan:
             title.append(f"  {clean(plan.plan)} plan", style="not bold dim")
+        if plan.account:
+            title.append(f"  {clean(plan.account)}", style="not bold dim")
         parts.append(title)
         if plan.error is not None:
             parts.append(Text("  " + clean(plan.error), style="yellow"))
@@ -293,7 +317,7 @@ def render_usage(plans: list[Plan], now: float) -> Group:
     suggestion = suggest(plans, now)
     if suggestion is not None:
         parts.append(Text("\nSuggestion: " + suggestion))
-    parts.append(Text("\nIt is one plan for everything: Retep's jobs and your own sessions.", style="dim"))
+    parts.append(Text("\nEach is one plan for everything: Retep's jobs and your own sessions.", style="dim"))
     return Group(*parts)
 
 

@@ -127,6 +127,11 @@ MIGRATIONS = [
         # The digest of what was last written to each file that Retep publishes.
         "CREATE TABLE published (name TEXT PRIMARY KEY, digest TEXT NOT NULL)",
     ],
+    [
+        # What the person said of a project: 1 for active, 0 for not. Without a row, its last
+        # activity decides.
+        "CREATE TABLE marks (project_id TEXT PRIMARY KEY, active INTEGER NOT NULL)",
+    ],
 ]
 
 

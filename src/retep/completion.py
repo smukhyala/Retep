@@ -29,6 +29,8 @@ SUBCOMMANDS = {
     "projects": ["add", "relink", "allow", "disallow"],
     "banner": ["off"],
     "calendar": ["day", "week", "all"],
+    "status": ["projects", "project"],
+    "agents": ["stop"],
     "daemon": ["start", "stop", "restart", "run", "install", "uninstall"],
     "inbox": ["on", "off"],
     "awake": ["on", "off"],
@@ -43,6 +45,8 @@ OPTIONS = {
         "--follow": [],
     },
     "assignments": {"--refresh": []},
+    "agents": {"--force": []},
+    "connect": {"--mail-only": []},
     "calendar": {"--refresh": []},
     "mail": {"--all": [], "--refresh": []},
     "logs": {"--follow": [], "--raw": []},
@@ -97,6 +101,11 @@ class RetepCompleter(Completer):
                 yield from self._jobs(typed, JOB_STATES[command])
         elif command == "projects" and len(before) == 1 and before[0] in NAMED_PROJECT:
             yield from self._projects(typed)
+        elif command == "status" and before[0] == "project":
+            if len(before) == 1:
+                yield from self._projects(typed)
+            else:
+                yield from _matching(typed, commands.MARKS)
 
     def _projects(self, typed: str) -> Iterable[Completion]:
         wanted = typed.lstrip("'\"").casefold()

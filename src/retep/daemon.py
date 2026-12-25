@@ -80,6 +80,11 @@ class RelinkRequest(BaseModel):
     path: str
 
 
+class MarkRequest(BaseModel):
+    name: str
+    active: bool | None
+
+
 class FolderRequest(BaseModel):
     action: str
     path: str
@@ -179,6 +184,14 @@ def create_app(
         except Exception as error:
             return _refusal(f"The project was relinked, but the refresh failed: {_one_line(error)}")
         return _project_list(store)
+
+    @app.post("/projects/mark")
+    def mark_project(body: MarkRequest):
+        try:
+            name = store.mark(body.name, body.active)
+        except ValueError as error:
+            return _refusal(str(error))
+        return {"name": name, "active": body.active}
 
     @app.get("/folders")
     def get_folders() -> dict:
