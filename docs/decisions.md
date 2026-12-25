@@ -142,6 +142,12 @@ Claude made these without asking Sanjay, on 21 and 22 December 2026. Each line s
 - **I16** `mail` shows only Primary, without newsletters, and says how many messages it left out. No model reads it.
   - Why: Gmail has already sorted the mail. School accounts often have no tabs, so bulk mail that Gmail does not call important is left out too.
   - If wrong: something that matters can be in Updates. `mail --all` shows it.
+- **I17** `usage` asks Codex's app server and Claude Code's `/usage`. Retep reads no credentials, and only suggests a plan.
+  - Why: Both are the vendors' own programs, and neither runs a model. The suggestion prefers what would be lost soonest at a reset.
+  - If wrong: Codex calls its app server experimental, and Claude's answer is text. If either changes, `usage` says it cannot read it.
+- **I18** `github` asks GitHub through `gh` when the person asks. Nothing is stored, and no model sees it.
+  - Why: `gh` already has the sign-in. Titles are written by others, so an agent could take them as instructions.
+  - If wrong: showing it in `status` would need a collector.
 
 ## Claude Code (plan 4)
 

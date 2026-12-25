@@ -14,12 +14,14 @@ from rich.table import Table
 from rich.text import Text
 
 from retep import (
+    agentsview,
     banner,
     canvascommands,
     claude_cli,
     client,
     codex_cli,
     config,
+    github,
     googlecommands,
     guide,
     jobcommands,
@@ -28,6 +30,7 @@ from retep import (
     paths,
     phonecommands,
     render,
+    usage,
 )
 
 # Adding or relinking a project waits for a refresh, like status --refresh.
@@ -528,6 +531,22 @@ COMMANDS: dict[str, Command] = {
         "mail",
         "Sum up unread Gmail in Primary, or open one: mail <id>. Options: --all, --refresh.",
         googlecommands.run_mail,
+    ),
+    "github": Command(
+        "github",
+        "Show open pull requests and what was last worked on. One project: github <project>.",
+        github.run_github,
+    ),
+    "usage": Command(
+        "usage",
+        "Show how much is left of your Codex and Claude plans, and which to use first.",
+        usage.run_usage,
+        needs_daemon=False,
+    ),
+    "agents": Command(
+        "agents",
+        "Show every agent at work on this Mac: Retep's jobs, and Claude and Codex sessions.",
+        agentsview.run_agents,
     ),
     "run": Command(
         "run",

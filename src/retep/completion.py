@@ -91,7 +91,7 @@ class RetepCompleter(Completer):
             yield from _matching(typed, values)
         elif not before:
             yield from _matching(typed, SUBCOMMANDS.get(command, []))
-            if command == "run":
+            if command in ("run", "github"):
                 yield from self._projects(typed)
             if command in JOB_STATES:
                 yield from self._jobs(typed, JOB_STATES[command])

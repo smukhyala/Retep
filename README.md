@@ -45,6 +45,9 @@ Every command works in the shell, as `retep status`, and in the interface, as `/
 | `assignments` | List what is not handed in on Canvas. `--refresh` asks Canvas now instead of every half hour |
 | `connect google` | Connect Gmail and Google Calendar for reading, with a Google client of your own. It explains the steps. `connect google add` adds another account, such as a school one, with the same client. `connect google <address>` signs in again |
 | `connect google off [<address>]` | Take the access back and remove the sign-in |
+| `github`, `github <project>` | Open pull requests, checks and what was last worked on, read through `gh` |
+| `usage` | What is left of the Codex and Claude plans, when each resets, and which to use first |
+| `agents` | Every agent at work on this Mac: Retep's jobs, and Claude and Codex sessions |
 | `calendar`, `calendar <id>` | Recap the next day and week, or show one event with its description and guests. `--refresh` asks Google now instead of every ten minutes |
 | `mail`, `mail <id>` | Sum up unread mail in Primary across all inboxes, and what Gradescope and Pensieve mailed, or open one message. It stays unread, and its text is not stored |
 | `banner <picture>`, `banner off` | Show your own picture and its reflection at the top of the interface, or the turtle again |
