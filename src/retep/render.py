@@ -158,8 +158,8 @@ def add_personal(parts: list, view: dict, now: float) -> None:
             parts.append(Text("  All of it: retep mail", style="dim"))
 
 
-def event_rows(events: list[dict], now: float, with_day: bool) -> list[tuple[str, str]]:
-    """Return when each event is, and what and where."""
+def event_rows(events: list[dict], now: float, with_day: bool) -> list[tuple[str, ...]]:
+    """Return when each event is, and what and where. Without with_day, its ref comes first."""
     rows = []
     today = time.localtime(now).tm_yday
     for event in events:
@@ -176,12 +176,12 @@ def event_rows(events: list[dict], now: float, with_day: bool) -> list[tuple[str
         details = first_line(event["title"], 80)
         if event["place"].strip():
             details += " · " + first_line(event["place"])
-        rows.append((when, details))
+        rows.append((when, details) if with_day else (clean(event.get("ref", "")), when, details))
     return rows
 
 
-def mail_rows(mails: list[dict], now: float) -> list[tuple[str, str]]:
-    """Return who wrote, and the subject and age of each message, newest first."""
+def mail_rows(mails: list[dict], now: float) -> list[tuple[str, str, str]]:
+    """Return the ref, who wrote, and the subject and age of each message, newest first."""
 
     def when(mail: dict) -> float:
         return mail["at"]
@@ -191,6 +191,7 @@ def mail_rows(mails: list[dict], now: float) -> list[tuple[str, str]]:
         name, address = parseaddr(mail["from"])
         rows.append(
             (
+                clean(mail.get("ref", "")),
                 clean(name or address or "unknown")[:30],
                 f"{first_line(mail['subject'], 80)} · {age(mail['at'], now)}",
             )

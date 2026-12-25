@@ -9,13 +9,14 @@ import sys
 import time
 import webbrowser
 from pathlib import Path
+from urllib.parse import quote
 
 from rich.console import Console, Group
 from rich.text import Text
 
-from retep import client, google, keychain
+from retep import client, google, keychain, plaintext
 from retep.collectors.google import pack, secret_name, unpack
-from retep.render import add_section, age, clean, event_rows, grid, mail_rows
+from retep.render import add_section, age, clean, event_rows, first_line, grid, mail_rows
 
 # The first time, up to 150 messages are asked for one by one.
 GOOGLE_TIMEOUT = 300
@@ -23,10 +24,11 @@ SETUP_PAGE = "https://console.cloud.google.com/auth/overview/personal"
 GMAIL_PAGE = "https://console.cloud.google.com/apis/library/gmail.googleapis.com"
 CALENDAR_PAGE = "https://console.cloud.google.com/apis/library/calendar-json.googleapis.com"
 USAGE = "connect google [<downloaded file> | <address> | off [<address>]] [--json]"
+ANSWERS = {"accepted": "yes", "declined": "no", "tentative": "maybe"}
 STEPS = f"""\
-This connects Gmail and Google Calendar, for reading only. Retep sees who wrote and the
-subject of a message, but cannot open it. The first time, Google needs three things from you.
-Use the account you want to connect for all of them.
+This connects Gmail and Google Calendar, for reading only: Retep cannot send, change or delete
+anything. It opens a message only when you ask, and does not keep what it says. The first time,
+Google needs three things from you. Use the account you want to connect for all of them.
 
   1. Make your own private Google client:
      {SETUP_PAGE}
@@ -139,18 +141,22 @@ def print_accounts(answer: dict) -> None:
 
 
 def run_calendar(args: list[str], as_json: bool) -> int:
-    """calendar [--refresh]: list what is coming up."""
+    """calendar [<id> | --refresh]: list what is coming up, or show one event."""
+    if len(args) == 1 and not args[0].startswith("-"):
+        return _open("event", args[0], as_json, render_event)
     return _show(args, as_json, "calendar", "events", render_calendar)
 
 
 def run_mail(args: list[str], as_json: bool) -> int:
-    """mail [--refresh]: list unread mail, without promotions."""
+    """mail [<id> | --refresh]: list unread mail, without promotions, or open one message."""
+    if len(args) == 1 and not args[0].startswith("-"):
+        return _open("mail", args[0], as_json, render_message)
     return _show(args, as_json, "mail", "mail", render_mail)
 
 
 def _show(args: list[str], as_json: bool, name: str, key: str, render) -> int:
     if args not in ([], ["--refresh"]):
-        raise _commands().UsageError(f"{name} [--refresh] [--json]")
+        raise _commands().UsageError(f"{name} [<id> | --refresh] [--json]")
     if args:
         answer = client.Client().post("/google/refresh", timeout=GOOGLE_TIMEOUT)
     else:
@@ -162,8 +168,78 @@ def _show(args: list[str], as_json: bool, name: str, key: str, render) -> int:
         print_accounts(answer)
         return 1
     now = time.time()
-    Console().print(Group(render(answer, now), *_footer(answer, now)))
+    lines = _footer(answer, now)
+    if answer[key]:
+        lines.append(Text(f"To open one: retep {name} <id>", style="dim"))
+    Console().print(Group(render(answer, now), *lines))
     return 0
+
+
+def _open(kind: str, ref: str, as_json: bool, render) -> int:
+    answer = client.Client().get(f"/google/{kind}/{quote(ref, safe='')}")
+    if as_json:
+        _commands()._print_json(answer)
+    else:
+        Console().print(render(answer, time.time()))
+    return 0
+
+
+def render_message(message: dict, now: float) -> Group:
+    """Lay out one opened message."""
+    parts = [Text(""), Text(clean(message["subject"]), style="bold")]
+    rows = [("From", clean(message["from"])), ("To", first_line(message["to"], 200))]
+    rows.append(("When", f"{_day(message['at'])} {_clock(message['at'])} · {age(message['at'], now)}"))
+    if message["files"]:
+        names = []
+        for name in message["files"]:
+            names.append(clean(name))
+        rows.append(("Files", ", ".join(names)))
+    parts.append(grid(rows))
+    parts.append(Text(""))
+    parts.append(Text(plaintext.tidy(message["text"]) or "It has no text that Retep can show."))
+    link = f"https://mail.google.com/mail/?authuser={quote(message['account'])}#all/{quote(message['id'])}"
+    parts.append(Text("\nIn Gmail: " + link, style="dim"))
+    return Group(*parts)
+
+
+def render_event(event: dict, now: float) -> Group:
+    """Lay out one event with its description and guests."""
+    parts = [Text(""), Text(clean(event["title"]), style="bold")]
+    if event["all_day"]:
+        # The end is the day after the last one.
+        last = event["end"] - 3600
+        when = _day(event["start"])
+        if _day(last) != when:
+            when += f" to {_day(last)}"
+        when += ", all day"
+    else:
+        when = f"{_day(event['start'])} {_clock(event['start'])}–{_clock(event['end'])}"
+    rows = [("When", when)]
+    if event["place"].strip():
+        rows.append(("Where", clean(event["place"])))
+    if event["link"]:
+        rows.append(("Meeting", clean(event["link"])))
+    rows.append(("Calendar", clean(event["calendar"])))
+    guests = []
+    for guest in event["guests"]:
+        answer = ANSWERS.get(guest["answer"], "no answer yet")
+        guests.append(f"{clean(guest['name'])} ({answer})")
+    if guests:
+        rows.append(("Guests", ", ".join(guests)))
+    parts.append(grid(rows))
+    text = plaintext.tidy(event["text"])
+    if text:
+        parts.append(Text("\n" + text))
+    return Group(*parts)
+
+
+def _day(at: float) -> str:
+    day = time.localtime(at)
+    return f"{time.strftime('%A', day)}, {day.tm_mday} {time.strftime('%b', day)}"
+
+
+def _clock(at: float) -> str:
+    return time.strftime("%H:%M", time.localtime(at))
 
 
 def render_calendar(answer: dict, now: float) -> Group:

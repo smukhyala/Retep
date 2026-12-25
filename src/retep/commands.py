@@ -14,6 +14,7 @@ from rich.table import Table
 from rich.text import Text
 
 from retep import (
+    banner,
     canvascommands,
     claude_cli,
     client,
@@ -235,6 +236,31 @@ def run_folders(args: list[str], as_json: bool) -> int:
         print("and skips:")
         for folder in answer["exclude"]:
             print(f"  {one_line(folder)}")
+    return 0
+
+
+def run_banner(args: list[str], as_json: bool) -> int:
+    """Show the picture at the top of the interface, or choose another."""
+    if args == ["off"]:
+        banner.remove()
+    elif args:
+        # A path with spaces may come unquoted.
+        try:
+            banner.choose(Path(" ".join(args)).expanduser().absolute())
+        except banner.BannerError as error:
+            _complain(str(error))
+            return 1
+    if as_json:
+        _print_json({"own_picture": banner.file().is_file()})
+        return 0
+    console = Console()
+    picture = banner.render(console.width, console.height)
+    if picture is None or console.color_system is None:
+        print("This window has too few colors or columns to show it.")
+    else:
+        console.print(picture)
+    if not args:
+        print("To show your own picture: retep banner <picture>. The turtle again: retep banner off")
     return 0
 
 
@@ -472,6 +498,12 @@ COMMANDS: dict[str, Command] = {
         "List projects. Also: add <path>, relink <name> <path>, allow <name>, disallow <name>.",
         run_projects,
     ),
+    "banner": Command(
+        "banner",
+        "Show your own picture at the top: banner <picture>. The turtle again: banner off.",
+        run_banner,
+        needs_daemon=False,
+    ),
     "folders": Command(
         "folders",
         "Show where Retep looks. Also: add <path>, skip <path>, remove <path>.",
@@ -489,12 +521,12 @@ COMMANDS: dict[str, Command] = {
     ),
     "calendar": Command(
         "calendar",
-        "List what is coming up in Google Calendar. Option: --refresh.",
+        "List what is coming up in Google Calendar, or show one: calendar <id>. Option: --refresh.",
         googlecommands.run_calendar,
     ),
     "mail": Command(
         "mail",
-        "List unread Gmail, without promotions. Option: --refresh.",
+        "List unread Gmail, or open one: mail <id>. Option: --refresh.",
         googlecommands.run_mail,
     ),
     "run": Command(

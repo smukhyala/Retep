@@ -121,15 +121,24 @@ Claude made these without asking Sanjay, on 21 and 22 December 2026. Each line s
 - **I9** Assignments are not part of what `status --explain` sends to Codex.
   - Why: Coursework is personal, and nobody has asked for it to leave the Mac.
   - If wrong: add the facts in `explain.py`.
-- **I10** Each person makes their own Google client, in Google's Personal mode, and Retep asks for `gmail.metadata` and two read-only calendar scopes.
-  - Why: Personal mode needs no review by Google, and its sign-in does not end after 7 days. `gmail.metadata` cannot open a message, so neither can Retep.
-  - If wrong: `gmail.readonly` would allow searching and reading messages.
+- **I10** Each person makes their own Google client, in Google's Personal mode, and Retep asks for `gmail.readonly` and two read-only calendar scopes.
+  - Why: Personal mode needs no review by Google, and its sign-in does not end after 7 days. `gmail.readonly` is the narrowest scope that can open a message. It cannot send, change or delete.
+  - If wrong: `gmail.metadata`, used at first, only lists messages. Such sign-ins still work for that.
 - **I11** Gradescope and Pensieve are not connected. Retep only shows what they mail.
   - Why: Neither has an official way in for students. Pensieve's terms forbid bots, and Gradescope's forbid scraping and any access it has not authorized. Unofficial clients need the person's password or session.
   - If wrong: with written permission, or once there is an API, add a collector.
 - **I12** A Gradescope confirmation is a hint beside an assignment, and never takes it off the list.
   - Why: Two courses can both have a "Homework 5", and the mail's wording is not documented.
   - If wrong: match the course as well, once real subjects are known.
+- **I13** What a message or an event says is fetched when the person opens it. It is not stored or logged, and goes to no agent.
+  - Why: It is private, and written by others, so an agent could take it as instructions.
+  - If wrong: summaries of mail would need a separate, explicit choice to send it to a model.
+- **I14** Instinct is not connected.
+  - Why: It documents no API, and its terms bar automated access. Mail and events it makes in Google are seen there.
+  - If wrong: once it has an API, add a collector.
+- **I15** The person can put their own picture at the top. Retep comes only with the turtle.
+  - Why: The picture is theirs to choose. macOS's `sips` shrinks it, so no image library is needed. The copy is up to 192 pixels, and is drawn in quarter cells at the size that fits the window.
+  - If wrong: remove `banner.py`.
 
 ## Claude Code (plan 4)
 
