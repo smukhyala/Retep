@@ -551,7 +551,7 @@ COMMANDS: dict[str, Command] = {
     ),
     "skydive": Command(
         "skydive",
-        "Open Skydive in the ChatGPT app, with a task to paste: skydive <task>.",
+        "Open the Skydive app, with a task to paste: skydive <task>.",
         skydive.run_skydive,
         needs_daemon=False,
     ),

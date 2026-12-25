@@ -47,7 +47,7 @@ Every command works in the shell, as `retep status`, and in the interface, as `/
 | `connect google off [<address>]` | Take the access back and remove the sign-in |
 | `github`, `github <project>` | Open pull requests, checks and what was last worked on, read through `gh` |
 | `usage` | What is left of the Codex and Claude plans, when each resets, and which to use first |
-| `skydive`, `skydive <task>` | Open Skydive in the ChatGPT app, with the task on the clipboard to paste |
+| `skydive`, `skydive <task>` | Open the Skydive app, with the task on the clipboard to paste |
 | `agents` | Every agent at work on this Mac: Retep's jobs, and Claude and Codex sessions |
 | `calendar`, `calendar <id>` | Recap the next day and week, or show one event with its description and guests. `--refresh` asks Google now instead of every ten minutes |
 | `mail`, `mail <id>` | Sum up unread mail in Primary across all inboxes, and what Gradescope and Pensieve mailed, or open one message. It stays unread, and its text is not stored |

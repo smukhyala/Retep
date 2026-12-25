@@ -224,7 +224,7 @@ def test_a_repository_that_is_gone_does_not_hide_the_others(tmp_path, monkeypatc
         github.read([("me", "one")])
 
 
-def test_skydive_is_opened_with_the_task_copied(monkeypatch, capsys):
+def test_skydive_is_opened_with_the_task_copied(monkeypatch, capsys, tmp_path):
     calls = []
     code = 0
 
@@ -234,10 +234,13 @@ def test_skydive_is_opened_with_the_task_copied(monkeypatch, capsys):
 
     monkeypatch.setattr(skydive.subprocess, "run", run)
     assert commands.dispatch("skydive", ["Sort", "my; $(files)"]) == 0
-    opened = ["/usr/bin/open", "-b", "com.openai.codex", "codex://skydive"]
+    opened = ["/usr/bin/open", "-b", "com.openai.sky.dive"]
     assert calls == [(opened, None), (["/usr/bin/pbcopy"], b"Sort my; $(files)")]
     calls.clear()
-    assert commands.dispatch("skydive", []) == 0 and calls == [(opened, None)]
+    app = tmp_path / "skydive" / "Skydive.app"
+    app.mkdir(parents=True)
+    monkeypatch.setenv("CODEX_HOME", str(tmp_path))
+    assert commands.dispatch("skydive", []) == 0 and calls == [(["/usr/bin/open", str(app)], None)]
     calls.clear()
     code = 1
     # The clipboard is left alone if there is nothing to paste into.
