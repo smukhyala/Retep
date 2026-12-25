@@ -16,14 +16,18 @@ from rich.text import Text
 
 from retep import client, google, keychain, plaintext
 from retep.collectors.google import pack, secret_name, unpack
-from retep.render import add_section, age, clean, event_rows, first_line, grid, mail_rows
+from retep.render import add_section, age, clean, event_rows, first_line, grid, mail_rows, primary
 
 # The first time, up to 150 messages are asked for one by one.
 GOOGLE_TIMEOUT = 300
 SETUP_PAGE = "https://console.cloud.google.com/auth/overview/personal"
 GMAIL_PAGE = "https://console.cloud.google.com/apis/library/gmail.googleapis.com"
 CALENDAR_PAGE = "https://console.cloud.google.com/apis/library/calendar-json.googleapis.com"
-USAGE = "connect google [<downloaded file> | <address> | off [<address>]] [--json]"
+DAY = 24 * 3600
+WEEK = 7 * DAY
+USAGE = "connect google [<downloaded file> | add | <address> | off [<address>]] [--json]"
+CALENDAR_USAGE = "calendar [day | week | all | <id> | --refresh] [--json]"
+MAIL_USAGE = "mail [<id> | --all | --refresh] [--json]"
 ANSWERS = {"accepted": "yes", "declined": "no", "tentative": "maybe"}
 STEPS = f"""\
 This connects Gmail and Google Calendar, for reading only: Retep cannot send, change or delete
@@ -59,6 +63,9 @@ def run_connect_google(args: list[str], as_json: bool) -> int:
             print("Nothing was changed.", file=sys.stderr)
             return 1
     try:
+        if given == "add":
+            given = _connected_address()
+            print("Choose the account to add, such as your school one.", file=sys.stderr)
         google_client, file = _find_client(given)
         sign_in = google.SignIn(google_client)
         print("\nSign in on the page that opens, and tick every box. If none opens:", file=sys.stderr)
@@ -96,6 +103,14 @@ def _ask_file() -> str | None:
         return shlex.split(text)[0]
     except ValueError:
         return text
+
+
+def _connected_address() -> str:
+    """Return an account whose Google client can sign in another one."""
+    accounts = client.Client().get("/google")["accounts"]
+    if not accounts:
+        raise google.GoogleError("Connect a first account, with: retep connect google")
+    return accounts[0]["account"]
 
 
 def _find_client(given: str) -> tuple[dict, Path | None]:
@@ -141,22 +156,27 @@ def print_accounts(answer: dict) -> None:
 
 
 def run_calendar(args: list[str], as_json: bool) -> int:
-    """calendar [<id> | --refresh]: list what is coming up, or show one event."""
+    """calendar [day | week | all | <id> | --refresh]: recap what is coming up, or show one event."""
+    views = {"day": render_day, "week": render_week, "all": render_calendar}
+    if len(args) == 1 and args[0] in views:
+        return _show([], as_json, CALENDAR_USAGE, "calendar", "events", views[args[0]])
     if len(args) == 1 and not args[0].startswith("-"):
         return _open("event", args[0], as_json, render_event)
-    return _show(args, as_json, "calendar", "events", render_calendar)
+    return _show(args, as_json, CALENDAR_USAGE, "calendar", "events", render_recap)
 
 
 def run_mail(args: list[str], as_json: bool) -> int:
-    """mail [<id> | --refresh]: list unread mail, without promotions, or open one message."""
+    """mail [<id> | --all | --refresh]: sum up unread mail of every inbox, or open one message."""
+    if args == ["--all"]:
+        return _show([], as_json, MAIL_USAGE, "mail", "mail", render_all_mail)
     if len(args) == 1 and not args[0].startswith("-"):
         return _open("mail", args[0], as_json, render_message)
-    return _show(args, as_json, "mail", "mail", render_mail)
+    return _show(args, as_json, MAIL_USAGE, "mail", "mail", render_mail)
 
 
-def _show(args: list[str], as_json: bool, name: str, key: str, render) -> int:
+def _show(args: list[str], as_json: bool, usage: str, name: str, key: str, render) -> int:
     if args not in ([], ["--refresh"]):
-        raise _commands().UsageError(f"{name} [<id> | --refresh] [--json]")
+        raise _commands().UsageError(usage)
     if args:
         answer = client.Client().post("/google/refresh", timeout=GOOGLE_TIMEOUT)
     else:
@@ -242,48 +262,174 @@ def _clock(at: float) -> str:
     return time.strftime("%H:%M", time.localtime(at))
 
 
-def render_calendar(answer: dict, now: float) -> Group:
-    """Lay out the coming events, with a section for each day."""
-    days = {}
+def _coming(answer: dict, now: float, until: float) -> list[dict]:
+    """Return the events that are on between now and then, in order."""
 
     def begin(event: dict) -> tuple[float, bool]:
         return event["start"], not event["all_day"]
 
+    events = []
     for event in sorted(answer["events"], key=begin):
-        if event["end"] <= now:
-            continue
+        if event["end"] > now and event["start"] < until:
+            events.append(event)
+    return events
+
+
+def _add_days(parts: list, events: list[dict], now: float) -> None:
+    days = {}
+    for event in events:
         # What has begun counts as today's.
-        day = time.localtime(max(event["start"], now))
-        title = f"{time.strftime('%A', day)}, {day.tm_mday} {time.strftime('%b', day)}"
-        days.setdefault(title, []).append(event)
+        days.setdefault(_day(max(event["start"], now)), []).append(event)
+    for title, on_day in days.items():
+        add_section(parts, title.upper(), grid(event_rows(on_day, now, with_day=False)))
+
+
+def _sum_up(events: list[dict], now: float, until: float) -> str:
+    """Say how many events there are, how long they take, and which day has most."""
+    timed = 0
+    per_day = {}
+    spans = []
+    for event in events:
+        day = _day(max(event["start"], now))
+        per_day[day] = per_day.get(day, 0) + 1
+        if not event["all_day"]:
+            timed += 1
+            spans.append((max(event["start"], now), min(event["end"], until)))
+    text = f"{len(events)} event{'' if len(events) == 1 else 's'}"
+    if timed:
+        text += f" · {_hours(_covered(spans))} booked"
+    if len(per_day) > 1:
+        busiest = max(per_day, key=per_day.get)
+        if per_day[busiest] > 1:
+            text += f" · busiest: {busiest} ({per_day[busiest]})"
+    return text
+
+
+def _covered(spans: list[tuple[float, float]]) -> float:
+    """Return how many seconds the spans take, counting what overlaps once."""
+    total = 0.0
+    reached = 0.0
+    for start, end in sorted(spans):
+        start = max(start, reached)
+        if end > start:
+            total += end - start
+            reached = end
+    return total
+
+
+def _hours(seconds: float) -> str:
+    minutes = round(seconds / 60)
+    if minutes < 60:
+        return f"{minutes} min"
+    hours, minutes = divmod(minutes, 60)
+    return f"{hours} h {minutes} min" if minutes else f"{hours} h"
+
+
+def render_day(answer: dict, now: float) -> Group:
+    """Lay out the next 24 hours."""
+    until = now + DAY
+    events = _coming(answer, now, until)
+    if not events:
+        return Group(Text("\nNothing in the next 24 hours."))
+    parts = [Text("\nNext 24 hours: " + _sum_up(events, now, until), style="bold")]
+    _add_days(parts, events, now)
+    return Group(*parts)
+
+
+def render_week(answer: dict, now: float) -> Group:
+    """Lay out the next seven days."""
+    until = now + WEEK
+    events = _coming(answer, now, until)
+    if not events:
+        return Group(Text("\nNothing in the next 7 days."))
+    parts = [Text("\nNext 7 days: " + _sum_up(events, now, until), style="bold")]
+    _add_days(parts, events, now)
+    return Group(*parts)
+
+
+def render_recap(answer: dict, now: float) -> Group:
+    """Lay out the day, then a line about the week and what the day does not show of it."""
+    week = _coming(answer, now, now + WEEK)
+    rest = []
+    for event in week:
+        if event["start"] >= now + DAY:
+            rest.append(event)
+    parts = [render_day(answer, now)]
+    if rest:
+        parts.append(Text("\nNext 7 days: " + _sum_up(week, now, now + WEEK), style="bold"))
+        _add_days(parts, rest, now)
+    else:
+        parts.append(Text("\nNothing else in the next 7 days."))
+    return Group(*parts)
+
+
+def render_calendar(answer: dict, now: float) -> Group:
+    """Lay out all that is known of the coming days, with a section for each day."""
     parts = []
-    for title, events in days.items():
-        add_section(parts, title.upper(), grid(event_rows(events, now, with_day=False)))
-    if not days:
+    _add_days(parts, _coming(answer, now, float("inf")), now)
+    if not parts:
         parts.append(Text(f"Nothing in the next {google.DAYS_AHEAD} days."))
     return Group(*parts)
 
 
 def render_mail(answer: dict, now: float) -> Group:
-    """Lay out unread mail: what Gmail calls important first."""
+    """Sum up every inbox: what is in Primary, important first, and how much was left out."""
+    shown = primary(answer["mail"])
+    several = len(answer["accounts"]) > 1
     important = []
     other = []
-    for mail in answer["mail"]:
+    for mail in shown:
         if mail["important"]:
             important.append(mail)
         else:
             other.append(mail)
-    parts = []
+    title = f"\n{len(shown)} unread in Primary"
+    if several:
+        title += f", across {len(answer['accounts'])} inboxes"
+    parts = [Text(title, style="bold")]
+    if several:
+        rows = []
+        for account in answer["accounts"]:
+            in_all = 0
+            in_important = 0
+            for mail in shown:
+                if mail["account"] == account["account"]:
+                    in_all += 1
+                    in_important += mail["important"]
+            rows.append((clean(account["account"]), f"{in_all} unread, {in_important} important"))
+        parts.append(grid(rows))
     if important:
-        add_section(parts, f"UNREAD, IMPORTANT ({len(important)})", grid(mail_rows(important, now)))
+        add_section(parts, f"IMPORTANT ({len(important)})", grid(mail_rows(important, now, several)))
     if other:
-        add_section(parts, f"UNREAD ({len(other)})", grid(mail_rows(other, now)))
+        add_section(parts, f"OTHER ({len(other)})", grid(mail_rows(other, now, several)))
     if answer["course_mail"]:
         title = "FROM GRADESCOPE AND PENSIEVE, LAST 30 DAYS"
         add_section(parts, title, grid(mail_rows(answer["course_mail"], now)))
-    if not parts:
-        parts.append(Text("No unread mail, apart from promotions."))
+    left_out = _left_out(answer["mail"])
+    if left_out:
+        counts = []
+        for group, mails in left_out.items():
+            counts.append(f"{len(mails)} {group}")
+        parts.append(Text(f"\nLeft out: {', '.join(counts)}. See them: retep mail --all", style="dim"))
     return Group(*parts)
+
+
+def render_all_mail(answer: dict, now: float) -> Group:
+    """Lay out unread mail with what render_mail leaves out."""
+    several = len(answer["accounts"]) > 1
+    parts = [render_mail({**answer, "mail": primary(answer["mail"])}, now)]
+    for group, mails in _left_out(answer["mail"]).items():
+        add_section(parts, f"{group.upper()} ({len(mails)})", grid(mail_rows(mails, now, several)))
+    return Group(*parts)
+
+
+def _left_out(mails: list[dict]) -> dict[str, list[dict]]:
+    groups = {}
+    for mail in mails:
+        group = mail.get("group", google.PRIMARY)
+        if group != google.PRIMARY:
+            groups.setdefault(group, []).append(mail)
+    return groups
 
 
 def _footer(answer: dict, now: float) -> list[Text]:

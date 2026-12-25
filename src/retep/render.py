@@ -146,7 +146,7 @@ def add_personal(parts: list, view: dict, now: float) -> None:
         if len(ahead) > MAX_EVENTS:
             parts.append(Text(f"  and {len(ahead) - MAX_EVENTS} more: retep calendar", style="dim"))
     add_due_soon(parts, view, now)
-    mail = view.get("mail", [])
+    mail = primary(view.get("mail", []))
     if mail:
         important = []
         for message in mail:
@@ -156,6 +156,16 @@ def add_personal(parts: list, view: dict, now: float) -> None:
         add_section(parts, title, grid(mail_rows(important or mail, now)[:MAX_MAIL]))
         if len(mail) > MAX_MAIL:
             parts.append(Text("  All of it: retep mail", style="dim"))
+
+
+def primary(mails: list[dict]) -> list[dict]:
+    """Return the mail that is not in another tab and not a newsletter."""
+    kept = []
+    for mail in mails:
+        # Facts stored by an earlier version have no group, and were filtered then.
+        if mail.get("group", "primary") == "primary":
+            kept.append(mail)
+    return kept
 
 
 def event_rows(events: list[dict], now: float, with_day: bool) -> list[tuple[str, ...]]:
@@ -180,8 +190,13 @@ def event_rows(events: list[dict], now: float, with_day: bool) -> list[tuple[str
     return rows
 
 
-def mail_rows(mails: list[dict], now: float) -> list[tuple[str, str, str]]:
-    """Return the ref, who wrote, and the subject and age of each message, newest first."""
+def mail_rows(
+    mails: list[dict], now: float, with_account: bool = False
+) -> list[tuple[str, ...]]:
+    """Return the ref, who wrote, and the subject and age of each message, newest first.
+
+    With with_account, the inbox comes after the ref.
+    """
 
     def when(mail: dict) -> float:
         return mail["at"]
@@ -189,13 +204,12 @@ def mail_rows(mails: list[dict], now: float) -> list[tuple[str, str, str]]:
     rows = []
     for mail in sorted(mails, key=when, reverse=True):
         name, address = parseaddr(mail["from"])
-        rows.append(
-            (
-                clean(mail.get("ref", "")),
-                clean(name or address or "unknown")[:30],
-                f"{first_line(mail['subject'], 80)} · {age(mail['at'], now)}",
-            )
-        )
+        row = [clean(mail.get("ref", ""))]
+        if with_account:
+            row.append(clean(mail["account"]))
+        row.append(clean(name or address or "unknown")[:30])
+        row.append(f"{first_line(mail['subject'], 80)} · {age(mail['at'], now)}")
+        rows.append(tuple(row))
     return rows
 
 

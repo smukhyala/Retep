@@ -35,8 +35,17 @@ TIMEOUT = 15.0
 SIGN_IN_SECONDS = 300
 MAX_CLIENT_FILE = 20_000
 DAYS_AHEAD = 14
-MAX_UNREAD = 50
-NOISE = {"CATEGORY_PROMOTIONS", "CATEGORY_SOCIAL", "CATEGORY_FORUMS", "DRAFT", "SENT"}
+MAX_UNREAD = 100
+# Gmail's tabs other than Primary.
+TABS = {
+    "CATEGORY_PROMOTIONS": "promotions",
+    "CATEGORY_SOCIAL": "social",
+    "CATEGORY_FORUMS": "forums",
+    "CATEGORY_UPDATES": "updates",
+}
+PRIMARY = "primary"
+NEWSLETTERS = "newsletters"
+OWN = {"DRAFT", "SENT"}
 
 
 class GoogleError(Exception):
@@ -191,10 +200,10 @@ class Google:
         return ids
 
     def message(self, message_id: str) -> dict:
-        """Return a message's sender, subject, time, and labels."""
+        """Return a message's sender, subject, time, labels, and whether it went to a list."""
         answer = self._get(
             f"{GMAIL}/messages/{quote(message_id, safe='')}",
-            {"format": "metadata", "metadataHeaders": ["From", "Subject"]},
+            {"format": "metadata", "metadataHeaders": ["From", "Subject", "List-Unsubscribe"]},
         )
         headers = {}
         for header in answer.get("payload", {}).get("headers", []):
@@ -205,6 +214,7 @@ class Google:
             "subject": headers.get("subject") or "(no subject)",
             "at": int(answer.get("internalDate", 0)) / 1000,
             "labels": answer.get("labelIds", []),
+            "bulk": "list-unsubscribe" in headers,
         }
 
     def open_message(self, message_id: str) -> dict:
@@ -284,6 +294,19 @@ class Google:
         if response.status_code == 429 or "rateLimitExceeded" in reasons:
             raise GoogleError("Google asks to slow down. Retep tries again by itself.")
         raise GoogleError(f"Google answered with HTTP {response.status_code}.")
+
+
+def group_of(message: dict) -> str:
+    """Return the tab a message is in, or NEWSLETTERS for bulk mail in Primary.
+
+    Accounts without tabs, as many school ones are, have everything in Primary.
+    """
+    for label, tab in TABS.items():
+        if label in message["labels"]:
+            return tab
+    if message["bulk"] and "IMPORTANT" not in message["labels"]:
+        return NEWSLETTERS
+    return PRIMARY
 
 
 def revoke(kept: dict) -> bool:

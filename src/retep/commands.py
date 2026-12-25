@@ -521,12 +521,12 @@ COMMANDS: dict[str, Command] = {
     ),
     "calendar": Command(
         "calendar",
-        "List what is coming up in Google Calendar, or show one: calendar <id>. Option: --refresh.",
+        "Recap the next day and week. Also: day, week, all, or an <id> to open one. Option: --refresh.",
         googlecommands.run_calendar,
     ),
     "mail": Command(
         "mail",
-        "List unread Gmail, or open one: mail <id>. Option: --refresh.",
+        "Sum up unread Gmail in Primary, or open one: mail <id>. Options: --all, --refresh.",
         googlecommands.run_mail,
     ),
     "run": Command(

@@ -13,7 +13,7 @@ from email.utils import parseaddr
 
 from retep import keychain
 from retep.collectors.base import Context, MachineCollector, register
-from retep.google import MAX_UNREAD, NOISE, Google, GoogleError
+from retep.google import MAX_UNREAD, OWN, Google, GoogleError, group_of
 from retep.models import Fact
 
 # Refreshes are more frequent than a person looks at mail.
@@ -54,7 +54,8 @@ class GoogleCollector(MachineCollector):
 
     google.account      error, read_at
     google.event        ref, and what google.Google.events has
-    google.mail         ref, id, from, subject, at, important: unread in the inbox, without promotions
+    google.mail         ref, id, from, subject, at, important, group: unread in the inbox;
+                        group is what google.group_of returns
     google.course_mail  ref, id, from, subject, at: mail of COURSE_SENDERS, read or not
 
     ref is a few characters that the person types to open it.
@@ -142,9 +143,10 @@ class GoogleCollector(MachineCollector):
             value = {"ref": _ref(address, message_id), "id": message_id}
             for name in ("from", "subject", "at"):
                 value[name] = message[name]
-            if message_id in unread and not NOISE & set(message["labels"]):
+            if message_id in unread and not OWN & set(message["labels"]):
                 important = "IMPORTANT" in message["labels"]
-                found.append(("google.mail", {**value, "important": important}))
+                sorted_as = {"important": important, "group": group_of(message)}
+                found.append(("google.mail", {**value, **sorted_as}))
             if is_course_mail(message["from"]) and now - message["at"] < COURSE_MAIL_DAYS * 86400:
                 found.append(("google.course_mail", value))
         return found

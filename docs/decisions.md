@@ -139,6 +139,9 @@ Claude made these without asking Sanjay, on 21 and 22 December 2026. Each line s
 - **I15** The person can put their own picture at the top. Retep comes only with the turtle.
   - Why: The picture is theirs to choose. macOS's `sips` shrinks it, so no image library is needed. The copy is up to 192 pixels, and is drawn in quarter cells at the size that fits the window.
   - If wrong: remove `banner.py`.
+- **I16** `mail` shows only Primary, without newsletters, and says how many messages it left out. No model reads it.
+  - Why: Gmail has already sorted the mail. School accounts often have no tabs, so bulk mail that Gmail does not call important is left out too.
+  - If wrong: something that matters can be in Updates. `mail --all` shows it.
 
 ## Claude Code (plan 4)
 

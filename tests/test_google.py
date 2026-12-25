@@ -182,7 +182,8 @@ def test_mail_and_events_are_read(server, secrets):
     answer = connect(server).json()
     assert titles(answer, "accounts", "account") == [ME]
     assert titles(answer, "events", "title") == ["Lecture", "Later"]
-    assert titles(answer, "mail", "from") == ["Ann <ann@example.com>", "Bob <bob@example.com>"]
+    assert titles(answer, "mail", "id") == ["m1", "m2", "m4"]
+    assert titles(answer, "mail", "group") == ["primary", "promotions", "primary"]
     assert titles(answer, "course_mail", "subject") == ["Successfully submitted to Homework 1"]
     assert unpack(secrets["google:" + ME]) == KEPT
     assert settings.load().google == [ME]
@@ -349,6 +350,12 @@ def test_signing_in_from_the_file_to_the_calendar(monkeypatch, capsys, person, r
     assert googlecommands.run_calendar([], False) == 0 and googlecommands.run_mail(["--refresh"], False) == 0
     # Signing in again needs no file.
     person.unlink()
+    # Nor does another account.
+    servers.address = "school@example.edu"
+    assert googlecommands.run_connect_google(["add"], False) == 0
+    assert settings.load().google == [ME, "school@example.edu"]
+    assert googlecommands.run_connect_google(["off", "school@example.edu"], False) == 0
+    servers.address = ME
     assert googlecommands.run_connect_google([ME], False) == 0
     assert googlecommands.run_connect_google(["off"], False) == 0
     assert googlecommands.run_mail([], False) == 1
@@ -455,3 +462,69 @@ def test_plain_text_comes_first_in_its_own_charset():
 def test_what_silent_tags_hold_is_left_out():
     text = plaintext.from_html("<head><title>t</title><meta></head><body>a<script>b</script>c")
     assert text == "ac"
+
+
+def mail(ref, account, group="primary", important=False):
+    return {
+        "ref": ref, "id": ref, "account": account, "from": f"{ref} <x@example.com>",
+        "subject": "About " + ref, "at": 1000.0, "important": important, "group": group,
+    }
+
+
+@pytest.mark.parametrize(
+    "labels, bulk, group",
+    [
+        (["INBOX"], False, "primary"),
+        (["CATEGORY_PERSONAL"], False, "primary"),
+        (["INBOX"], True, "newsletters"),
+        (["INBOX", "IMPORTANT"], True, "primary"),
+        (["CATEGORY_UPDATES", "IMPORTANT"], False, "updates"),
+        (["CATEGORY_PROMOTIONS"], True, "promotions"),
+    ],
+)
+def test_mail_is_sorted_as_gmail_sorts_it(labels, bulk, group):
+    assert google.group_of({"labels": labels, "bulk": bulk}) == group
+
+
+def test_mail_of_all_inboxes_is_summed_up_without_the_noise():
+    accounts = []
+    for address in ("one@example.com", "two@example.edu"):
+        accounts.append({"account": address, "error": None, "read_at": 1000.0})
+    mails = [
+        mail("aaa", "one@example.com", important=True),
+        mail("bbb", "two@example.edu"),
+        mail("ccc", "one@example.com", "updates"),
+        mail("ddd", "two@example.edu", "newsletters"),
+    ]
+    answer = {"accounts": accounts, "mail": mails, "course_mail": []}
+    text = show(googlecommands.render_mail(answer, 2000.0))
+    assert "2 unread in Primary, across 2 inboxes" in text
+    assert "IMPORTANT (1)" in text and "OTHER (1)" in text
+    assert "About ccc" not in text and "About ddd" not in text
+    assert "1 updates, 1 newsletters" in text
+    text = show(googlecommands.render_all_mail(answer, 2000.0))
+    assert "UPDATES (1)" in text and "About ccc" in text and "About ddd" in text
+    assert text.count("About aaa") == 1
+
+
+def test_the_calendar_recaps_the_day_and_the_week():
+    now = time.mktime((2026, 12, 21, 8, 0, 0, 0, 0, -1))
+
+    def on(title, start, hours):
+        return {
+            "ref": "3f9a1c", "title": title, "place": "", "all_day": False,
+            "start": now + start * HOUR, "end": now + (start + hours) * HOUR,
+        }
+
+    events = [on("Standup", 1, 1), on("Overlap", 1.5, 1), on("Exam", 50, 2), on("Far", 9 * 24, 1)]
+    answer = {"events": events}
+    day = show(googlecommands.render_day(answer, now))
+    assert "Next 24 hours: 2 events · 1 h 30 min booked" in day and "Exam" not in day
+    week = show(googlecommands.render_week(answer, now))
+    assert "3 events · 3 h 30 min booked · busiest: Monday, 21 Dec (2)" in week and "Far" not in week
+    recap = show(googlecommands.render_recap(answer, now))
+    for title in ("Standup", "Overlap", "Exam"):
+        assert recap.count(title) == 1
+    assert "Far" in show(googlecommands.render_calendar(answer, now))
+    nothing = show(googlecommands.render_recap({"events": []}, now))
+    assert "Nothing in the next 24 hours." in nothing and "Nothing else in the next 7 days." in nothing
