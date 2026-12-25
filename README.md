@@ -43,10 +43,14 @@ Every command works in the shell, as `retep status`, and in the interface, as `/
 | `init` | Approve the folders to look in |
 | `connect canvas`, `connect canvas off` | Connect Canvas for reading, after asking for a token, or disconnect it. `connect canvas <site>` is for a Canvas other than bCourses |
 | `assignments` | List what is not handed in on Canvas. `--refresh` asks Canvas now instead of every half hour |
-| `connect google` | Connect Gmail and Google Calendar for reading, with a Google client of your own. It explains the steps. Again for another account. `connect google <address>` signs in again |
+| `connect google` | Connect Gmail and Google Calendar for reading, with a Google client of your own. It explains the steps. `connect google add` adds another account, such as a school one, with the same client. `connect google <address>` signs in again |
 | `connect google off [<address>]` | Take the access back and remove the sign-in |
-| `calendar`, `calendar <id>` | List the next two weeks, or show one event with its description and guests. `--refresh` asks Google now instead of every ten minutes |
-| `mail`, `mail <id>` | List unread mail, without promotions, and what Gradescope and Pensieve mailed, or open one message. It stays unread, and its text is not stored |
+| `github`, `github <project>` | Open pull requests, checks and what was last worked on, read through `gh` |
+| `usage` | What is left of the Codex and Claude plans, when each resets, and which to use first |
+| `skydive`, `skydive <task>` | Open the Skydive app, with the task on the clipboard to paste |
+| `agents` | Every agent at work on this Mac: Retep's jobs, and Claude and Codex sessions |
+| `calendar`, `calendar <id>` | Recap the next day and week, or show one event with its description and guests. `--refresh` asks Google now instead of every ten minutes |
+| `mail`, `mail <id>` | Sum up unread mail in Primary across all inboxes, and what Gradescope and Pensieve mailed, or open one message. It stays unread, and its text is not stored |
 | `banner <picture>`, `banner off` | Show your own picture and its reflection at the top of the interface, or the turtle again |
 | `folders` | Show the folders Retep looks in for projects, and those it skips |
 | `folders add <path>`, `skip <path>`, `remove <path>` | Look in another folder, leave out part of one, or take a folder off either list. Files stay as they are |

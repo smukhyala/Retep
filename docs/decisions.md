@@ -139,6 +139,18 @@ Claude made these without asking Sanjay, on 21 and 22 December 2026. Each line s
 - **I15** The person can put their own picture at the top. Retep comes only with the turtle.
   - Why: The picture is theirs to choose. macOS's `sips` shrinks it, so no image library is needed. The copy is up to 192 pixels, and is drawn in quarter cells at the size that fits the window.
   - If wrong: remove `banner.py`.
+- **I16** `mail` shows only Primary, without newsletters, and says how many messages it left out. No model reads it.
+  - Why: Gmail has already sorted the mail. School accounts often have no tabs, so bulk mail that Gmail does not call important is left out too.
+  - If wrong: something that matters can be in Updates. `mail --all` shows it.
+- **I17** `usage` asks Codex's app server and Claude Code's `/usage`. Retep reads no credentials, and only suggests a plan.
+  - Why: Both are the vendors' own programs, and neither runs a model. The suggestion prefers what would be lost soonest at a reset.
+  - If wrong: Codex calls its app server experimental, and Claude's answer is text. If either changes, `usage` says it cannot read it.
+- **I18** `github` asks GitHub through `gh` when the person asks. Nothing is stored, and no model sees it.
+  - Why: `gh` already has the sign-in. Titles are written by others, so an agent could take them as instructions.
+  - If wrong: showing it in `status` would need a collector.
+- **I19** `skydive` only opens Skydive and copies the task. It is no agent that `run` can use.
+  - Why: OpenAI documents no way to give Skydive a task or read its result. Its private connections are left alone.
+  - If wrong: the app may move from `~/.codex/skydive`, and is then opened by its identifier. With an official way in, add an agent.
 
 ## Claude Code (plan 4)
 

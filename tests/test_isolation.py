@@ -2,6 +2,7 @@ import os
 import signal
 import subprocess
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 from conftest import git, make_project, make_repo
@@ -432,3 +433,28 @@ def test_work_of_another_job_is_unreviewed_until_it_is_on_an_own_branch(repo):
     assert isolation.unreviewed_job(second) == "7f3a01"
     git(repo, "merge", "--quiet", "retep/7f3a01")
     assert isolation.unreviewed_job(second) is None
+
+
+def test_copies_of_one_project_are_made_one_at_a_time(tmp_path, monkeypatch):
+    project = make_project(make_repo(tmp_path / "app"))
+    real = isolation.run_git_write
+    now_adding = []
+    together = []
+
+    def slowly(common_dir, work_tree, args):
+        if args[:2] != ["worktree", "add"]:
+            return real(common_dir, work_tree, args)
+        now_adding.append(args)
+        together.append(len(now_adding))
+        time.sleep(0.1)
+        try:
+            return real(common_dir, work_tree, args)
+        finally:
+            now_adding.remove(args)
+
+    monkeypatch.setattr(isolation, "run_git_write", slowly)
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        made = list(pool.map(lambda name: isolation.create(project, name, None), ["a1", "b2", "c3", "d4"]))
+    assert together == [1, 1, 1, 1]
+    for workspace in made:
+        assert workspace.path.is_dir()

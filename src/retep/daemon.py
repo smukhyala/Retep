@@ -375,6 +375,7 @@ def _project_list(store: Store) -> dict:
                 "kind": project.kind,
                 "path": str(project.path),
                 "missing": project.missing,
+                "remote": project.remote_hint,
                 "checkouts": len(project.checkouts),
             }
         )

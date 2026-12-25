@@ -28,6 +28,7 @@ SUBCOMMANDS = {
     "connect": ["canvas", "google"],
     "projects": ["add", "relink", "allow", "disallow"],
     "banner": ["off"],
+    "calendar": ["day", "week", "all"],
     "daemon": ["start", "stop", "restart", "run", "install", "uninstall"],
     "inbox": ["on", "off"],
     "awake": ["on", "off"],
@@ -43,7 +44,7 @@ OPTIONS = {
     },
     "assignments": {"--refresh": []},
     "calendar": {"--refresh": []},
-    "mail": {"--refresh": []},
+    "mail": {"--all": [], "--refresh": []},
     "logs": {"--follow": [], "--raw": []},
     "resume": {"--agent": ["codex", "claude"]},
     "projects": {"--setup": None, "--no-setup": []},
@@ -90,7 +91,7 @@ class RetepCompleter(Completer):
             yield from _matching(typed, values)
         elif not before:
             yield from _matching(typed, SUBCOMMANDS.get(command, []))
-            if command == "run":
+            if command in ("run", "github"):
                 yield from self._projects(typed)
             if command in JOB_STATES:
                 yield from self._jobs(typed, JOB_STATES[command])

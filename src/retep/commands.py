@@ -14,12 +14,14 @@ from rich.table import Table
 from rich.text import Text
 
 from retep import (
+    agentsview,
     banner,
     canvascommands,
     claude_cli,
     client,
     codex_cli,
     config,
+    github,
     googlecommands,
     guide,
     jobcommands,
@@ -28,6 +30,8 @@ from retep import (
     paths,
     phonecommands,
     render,
+    skydive,
+    usage,
 )
 
 # Adding or relinking a project waits for a refresh, like status --refresh.
@@ -521,13 +525,35 @@ COMMANDS: dict[str, Command] = {
     ),
     "calendar": Command(
         "calendar",
-        "List what is coming up in Google Calendar, or show one: calendar <id>. Option: --refresh.",
+        "Recap the next day and week. Also: day, week, all, or an <id> to open one. Option: --refresh.",
         googlecommands.run_calendar,
     ),
     "mail": Command(
         "mail",
-        "List unread Gmail, or open one: mail <id>. Option: --refresh.",
+        "Sum up unread Gmail in Primary, or open one: mail <id>. Options: --all, --refresh.",
         googlecommands.run_mail,
+    ),
+    "github": Command(
+        "github",
+        "Show open pull requests and what was last worked on. One project: github <project>.",
+        github.run_github,
+    ),
+    "usage": Command(
+        "usage",
+        "Show how much is left of your Codex and Claude plans, and which to use first.",
+        usage.run_usage,
+        needs_daemon=False,
+    ),
+    "agents": Command(
+        "agents",
+        "Show every agent at work on this Mac: Retep's jobs, and Claude and Codex sessions.",
+        agentsview.run_agents,
+    ),
+    "skydive": Command(
+        "skydive",
+        "Open the Skydive app, with a task to paste: skydive <task>.",
+        skydive.run_skydive,
+        needs_daemon=False,
     ),
     "run": Command(
         "run",
