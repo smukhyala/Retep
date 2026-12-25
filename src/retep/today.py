@@ -1,0 +1,182 @@
+"""One screen for the day, and what to do first. Rules choose that: no model is asked.
+
+Each source is asked at the same time. One that fails is named, and the rest still shows.
+"""
+
+import sys
+import time
+from concurrent.futures import ThreadPoolExecutor
+
+from rich.console import Console, Group
+from rich.text import Text
+
+from retep import canvascommands, client, commands, github
+from retep.render import (
+    DAY, add_section, ago, clean, due_rows, event_rows, first_line, grid, mail_rows, primary,
+    state_name,
+)
+
+GOOGLE_TIMEOUT = 60
+DUE_DAYS = 3
+MISSING_DAYS = 7
+MAX_ROWS = 6
+MAX_FIRST = 3
+
+
+def read() -> tuple[dict, dict]:
+    """Return the answer of each source by name, and what went wrong by name."""
+    daemon = client.Client()
+    # This one also starts nothing else when the daemon is away: its error is the answer.
+    jobs = daemon.get("/jobs")["jobs"]
+    asked = {
+        "projects": lambda: commands.fresh_status(client.Client()),
+        "google": lambda: client.Client().post("/google/refresh", timeout=GOOGLE_TIMEOUT),
+        "canvas": canvascommands.fresh_assignments,
+        "github": github.my_pulls,
+    }
+    waiting = {}
+    found = {"jobs": jobs}
+    problems = {}
+    with ThreadPoolExecutor(max_workers=len(asked)) as pool:
+        for name, ask in asked.items():
+            waiting[name] = pool.submit(ask)
+        for name, answer in waiting.items():
+            try:
+                found[name] = answer.result()
+            except (client.DaemonUnavailable, client.RequestFailed, github.GitHubError) as error:
+                problems[name] = str(error)
+    if found.get("canvas", {}).get("error"):
+        problems["canvas"] = found["canvas"]["error"]
+    for account in found.get("google", {}).get("accounts", []):
+        if account["error"] is not None:
+            problems[account["account"]] = account["error"]
+    return found, problems
+
+
+def pick(found: dict, now: float) -> dict:
+    """Choose what belongs on the screen, from what the sources say."""
+
+    def begin(event: dict) -> float:
+        return event["start"]
+
+    events = []
+    for event in sorted(found.get("google", {}).get("events", []), key=begin):
+        if event["end"] > now and event["start"] < now + DAY:
+            events.append(event)
+    due = []
+    for assignment in found.get("canvas", {}).get("assignments", []):
+        due_at = assignment["due_at"]
+        if due_at is None:
+            continue
+        late = assignment["missing"] and now - MISSING_DAYS * DAY < due_at < now
+        if late or now <= due_at < now + DUE_DAYS * DAY:
+            due.append(assignment)
+    mail = []
+    for message in primary(found.get("google", {}).get("mail", [])):
+        if message["important"]:
+            mail.append(message)
+    jobs = []
+    for job in found["jobs"]:
+        if job["state"] in ("needs_approval", "interrupted"):
+            jobs.append(job)
+    return {
+        "events": events,
+        "due": due,
+        "mail": mail,
+        "jobs": jobs,
+        "pulls": found.get("github", []),
+        "projects": found.get("projects", {}).get("active", []),
+    }
+
+
+def first_things(chosen: dict, now: float) -> list[str]:
+    """Return up to three things to do first, most pressing first."""
+
+    def when(assignment: dict) -> float:
+        return assignment["due_at"]
+
+    due = sorted(chosen["due"], key=when)
+    things = []
+    for event in chosen["events"]:
+        if not event["all_day"] and now < event["start"] < now + 3600:
+            minutes = max(1, round((event["start"] - now) / 60))
+            things.append(f"Get ready for {first_line(event['title'], 60)}, in {minutes} min")
+    soon = []
+    later = []
+    for assignment in due:
+        text = f"{first_line(assignment['name'], 60)} for {clean(assignment['course'])}"
+        if assignment["due_at"] < now:
+            later.append(f"See if you can still hand in {text}")
+        elif assignment["due_at"] < now + DAY:
+            soon.append(f"Finish {text}, due within a day")
+        else:
+            later.append(f"Start {text}")
+    things += soon
+    for job in chosen["jobs"]:
+        things.append(f"Answer job {clean(job['id'])} in {clean(job['project_name'])}: retep jobs {clean(job['id'])}")
+    for pull in chosen["pulls"]:
+        name = f"{clean(pull['repository'])} #{pull['number']}"
+        if pull["checks"] in ("FAILURE", "ERROR"):
+            things.append(f"Fix the failing checks of {name}")
+        elif pull["review"] == "CHANGES_REQUESTED":
+            things.append(f"Answer the review of {name}")
+        elif pull["review"] == "APPROVED":
+            things.append(f"Merge {name}, which is approved")
+    things += later
+    if not things and chosen["projects"]:
+        things.append(f"Go on with {clean(chosen['projects'][0]['name'])}, where you worked last")
+    return things[:MAX_FIRST]
+
+
+def render_today(chosen: dict, problems: dict, now: float) -> Group:
+    """Lay out the day."""
+    day = time.localtime(now)
+    parts = [Text(f"\n{time.strftime('%A', day)}, {day.tm_mday} {time.strftime('%B', day)}", style="bold")]
+    things = first_things(chosen, now)
+    if things:
+        rows = []
+        for number, thing in enumerate(things, 1):
+            rows.append((f"{number}.", thing))
+        add_section(parts, "DO FIRST", grid(rows))
+    pulls = []
+    for pull in chosen["pulls"]:
+        name = f"{clean(pull['repository'])} #{pull['number']}"
+        pulls.append((name, github.state_of(pull), f"{first_line(pull['title'], 70)} · {ago(pull['updated_at'], now)}"))
+    jobs = []
+    for job in chosen["jobs"]:
+        jobs.append((clean(job["id"]), clean(job["project_name"]), state_name(job["state"])))
+    projects = []
+    for project in chosen["projects"]:
+        projects.append((clean(project["name"]), "last activity " + ago(project["last_active"], now)))
+    sections = (
+        ("NEXT 24 HOURS", event_rows(chosen["events"], now, with_day=True), "calendar"),
+        ("DUE SOON", due_rows(chosen["due"], now), "assignments"),
+        ("IMPORTANT MAIL", mail_rows(chosen["mail"], now), "mail"),
+        ("JOBS THAT NEED YOU", jobs, "jobs"),
+        ("YOUR OPEN PULL REQUESTS", pulls, "github"),
+        ("ACTIVE PROJECTS", projects, "status"),
+    )
+    for title, rows, command in sections:
+        if rows:
+            add_section(parts, title, grid(rows[:MAX_ROWS]))
+            if len(rows) > MAX_ROWS:
+                parts.append(Text(f"  and {len(rows) - MAX_ROWS} more: retep {command}", style="dim"))
+    for name, problem in problems.items():
+        parts.append(Text(f"\nProblem with {clean(name)}: {clean(problem)}", style="yellow"))
+    return Group(*parts)
+
+
+def run_today(args: list[str], as_json: bool) -> int:
+    """today: show the day on one screen."""
+    if args:
+        raise commands.UsageError("today [--json]")
+    if sys.stderr.isatty():
+        print("Looking at your calendar, mail, courses and projects…", file=sys.stderr)
+    found, problems = read()
+    now = time.time()
+    chosen = pick(found, now)
+    if as_json:
+        commands._print_json({**chosen, "first": first_things(chosen, now), "problems": problems})
+    else:
+        Console().print(render_today(chosen, problems, now))
+    return 0

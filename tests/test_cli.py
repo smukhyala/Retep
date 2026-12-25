@@ -114,7 +114,7 @@ def test_shell_and_prompt_use_the_same_commands(monkeypatch):
     plan_2 = {"run", "jobs", "logs", "stop", "resume", "approve"}
     plan_3 = {"inbox", "awake"}
     later = {"guide", "banner", "folders", "connect", "assignments", "calendar", "mail"}
-    later |= {"github", "usage", "agents", "skydive"}
+    later |= {"github", "usage", "agents", "skydive", "today", "ask", "school", "notes"}
     assert set(commands.COMMANDS) == plan_1 | plan_2 | plan_3 | later
     calls = []
 
@@ -127,7 +127,10 @@ def test_shell_and_prompt_use_the_same_commands(monkeypatch):
     for name in commands.COMMANDS:
         assert shell(name, "x", "--flag", "--json").exit_code == 0
         assert prompt(f"/{name} x --flag --json") == 0
-    assert calls == [(["x", "--flag"], True)] * 2 * len(commands.COMMANDS)
+    # In the interface, all that follows these is one text.
+    whole = [(["x --flag"], True)] * len(repl.WHOLE_TEXT)
+    separate = [(["x", "--flag"], True)] * (2 * len(commands.COMMANDS) - len(whole))
+    assert sorted(calls) == sorted(separate + whole)
     help_text = shell("--help").output
     for name in commands.COMMANDS:
         assert name in help_text
@@ -453,16 +456,17 @@ def test_shell_and_prompt_show_real_rendering(monkeypatch, capsys):
         generated_at=now,
         refreshed_at=now - 120,
         refreshing=False,
-        active=[status.ProjectView("meshcam", "git", "/p/meshcam", now, [commit])],
-        quiet=["cortex"],
+        active=[status.ProjectView("orchard", "git", "/p/orchard", now, [commit])],
+        quiet=["museum"],
         missing=[],
         moved={},
         running=[],
         errors=[CollectorError("git", "p1", "timed out", now)],
-        project_names={"p1": "meshcam", "p2": "cortex"},
+        project_names={"p1": "orchard", "p2": "museum"},
     )
     stand_in = FakeDaemon()
     stand_in.answers["/status"] = json.loads(json.dumps(status.to_dict(view)))
+    stand_in.answers["/refresh"] = stand_in.answers["/status"]
     stand_in.answers["/explain"] = {
         "statements": [{"text": "Seams are fixed.", "fact_ids": ["git.commit:p1:0"]}],
         "error": None,
@@ -475,9 +479,9 @@ def test_shell_and_prompt_show_real_rendering(monkeypatch, capsys):
     for output in [from_shell.output, capsys.readouterr().out]:
         assert "last commit 2 hours ago" in output
         assert '"[red]Fix[2J seams"' in output and "\x1b" not in output
-        assert "QUIET (1)" in output and "meshcam: git: timed out" in output
+        assert "QUIET (1)" in output and "orchard: git: timed out" in output
         assert output.index("PROBLEMS") < output.index("\n\nInferred")
-        assert "based on: meshcam git.commit" in output
+        assert "based on: orchard git.commit" in output
 
 
 def test_projects_are_turned_on_and_off_by_name(monkeypatch, capsys):
@@ -502,6 +506,6 @@ def test_projects_are_turned_on_and_off_by_name(monkeypatch, capsys):
     assert "my app is inactive" in capsys.readouterr().out
     assert commands.dispatch("status", ["projects", "all"]) == 0
     listed = capsys.readouterr().out
-    assert "INACTIVE (1)" in listed and "you turned it on" in listed
+    assert "INACTIVE (1)" in listed and "kept on" in listed
     assert commands.dispatch("status", ["project", "app"]) == 2
     assert commands.dispatch("status", ["project", "on"]) == 2

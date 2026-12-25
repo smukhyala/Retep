@@ -62,20 +62,22 @@ def render_project_marks(view: dict, now: float) -> RenderableType:
     rows = []
     for project in view["active"]:
         name = project["name"]
-        about = "no activity seen"
-        if project["last_active"] > 0:
-            about = "last activity " + age(project["last_active"], now)
-        rows.append((clean(name), about + (" · you turned it on" if name in marks else "")))
+        about = _last_activity(project["last_active"], now)
+        rows.append((clean(name), about + (" · kept on" if name in marks else "")))
     parts = [Text("")]
     if rows:
         add_section(parts, f"ACTIVE ({len(rows)})", grid(rows))
     rows = []
     for name in view["quiet"]:
-        rows.append((clean(name), "you turned it off" if name in marks else "no recent activity"))
+        rows.append((clean(name), _last_activity(view.get("quiet_last_active", {}).get(name, 0), now)))
     if rows:
         add_section(parts, f"INACTIVE ({len(rows)})", grid(rows))
     parts.append(Text("\nChange one: retep status project <name> on, off or auto", style="dim"))
     return Group(*parts)
+
+
+def _last_activity(at: float, now: float) -> str:
+    return "last activity " + ago(at, now) if at > 0 else "no activity seen"
 
 
 def render_explanation(result: dict, view: dict) -> RenderableType:
@@ -373,6 +375,18 @@ def _date(at: float, now: float) -> str:
     if then.tm_year != time.localtime(now).tm_year:
         date = f"{date} {then.tm_year}"
     return date
+
+
+def ago(at: float, now: float) -> str:
+    """Say how long ago a time was, in months and years when it is long."""
+    days = int((now - at) // DAY)
+    if days < 14:
+        return age(at, now)
+    if days < 60:
+        return _count(days // 7, "week") + " ago"
+    if days < 730:
+        return _count(days // 30, "month") + " ago"
+    return _count(days // 365, "year") + " ago"
 
 
 def _count(number: int, word: str) -> str:

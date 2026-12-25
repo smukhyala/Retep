@@ -9,6 +9,7 @@ import json
 import re
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from email.utils import parseaddr
 
 from retep import keychain
@@ -82,11 +83,14 @@ class GoogleCollector(MachineCollector):
             for address in list(self._accounts):
                 if address not in context.config.google:
                     del self._accounts[address]
+            with ThreadPoolExecutor(max_workers=4) as pool:
+                for address in context.config.google:
+                    account = self._accounts.setdefault(address, _Account())
+                    recent = account.read_at is not None and now - account.read_at < KEEP_SECONDS
+                    if not (self._fresh and recent and account.error is None):
+                        pool.submit(self._read, address, account, now)
             for address in context.config.google:
-                account = self._accounts.setdefault(address, _Account())
-                recent = account.read_at is not None and now - account.read_at < KEEP_SECONDS
-                if not (self._fresh and recent and account.error is None):
-                    self._read(address, account, now)
+                account = self._accounts[address]
                 if account.error is not None:
                     failed.append(f"{address}: {account.error}")
                 state = {"error": account.error, "read_at": account.read_at}

@@ -37,6 +37,10 @@ def claude_sessions() -> list[dict] | None:
         for given in json.loads(done.stdout):
             started = given.get("startedAt")
             state = str(given.get("status") or given.get("state") or "")
+            state = MEANINGS.get(state, state or "open")
+            if given.get("kind") == "background" and given.get("pid") is None:
+                # Claude Code ends an idle one after a while, and goes on listing it.
+                state += ", but not running"
             sessions.append(
                 {
                     # What stops it: Claude's own ID in the background, or else its process.
@@ -45,7 +49,7 @@ def claude_sessions() -> list[dict] | None:
                     "agent": "claude",
                     "folder": str(given.get("cwd") or ""),
                     "kind": str(given.get("kind") or ""),
-                    "state": MEANINGS.get(state, state or "open"),
+                    "state": state,
                     "name": str(given.get("name") or ""),
                     "started_at": None if started is None else float(started) / 1000,
                 }
@@ -145,6 +149,11 @@ def stop_session(session: dict, force: bool) -> str | None:
             )
         except (OSError, subprocess.TimeoutExpired):
             return "Claude Code did not answer."
+        if done.returncode != 0 and session["pid"] is None:
+            return (
+                "Claude Code did not confirm it, but lists no process for this session: it is"
+                f" probably only left in the list. To take it off: claude rm {session['id']}"
+            )
         if done.returncode != 0:
             return "Claude Code could not stop it: " + first_line(done.stderr or done.stdout, 200)
         return None

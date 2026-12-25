@@ -20,19 +20,32 @@ class Topic:
 
 
 TOPICS: dict[str, Topic] = {
+    "today": Topic(
+        "START HERE",
+        "Your day on one screen, and answers about your own work.",
+        [
+            ("/today", "Calendar, what is due, important mail, your pull requests, and what to do first. Uses no AI."),
+            ("/ask What did I leave unfinished last week?", "Codex answers from facts about your projects and jobs, and says which."),
+            (
+                "/ask What should I finish before Friday? --personal",
+                "This once, your calendar, assignments, mail subjects, course files and note titles go along too.",
+            ),
+        ],
+        ["Without --personal, nothing from your accounts or courses is sent to Codex."],
+    ),
     "status": Topic(
         "SEE WHERE THINGS STAND",
         "Retep looks at your folders itself, so there is nothing to keep up to date.",
         [
             ("/status", "What is running, your active projects and their latest commits. Uses no AI."),
-            ("/status --refresh", "Look again first, then show."),
+            ("/status --refresh", "Look again now. Without it, that happens when the facts are over a minute old."),
             ("/status --explain", "Add a summary written by Codex, marked as inferred."),
             ("/projects", "Every project Retep found."),
             ("/status projects all", "Which projects count as active, and which do not."),
-            ("/status project mirn off", "Keep a project off the active list. Nothing in it changes."),
-            ("/status project mirn on", "Keep it active, however quiet. With auto, its activity decides again."),
+            ("/status project mint off", "Keep a project off the active list. Nothing in it changes."),
+            ("/status project mint on", "Keep it active, however quiet. With auto, its activity decides again."),
             ("/github", "Open pull requests, and what was last worked on, for each project on GitHub."),
-            ("/github PokerSandbox", "One project: its pull requests, failing checks and latest commits."),
+            ("/github PuzzleEngine", "One project: its pull requests, failing checks and latest commits."),
             ("/agents", "Every agent at work: Retep's jobs, and Claude and Codex sessions you opened."),
             ("/agents stop bfbb1a92", "End a Claude or Codex session. Shows which one, and asks first."),
             (
@@ -47,17 +60,17 @@ TOPICS: dict[str, Topic] = {
         "GIVE AN AGENT A JOB",
         "A job runs in the background, also after you close the terminal.",
         [
-            ("/projects allow PokerSandbox", "Let agents work in a project. Once per project."),
+            ("/projects allow PuzzleEngine", "Let agents work in a project. Once per project."),
             (
-                "/run PokerSandbox What should I work on next? --profile read",
+                "/run PuzzleEngine What should I work on next? --profile read",
                 "Look, but do not edit.",
             ),
             (
-                "/run PokerSandbox Add a test for the grading endpoint",
+                "/run PuzzleEngine Add a test for the grading endpoint",
                 "Edit in a separate copy. The changes wait on a retep/<id> branch for you.",
             ),
             (
-                "/run PokerSandbox Fix the slow page --agent claude",
+                "/run PuzzleEngine Fix the slow page --agent claude",
                 "Use Claude Code. Without this, jobs use Codex.",
             ),
         ],
@@ -93,7 +106,7 @@ TOPICS: dict[str, Topic] = {
         ],
     ),
     "connect": Topic(
-        "CANVAS, GMAIL AND CALENDAR",
+        "CANVAS, GMAIL, CALENDAR, GRANOLA AND SCHOOL FILES",
         "Retep only reads them. What is coming up also shows in /status and on the opening screen.",
         [
             (
@@ -112,9 +125,13 @@ TOPICS: dict[str, Topic] = {
             ("/mail --all", "Also what was left out: updates, promotions, social, forums and newsletters."),
             ("/mail 7b02de", "Open one message. It stays unread, and Retep does not keep what it says."),
             ("/connect google off", "Disconnect, and remove the sign-in from this Mac."),
+            ("/connect school ~/Desktop/school", "Your school folder, with a folder per term in it, such as Fall2026."),
+            ("/school", "Your courses by term, and the documents changed last. Only names and dates are read."),
+            ("/connect granola", "Meeting notes. Asks for a key, invisibly. Granola gives keys on its Business plan."),
+            ("/notes", "Your notes of the last 30 days. /notes and an ID opens the summary."),
         ],
         [
-            "Tokens and sign-ins stay in your Mac's Keychain, and nothing read here goes to an agent.",
+            "Tokens and sign-ins stay in your Mac's Keychain. What is read goes to no model, except with /ask --personal.",
             "Canvas cannot see work handed in elsewhere, such as on Gradescope. Retep marks it.",
             "To drop such an item from the list, tick it off in the to-do list on your Canvas dashboard.",
             "Berkeley may not allow connecting a school account. Google then says so, and nothing changes.",
@@ -139,7 +156,7 @@ TOPICS: dict[str, Topic] = {
         "Everything also works in the shell: retep status, retep jobs. There, quote the task.",
         [
             ("/", "See the commands while you type. Tab completes."),
-            ("/guide folders", "One part of this guide: " + "status, jobs, track, folders, connect, phone."),
+            ("/guide folders", "One part of this guide: " + "today, status, jobs, track, folders, connect, phone."),
             ("/home", "Clear the screen and show the overview."),
             ("/banner ~/Pictures/me.png", "Your own picture at the top. Only a small copy is kept, on this Mac."),
             ("/banner off", "The turtle again."),

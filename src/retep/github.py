@@ -19,13 +19,14 @@ from retep.render import add_section, age, clean, first_line, grid
 
 SECONDS = 40
 AT_ONCE = 10  # repositories in one query
+PULL_FIELDS = """number title isDraft updatedAt reviewDecision headRefName author { login }
+      commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }"""
 FIELDS = """
   nameWithOwner url
   issues(states: OPEN) { totalCount }
   open: pullRequests(states: OPEN, first: 20, orderBy: {field: UPDATED_AT, direction: DESC}) {
     totalCount
-    nodes { number title isDraft updatedAt reviewDecision headRefName author { login }
-      commits(last: 1) { nodes { commit { statusCheckRollup { state } } } } }
+    nodes { """ + PULL_FIELDS + """ }
   }
   merged: pullRequests(states: MERGED, first: 5, orderBy: {field: UPDATED_AT, direction: DESC}) {
     nodes { number title mergedAt author { login } }
@@ -57,25 +58,50 @@ def read(repositories: list[tuple[str, str]]) -> list[dict | None]:
     return answers
 
 
-def _read_some(repositories: list[tuple[str, str]]) -> list[dict | None]:
+def my_pulls() -> list[dict]:
+    """Return the open pull requests the person made, in any repository, newest first."""
+    query = f"""query {{ search(type: ISSUE, first: 20,
+      query: "is:pr is:open archived:false author:@me sort:updated-desc") {{
+      nodes {{ ... on PullRequest {{ repository {{ nameWithOwner }} {PULL_FIELDS} }} }} }} }}"""
+    done = _gh(["-f", "query=" + query])
+    try:
+        found = []
+        for given in json.loads(done.stdout)["data"]["search"]["nodes"]:
+            found.append({"repository": given["repository"]["nameWithOwner"], **_tidy_pull(given)})
+        return found
+    except (KeyError, TypeError, ValueError, AttributeError):
+        raise _not_understood(done) from None
+
+
+def _gh(arguments: list[str]) -> subprocess.CompletedProcess:
     gh = shutil.which("gh", path=None) or shutil.which("gh", path="/opt/homebrew/bin:/usr/local/bin")
     if gh is None:
         raise GitHubError("This needs GitHub's program, gh: https://cli.github.com")
-    declared = []
-    asked = []
-    command = [gh, "api", "graphql"]
-    for number, (owner, name) in enumerate(repositories):
-        declared.append(f"$o{number}: String!, $n{number}: String!")
-        asked.append(f"r{number}: repository(owner: $o{number}, name: $n{number}) {{ ...Work }}")
-        command += ["-f", f"o{number}={owner}", "-f", f"n{number}={name}"]
-    query = f"query({', '.join(declared)}) {{ {' '.join(asked)} }} fragment Work on Repository {{ {FIELDS} }}"
-    command += ["-f", "query=" + query]
+    command = [gh, "api", "graphql", *arguments]
     try:
-        done = subprocess.run(
+        return subprocess.run(
             command, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=SECONDS, check=False
         )
     except (OSError, subprocess.TimeoutExpired):
         raise GitHubError("GitHub did not answer.") from None
+
+
+def _not_understood(done: subprocess.CompletedProcess) -> GitHubError:
+    if done.returncode == 4 or "auth login" in done.stderr:
+        return GitHubError("You are not signed in to GitHub. Run: gh auth login")
+    return GitHubError("GitHub did not give an answer that Retep understands.")
+
+
+def _read_some(repositories: list[tuple[str, str]]) -> list[dict | None]:
+    declared = []
+    asked = []
+    arguments = []
+    for number, (owner, name) in enumerate(repositories):
+        declared.append(f"$o{number}: String!, $n{number}: String!")
+        asked.append(f"r{number}: repository(owner: $o{number}, name: $n{number}) {{ ...Work }}")
+        arguments += ["-f", f"o{number}={owner}", "-f", f"n{number}={name}"]
+    query = f"query({', '.join(declared)}) {{ {' '.join(asked)} }} fragment Work on Repository {{ {FIELDS} }}"
+    done = _gh([*arguments, "-f", "query=" + query])
     # One repository that is gone makes gh fail, but the others are still in the answer.
     try:
         data = json.loads(done.stdout)["data"]
@@ -85,24 +111,24 @@ def _read_some(repositories: list[tuple[str, str]]) -> list[dict | None]:
             found.append(None if given is None else _tidy(given))
         return found
     except (KeyError, TypeError, ValueError, AttributeError):
-        if done.returncode == 4 or "auth login" in done.stderr:
-            raise GitHubError("You are not signed in to GitHub. Run: gh auth login") from None
-        raise GitHubError("GitHub did not give an answer that Retep understands.") from None
+        raise _not_understood(done) from None
+
+
+def _tidy_pull(pull: dict) -> dict:
+    checks = None
+    for commit in pull["commits"]["nodes"]:
+        checks = (commit["commit"]["statusCheckRollup"] or {}).get("state")
+    return {
+        "number": pull["number"], "title": pull["title"], "draft": pull["isDraft"],
+        "updated_at": _time(pull["updatedAt"]), "review": pull["reviewDecision"],
+        "branch": pull["headRefName"], "author": _login(pull), "checks": checks,
+    }
 
 
 def _tidy(given: dict) -> dict:
     pulls = []
     for pull in given["open"]["nodes"]:
-        checks = None
-        for commit in pull["commits"]["nodes"]:
-            checks = (commit["commit"]["statusCheckRollup"] or {}).get("state")
-        pulls.append(
-            {
-                "number": pull["number"], "title": pull["title"], "draft": pull["isDraft"],
-                "updated_at": _time(pull["updatedAt"]), "review": pull["reviewDecision"],
-                "branch": pull["headRefName"], "author": _login(pull), "checks": checks,
-            }
-        )
+        pulls.append(_tidy_pull(pull))
     merged = []
     for pull in given["merged"]["nodes"]:
         merged.append(

@@ -365,7 +365,7 @@ def test_unknown_prompt_command_does_not_exit(): ...
 - [ ] **Step 3: Implement.** Follow the spec's status sketch, leaving out the two job sections; running agents appear under RUNNING from `process.running`. `doctor` reports config, daemon, database, git and Codex, and changes nothing. The plist sets a PATH containing `~/.local/bin`, `/usr/local/bin`, `/usr/bin` and `/bin`.
 - [ ] **Step 4:** Run the whole suite: `uv run pytest -q`. Expected: all pass.
 - [ ] **Step 5: Try it on the real machine**, without the service: `uv run retep init`, `uv run retep daemon run` in the background, then `uv run retep status --refresh`. Record the refresh time. Target: a full refresh in under 60 seconds and plain `status` in under 1 second. If refresh is slower, find the slow collector and fix it.
-- [ ] **Step 6: Check accuracy.** For `meshcam`, `cortex`, `legara`, `Baleen` and one folder without a repository, compare every displayed fact with direct `git` and `ls` output. Every fact must match. Confirm `meshcam` is one entry.
+- [ ] **Step 6: Check accuracy.** For `orchard`, `museum`, `ledger`, `Harbor` and one folder without a repository, compare every displayed fact with direct `git` and `ls` output. Every fact must match. Confirm `orchard` is one entry.
 - [ ] **Step 7:** Update the README with setup and commands. Commit: `feat: add retep status command`.
 - [ ] **Step 8: Ask Sanjay** before running `retep daemon install`. If yes, install it, then check that `retep status` works in a new terminal.
 

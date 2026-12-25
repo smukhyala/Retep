@@ -192,10 +192,8 @@ def run_mail(args: list[str], as_json: bool) -> int:
 def _show(args: list[str], as_json: bool, usage: str, name: str, key: str, render) -> int:
     if args not in ([], ["--refresh"]):
         raise _commands().UsageError(usage)
-    if args:
-        answer = client.Client().post("/google/refresh", timeout=GOOGLE_TIMEOUT)
-    else:
-        answer = client.Client().get("/google")
+    # Always asked anew: an event added a moment ago must show.
+    answer = client.Client().post("/google/refresh", timeout=GOOGLE_TIMEOUT)
     if as_json:
         _commands()._print_json({key: answer[key], "accounts": answer["accounts"]})
         return 0

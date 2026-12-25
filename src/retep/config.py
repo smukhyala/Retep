@@ -30,6 +30,8 @@ class Config:
     keep_awake: bool = False
     canvas: str | None = None  # the host name of a connected Canvas; its token is in the Keychain
     google: list[str] = field(default_factory=list)  # addresses; the sign-ins are in the Keychain
+    granola: bool = False  # whether it is connected; its key is in the Keychain
+    school: Path | None = None  # the folder that holds a folder per term
 
 
 def suggested() -> Config:
@@ -59,6 +61,8 @@ def load() -> Config | None:
         if "canvas" in data:
             config.canvas = site_of(_to_name(data, "canvas", ""))
         config.google = _to_names(data, "google")
+        config.granola = _to_switch(data, "granola", config.granola)
+        config.school = _to_folder(data, "school")
         config.keep_awake = _to_switch(data, "keep_awake", config.keep_awake)
     except FileNotFoundError:
         return None
@@ -79,10 +83,13 @@ def save(config: Config) -> None:
         "default_agent": config.default_agent,
         "keep_awake": config.keep_awake,
         "google": config.google,
+        "granola": config.granola,
     }
     # TOML has no null.
     if config.inbox is not None:
         data["inbox"] = str(config.inbox)
+    if config.school is not None:
+        data["school"] = str(config.school)
     if config.canvas is not None:
         data["canvas"] = config.canvas
     target = paths.home() / file().name

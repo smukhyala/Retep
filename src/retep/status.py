@@ -52,6 +52,7 @@ class StatusView:
     mail: list[dict] = field(default_factory=list)
     # What the person marked, by name: True keeps a project active, False keeps it quiet.
     marks: dict[str, bool] = field(default_factory=dict)
+    quiet_last_active: dict[str, float] = field(default_factory=dict)  # by name; 0 if unknown
 
 
 def build_status(
@@ -113,6 +114,7 @@ def build_status(
 
     active = []
     quiet = []
+    quiet_last_active = {}
     marks = {}
     for project_id, mark in store.marks().items():
         if project_id in project_names:
@@ -123,6 +125,7 @@ def build_status(
             active.append(view)
         else:
             quiet.append(view.name)
+            quiet_last_active[view.name] = view.last_active
 
     jobs = _jobs(job_store)
 
@@ -143,6 +146,7 @@ def build_status(
         events=events,
         mail=mail,
         marks=marks,
+        quiet_last_active=quiet_last_active,
     )
 
 

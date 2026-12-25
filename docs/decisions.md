@@ -38,7 +38,7 @@ Claude made these without asking Sanjay, on 21 and 22 December 2026. Each line s
   - Why: 5 and 6 fail in the safe direction (extra project shown). 7: a global ignore rule counts as ignored, which matches what git itself says. 8: a .git file naming an outside repository is how submodules and --separate-git-dir work; the home-repository route is closed on this Mac.
   - If wrong: 5 and 6 clutter, 7 a hidden project that needs `projects add`, 8 commit subjects of an outside repository shown under a wrong name.
 - **R12** The depth limit of 7 stays.
-  - Why: One meshcam worktree at depth 8 is not counted.
+  - Why: One orchard worktree at depth 8 is not counted.
   - If wrong: raise one constant.
 
 ## Jobs (plan 2)
@@ -152,13 +152,27 @@ Claude made these without asking Sanjay, on 21 and 22 December 2026. Each line s
 - **I19** `skydive` only opens Skydive and copies the task. It is no agent that `run` can use.
   - Why: OpenAI documents no way to give Skydive a task or read its result. Its private connections are left alone.
   - If wrong: the app may move from `~/.codex/skydive`, and is then opened by its identifier. With an official way in, add an agent.
-
 - **I20** `status project <name> on` or `off` is stored by project, apart from what Retep finds.
   - Why: Activity still decides for every other project, so there is nothing to keep up to date.
   - If wrong: `auto` removes the mark.
 - **I21** `agents stop` ends only a session that `agents` lists, after asking. Retep never does it by itself.
   - Why: A background Claude session is stopped by Claude Code, which keeps its conversation. Others are asked to end, and killed only with `--force`.
   - If wrong: what a session started may go on without it.
+- **I22** Commands about accounts ask them each time. `status` looks again when its facts are over a minute old, and Canvas after two.
+  - Why: Something added a moment ago must show. Canvas takes about 15 seconds.
+  - If wrong: these commands take a few seconds. If a source does not answer, what is known shows with its age.
+- **I23** `today` chooses what to do first by fixed rules: what starts within the hour, is due within a day, waits for the person, then what is due later.
+  - Why: It is quick, costs nothing and can be checked, and mail and calendar go to no model.
+  - If wrong: change `first_things` in `today.py`.
+- **I24** `ask` sends the reasoner facts about projects and jobs. What comes from accounts and courses goes along only with `--personal`, for one question.
+  - Why: The person was told such data goes to no model, so it is their choice each time. No message text, event description or file content is ever sent.
+  - If wrong: `PERSONAL` in `explain.py` lists what may go.
+- **I25** `school` looks only in folders named after a term, and reads names and dates.
+  - Why: A school folder also holds applications, records and health forms.
+  - If wrong: a course kept elsewhere in it does not show.
+- **I26** Granola is read through its official API, with a personal key, and without transcripts.
+  - Why: It needs no sign-in of Retep's own, and the summary is what a person looks for.
+  - If wrong: a key needs a Business plan. Its MCP server also works on others, but needs a browser sign-in.
 
 ## Claude Code (plan 4)
 

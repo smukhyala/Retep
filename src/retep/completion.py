@@ -25,7 +25,7 @@ OWN_COMMANDS = {
 SUBCOMMANDS = {
     "guide": list(guide.TOPICS),
     "folders": ["add", "skip", "remove"],
-    "connect": ["canvas", "google"],
+    "connect": ["canvas", "google", "granola", "school"],
     "projects": ["add", "relink", "allow", "disallow"],
     "banner": ["off"],
     "calendar": ["day", "week", "all"],
@@ -44,6 +44,7 @@ OPTIONS = {
         "--from": None,
         "--follow": [],
     },
+    "ask": {"--personal": []},
     "assignments": {"--refresh": []},
     "agents": {"--force": []},
     "connect": {"--mail-only": []},
