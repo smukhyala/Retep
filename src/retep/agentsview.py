@@ -1,18 +1,23 @@
 """Every agent at work on this Mac: Retep's jobs, and Claude and Codex sessions opened elsewhere."""
 
 import json
+import os
 import subprocess
+import sys
 import time
 from pathlib import Path
 
+import psutil
 from rich.console import Console, Group
 from rich.text import Text
 
 from retep import claude_cli, client
+from retep.collectors.processes import agent_for
 from retep.paths import is_inside
 from retep.render import add_section, age, clean, first_line, grid, state_name
 
 SECONDS = 15
+END_SECONDS = 8  # how long a session gets to end by itself
 OPEN_JOBS = ("needs_approval", "interrupted", "running", "queued")
 # What Claude Code calls a session's status or state, in words.
 MEANINGS = {"busy": "working", "idle": "waiting for you", "blocked": "needs you"}
@@ -34,6 +39,9 @@ def claude_sessions() -> list[dict] | None:
             state = str(given.get("status") or given.get("state") or "")
             sessions.append(
                 {
+                    # What stops it: Claude's own ID in the background, or else its process.
+                    "id": str(given.get("id") or given.get("pid") or ""),
+                    "pid": given.get("pid"),
                     "agent": "claude",
                     "folder": str(given.get("cwd") or ""),
                     "kind": str(given.get("kind") or ""),
@@ -80,6 +88,7 @@ def collect() -> dict:
             project = view["project_names"].get(fact["project_id"], "unknown")
             found.append(
                 {
+                    "id": str(value["pid"]), "pid": value["pid"],
                     "agent": name, "folder": "", "kind": "process", "state": "open", "name": "",
                     "started_at": value["started_at"], "project": project,
                 }
@@ -112,20 +121,111 @@ def render_agents(answer: dict, now: float) -> Group:
                 details += f" · started {age(session['started_at'], now)}"
             if session["name"]:
                 details += " · " + first_line(session["name"])
-            rows.append((clean(session["project"]), details))
+            rows.append((clean(session["id"]), clean(session["project"]), details))
         add_section(parts, f"{agent.upper()} SESSIONS ({len(rows)})", grid(rows))
     if not parts:
         parts.append(Text("No agent is working on this Mac."))
+    if agents:
+        parts.append(Text("\nEnd a session: retep agents stop <id>", style="dim"))
     parts.append(Text("\nStart one: retep run <project> <task>. What is left: retep usage", style="dim"))
     return Group(*parts)
 
 
-def run_agents(args: list[str], as_json: bool) -> int:
-    """Show every agent at work."""
+def stop_session(session: dict, force: bool) -> str | None:
+    """End a session that collect listed. Return why that failed, or None."""
+    if session["kind"] == "background":
+        # Claude Code runs these itself, and keeps the conversation.
+        claude = claude_cli.find_claude()
+        if claude is None:
+            return "Claude Code is not installed."
+        try:
+            done = subprocess.run(
+                [str(claude), "stop", session["id"]],
+                stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=SECONDS, check=False,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            return "Claude Code did not answer."
+        if done.returncode != 0:
+            return "Claude Code could not stop it: " + first_line(done.stderr or done.stdout, 200)
+        return None
+    try:
+        process = psutil.Process(session["pid"])
+        # The list may be minutes old, and the number may belong to another program by now.
+        if agent_for(process.name()) != session["agent"]:
+            return "It has ended already."
+        if process.pid in _own_ancestors():
+            return "Retep is running inside that session, so it does not end it."
+        if force:
+            process.kill()
+        else:
+            process.terminate()
+        process.wait(END_SECONDS)
+    except psutil.NoSuchProcess:
+        return None
+    except psutil.TimeoutExpired:
+        return f"It has not ended. To end it at once: retep agents stop {session['id']} --force"
+    except psutil.Error:
+        return "macOS does not let Retep end it."
+    return None
+
+
+def _own_ancestors() -> set[int]:
+    pids = {os.getpid()}
+    for parent in psutil.Process().parents():
+        pids.add(parent.pid)
+    return pids
+
+
+def _run_stop(args: list[str], as_json: bool) -> int:
     from retep import commands
 
+    force = "--force" in args
+    ids = []
+    for arg in args:
+        if arg != "--force":
+            ids.append(arg)
+    if len(ids) != 1:
+        raise commands.UsageError("agents stop <id> [--force] [--json]")
+    answer = collect()
+    for job in answer["jobs"]:
+        if job["id"] == ids[0]:
+            print(f"That is one of Retep's jobs. Stop it with: retep stop {ids[0]}", file=sys.stderr)
+            return 1
+    chosen = None
+    for session in answer["sessions"]:
+        if session["id"] == ids[0]:
+            chosen = session
+    if chosen is None:
+        print(f"No session has the ID {clean(ids[0])}. See them with: retep agents", file=sys.stderr)
+        return 1
+    about = f"{chosen['agent'].capitalize()} in {clean(chosen['project'])}, {clean(chosen['state'])}"
+    if chosen["started_at"] is not None:
+        about += f", started {age(chosen['started_at'], time.time())}"
+    out = sys.stderr if as_json else sys.stdout
+    print(about, file=out)
+    if not commands._ask_yes("End this session? What it is doing now is cut off.", out):
+        print("Nothing was stopped.", file=out)
+        return 1
+    problem = stop_session(chosen, force)
+    if as_json:
+        commands._print_json({"id": chosen["id"], "stopped": problem is None, "problem": problem})
+    elif problem is None:
+        print("Stopped.")
+        if chosen["kind"] == "background":
+            print(f"Its conversation is kept. To go on with it: claude attach {clean(chosen['id'])}")
+    else:
+        print(clean(problem), file=sys.stderr)
+    return 0 if problem is None else 1
+
+
+def run_agents(args: list[str], as_json: bool) -> int:
+    """Show every agent at work, or end a session."""
+    from retep import commands
+
+    if args[:1] == ["stop"]:
+        return _run_stop(args[1:], as_json)
     if args:
-        raise commands.UsageError("agents [--json]")
+        raise commands.UsageError("agents [stop <id> [--force]] [--json]")
     answer = collect()
     if as_json:
         commands._print_json(answer)

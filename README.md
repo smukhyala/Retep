@@ -43,12 +43,13 @@ Every command works in the shell, as `retep status`, and in the interface, as `/
 | `init` | Approve the folders to look in |
 | `connect canvas`, `connect canvas off` | Connect Canvas for reading, after asking for a token, or disconnect it. `connect canvas <site>` is for a Canvas other than bCourses |
 | `assignments` | List what is not handed in on Canvas. `--refresh` asks Canvas now instead of every half hour |
-| `connect google` | Connect Gmail and Google Calendar for reading, with a Google client of your own. It explains the steps. `connect google add` adds another account, such as a school one, with the same client. `connect google <address>` signs in again |
+| `connect google` | Connect Gmail and Google Calendar for reading, with a Google client of your own. It explains the steps. `connect google add` adds another account, such as a school one, which needs a client of its own. `connect google <address>` signs in again. With `--mail-only`, Retep asks for no access to that account's calendar |
 | `connect google off [<address>]` | Take the access back and remove the sign-in |
 | `github`, `github <project>` | Open pull requests, checks and what was last worked on, read through `gh` |
-| `usage` | What is left of the Codex and Claude plans, when each resets, and which to use first |
+| `usage` | What is left of the Codex and Claude plans, on which accounts, when each resets, and which to use first |
 | `skydive`, `skydive <task>` | Open the Skydive app, with the task on the clipboard to paste |
 | `agents` | Every agent at work on this Mac: Retep's jobs, and Claude and Codex sessions |
+| `agents stop <id>` | End a Claude or Codex session, after asking. A background Claude session keeps its conversation. `--force` ends one that does not react |
 | `calendar`, `calendar <id>` | Recap the next day and week, or show one event with its description and guests. `--refresh` asks Google now instead of every ten minutes |
 | `mail`, `mail <id>` | Sum up unread mail in Primary across all inboxes, and what Gradescope and Pensieve mailed, or open one message. It stays unread, and its text is not stored |
 | `banner <picture>`, `banner off` | Show your own picture and its reflection at the top of the interface, or the turtle again |
@@ -57,6 +58,8 @@ Every command works in the shell, as `retep status`, and in the interface, as `/
 | `status` | Show jobs that need you, running jobs and agents, active projects, quiet projects and problems |
 | `status --refresh` | Look again first, then show |
 | `status --explain` | Add a summary written by Codex, with the facts it rests on |
+| `status projects` | List which projects are active and which are not |
+| `status project <name> on`, `off`, `auto` | Keep a project active, keep it off the active list, or let its activity decide |
 | `projects` | List projects |
 | `projects add <path>` | Add a folder as a project |
 | `projects relink <name> <path>` | Reconnect a project that moved |

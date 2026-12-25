@@ -1,10 +1,15 @@
+import io
 import json
 from pathlib import Path
 
+import pytest
 from conftest import make_job, make_project
+
+from rich.console import Console
 
 from retep.config import Config
 from retep.models import Checkout, CollectorError, Fact, FoundProject, JobRequest
+from retep.render import render_project_marks, render_status
 from retep.status import ProjectView, StatusView, build_status, to_dict
 
 NOW = 1_800_000_000.0
@@ -35,6 +40,12 @@ def add_fact(store, project_id: str, kind: str, value: dict) -> Fact:
 
 def build(store, refreshing: bool = False) -> StatusView:
     return build_status(store, Config(roots=[], exclude=[]), NOW, refreshing)
+
+
+def shown(renderable) -> str:
+    output = io.StringIO()
+    Console(file=output, width=160, color_system=None).print(renderable)
+    return output.getvalue()
 
 
 def active_names(view: StatusView) -> list[str]:
@@ -86,6 +97,28 @@ def test_quiet_after_active_days(store):
 
     assert active_names(view) == ["edge"]
     assert view.quiet == ["old", "older", "empty"]
+
+
+def test_the_person_decides_what_is_active(store, tmp_path):
+    ids = sync(store, found("Busy", NOW - HOUR), found("old", NOW - 90 * DAY), found("never"))
+    assert store.mark("busy", False) == "Busy"
+    store.mark("old", True)
+    store.mark("never", True)
+    view = build(store)
+    assert active_names(view) == ["old", "never"] and view.quiet == ["Busy"]
+    assert view.marks == {"Busy": False, "old": True, "never": True}
+    text = shown(render_project_marks(to_dict(view), NOW))
+    assert "ACTIVE (2)" in text and "INACTIVE (1)" in text and "no activity seen" in text
+    assert "you turned it off" in text and "you turned it on" in text
+    shown(render_status(to_dict(view), NOW))
+    # The mark stays when the projects are looked for again.
+    sync(store, found("Busy", NOW - HOUR), found("old", NOW - 90 * DAY), found("never"))
+    assert store.marks() == {ids["Busy"]: False, ids["old"]: True, ids["never"]: True}
+    store.mark("Busy", None)
+    store.mark("old", None)
+    assert active_names(build(store)) == ["Busy", "never"]
+    with pytest.raises(ValueError, match="no project named nope"):
+        store.mark("nope", True)
 
 
 def test_status_before_first_refresh_says_so(store):

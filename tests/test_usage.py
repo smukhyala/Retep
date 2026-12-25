@@ -2,9 +2,11 @@
 
 import io
 import json
+import os
 import subprocess
 import time
 
+import psutil
 import pytest
 from rich.console import Console
 
@@ -44,11 +46,14 @@ for line in sys.stdin:
         print(json.dumps({{"id": 1, "result": {{}}}}), flush=True)
     if asked["method"] == "account/rateLimits/read":
         print(json.dumps({{"id": 2, "result": json.loads({answer!r})}}), flush=True)
+    if asked["method"] == "account/read":
+        print(json.dumps({{"id": 3, "result": {{"account": {{"type": "chatgpt", "email": "me@example.com"}}}}}}), flush=True)
 """,
     )
     monkeypatch.setattr(codex_cli, "find_codex", lambda: codex)
     plan = usage.CodexReader().read()
     assert plan.plan == "plus" and plan.windows == [Window("Week", 50.0, NOW + DAY, 7 * DAY)]
+    assert plan.account == "me@example.com"
 
 
 def test_a_program_that_fails_does_not_hide_the_other(tmp_path, monkeypatch):
@@ -60,6 +65,17 @@ def test_a_program_that_fails_does_not_hide_the_other(tmp_path, monkeypatch):
     monkeypatch.setattr(claude_cli, "find_claude", lambda: program(tmp_path / "claude", "print('?')"))
     assert "did not say" in usage.read_plans()[1].error
     assert commands.dispatch("usage", []) == 1
+
+
+def test_claude_says_whose_plan_it_is(tmp_path, monkeypatch):
+    answer = json.dumps({"result": "Current week (all models): 7% used"})
+    status = json.dumps({"email": "you@example.com\x1b[2J", "subscriptionType": "max", "orgId": "ORG-ID"})
+    text = f"import sys\nprint({status!r} if sys.argv[1] == 'auth' else {answer!r})"
+    monkeypatch.setattr(claude_cli, "find_claude", lambda: program(tmp_path / "claude", text))
+    plan = usage.ClaudeReader().read()
+    assert plan.plan == "max" and "ORG-ID" not in str(plan)
+    printed = show(usage.render_usage([plan], NOW))
+    assert "max plan  you@example.com" in printed and "\x1b" not in printed
 
 
 def test_claude_windows_are_read_from_its_text():
@@ -125,8 +141,8 @@ def daemon(monkeypatch):
     for name, remote in (("one", "https://github.com/me/one"), ("two", "https://gitlab.com/me/two")):
         projects.append({"name": name, "path": f"/p/{name}", "missing": False, "remote": remote})
     running = []
-    for agent in ("codex", "claude", None):
-        value = {"agent": agent, "name": "node", "started_at": NOW}
+    for pid, agent in enumerate(("codex", "claude", None), 90001):
+        value = {"agent": agent, "name": "node", "started_at": NOW, "pid": pid}
         running.append({"project_id": "p1", "value": value})
     jobs = [
         {"id": "aaa111", "project_name": "one", "state": "running", "prompt": "Do it"},
@@ -154,6 +170,62 @@ def test_all_agents_are_shown_once(daemon, tmp_path, monkeypatch):
     assert "\x1b" not in text
     monkeypatch.setattr(claude_cli, "find_claude", lambda: program(claude, "raise SystemExit(1)"))
     assert "CLAUDE SESSIONS (1)" in show(agentsview.render_agents(agentsview.collect(), NOW))
+
+
+@pytest.fixture
+def session(daemon, tmp_path, monkeypatch):
+    """A process that looks like Claude Code, listed as a session with its number."""
+    # The system names a process after its file, and Claude Code's is named by its version.
+    source = tmp_path / "2.1.999.c"
+    source.write_text("#include <unistd.h>\nint main(void) { for (;;) pause(); }")
+    subprocess.run(["cc", "-o", str(tmp_path / "2.1.999"), str(source)], check=True)
+    process = subprocess.Popen([str(tmp_path / "2.1.999")])
+    listed = [{"cwd": "/p/one", "kind": "interactive", "status": "idle", "pid": process.pid}]
+    listed.append({"cwd": "/p/two", "kind": "background", "state": "blocked", "id": "bfbb1a92"})
+    log = tmp_path / "asked"
+    text = f"""import sys
+if sys.argv[1] == "stop":
+    open({str(log)!r}, "w").write(" ".join(sys.argv[1:]))
+else:
+    print({json.dumps(listed)!r})"""
+    monkeypatch.setattr(claude_cli, "find_claude", lambda: program(tmp_path / "claude", text))
+    process.log = log
+    yield process
+    process.kill()
+    process.wait()
+
+
+def test_a_session_ends_only_after_a_yes(session, monkeypatch, capsys):
+    monkeypatch.setattr("builtins.input", lambda: "n")
+    assert commands.dispatch("agents", ["stop", str(session.pid)]) == 1
+    assert session.poll() is None and "Nothing was stopped" in capsys.readouterr().out
+    monkeypatch.setattr("builtins.input", lambda: "y")
+    assert commands.dispatch("agents", ["stop", str(session.pid)]) == 0
+    session.wait(5)
+    assert not psutil.pid_exists(session.pid) and "Claude in one, waiting for you" in capsys.readouterr().out
+
+
+def test_a_background_session_is_stopped_by_claude(session, monkeypatch, capsys):
+    monkeypatch.setattr("builtins.input", lambda: "y")
+    assert commands.dispatch("agents", ["stop", "bfbb1a92"]) == 0
+    assert session.log.read_text() == "stop bfbb1a92" and session.poll() is None
+    assert "claude attach bfbb1a92" in capsys.readouterr().out
+
+
+def test_only_listed_sessions_are_ended(session, monkeypatch, capsys):
+    monkeypatch.setattr("builtins.input", lambda: "y")
+    assert commands.dispatch("agents", ["stop", str(os.getpid())]) == 1
+    assert "No session has the ID" in capsys.readouterr().err
+    assert commands.dispatch("agents", ["stop", "aaa111"]) == 1
+    assert "retep stop aaa111" in capsys.readouterr().err
+    assert commands.dispatch("agents", ["stop"]) == 2
+    # The number now belongs to another program.
+    other = {"id": "1", "pid": os.getpid(), "kind": "interactive", "agent": "claude"}
+    assert "ended already" in agentsview.stop_session(other, True)
+    # The session that Retep runs in.
+    monkeypatch.setattr(agentsview, "agent_for", lambda name: "claude")
+    assert "inside that session" in agentsview.stop_session(other, True)
+    assert session.poll() is None
 
 
 @pytest.mark.parametrize(

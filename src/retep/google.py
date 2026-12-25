@@ -78,8 +78,10 @@ def read_client(path: Path) -> dict:
 class SignIn:
     """One sign-in in the browser, which comes back to a port that only this Mac can reach."""
 
-    def __init__(self, client: dict):
+    def __init__(self, client: dict, mail_only: bool = False):
         self._client = client
+        self._mail_only = mail_only
+        self._scopes = [MAIL_SCOPE] if mail_only else SCOPES
         self._state = secrets.token_urlsafe(24)
         self._verifier = secrets.token_urlsafe(64)
         self._answer: dict[str, str] | None = None
@@ -91,7 +93,7 @@ class SignIn:
                 "client_id": client["id"],
                 "redirect_uri": self._address,
                 "response_type": "code",
-                "scope": " ".join(SCOPES),
+                "scope": " ".join(self._scopes),
                 "state": self._state,
                 "code_challenge": base64.urlsafe_b64encode(digest).decode().rstrip("="),
                 "code_challenge_method": "S256",
@@ -102,7 +104,7 @@ class SignIn:
         )
 
     def wait(self) -> dict:
-        """Wait for the person, and return {"client", "refresh_token"} to keep."""
+        """Wait for the person, and return {"client", "refresh_token", "mail_only"} to keep."""
         end = time.monotonic() + SIGN_IN_SECONDS
         try:
             while self._answer is None:
@@ -127,11 +129,15 @@ class SignIn:
                 "redirect_uri": self._address,
             }
         )
-        if set(SCOPES) - set(str(answer.get("scope", "")).split()):
+        if set(self._scopes) - set(str(answer.get("scope", "")).split()):
             raise GoogleError("Retep needs every box ticked on Google's page. Please try again.")
         if not answer.get("refresh_token"):
             raise GoogleError("Google gave no lasting access. Please try again.")
-        return {"client": self._client, "refresh_token": answer["refresh_token"]}
+        return {
+            "client": self._client,
+            "refresh_token": answer["refresh_token"],
+            "mail_only": self._mail_only,
+        }
 
     def _handler(self) -> type[BaseHTTPRequestHandler]:
         sign_in = self

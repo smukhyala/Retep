@@ -352,6 +352,19 @@ def test_hidden_projects_are_not_listed(store, tmp_path):
     assert make_client(store).get("/projects").json() == {"projects": []}
 
 
+def test_projects_are_marked(store, tmp_path):
+    server = make_client(store)
+    refused = server.post("/projects/mark", json={"name": "nope", "active": True})
+    assert refused.status_code == 400 and "nope" in refused.json()["detail"]
+    assert server.post("/projects/mark", json={"name": "nope"}).status_code == 400
+    path = tmp_path / "App"
+    path.mkdir()
+    checkout = Checkout(path=path, is_main=True, last_active=time.time())
+    store.sync_projects([FoundProject(str(path), "git", path, None, [checkout])])
+    marked = server.post("/projects/mark", json={"name": "app", "active": False})
+    assert marked.json() == {"name": "App", "active": False} and list(store.marks().values()) == [False]
+
+
 def test_session_folders_come_from_the_agents_own_homes(store, tmp_path, monkeypatch):
     asked = []
 

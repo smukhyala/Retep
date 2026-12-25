@@ -123,6 +123,7 @@ Claude made these without asking Sanjay, on 21 and 22 December 2026. Each line s
   - If wrong: add the facts in `explain.py`.
 - **I10** Each person makes their own Google client, in Google's Personal mode, and Retep asks for `gmail.readonly` and two read-only calendar scopes.
   - Why: Personal mode needs no review by Google, and its sign-in does not end after 7 days. `gmail.readonly` is the narrowest scope that can open a message. It cannot send, change or delete.
+  - Google lets only the account that made a Personal client sign in with it, so each account needs its own.
   - If wrong: `gmail.metadata`, used at first, only lists messages. Such sign-ins still work for that.
 - **I11** Gradescope and Pensieve are not connected. Retep only shows what they mail.
   - Why: Neither has an official way in for students. Pensieve's terms forbid bots, and Gradescope's forbid scraping and any access it has not authorized. Unofficial clients need the person's password or session.
@@ -151,6 +152,13 @@ Claude made these without asking Sanjay, on 21 and 22 December 2026. Each line s
 - **I19** `skydive` only opens Skydive and copies the task. It is no agent that `run` can use.
   - Why: OpenAI documents no way to give Skydive a task or read its result. Its private connections are left alone.
   - If wrong: the app may move from `~/.codex/skydive`, and is then opened by its identifier. With an official way in, add an agent.
+
+- **I20** `status project <name> on` or `off` is stored by project, apart from what Retep finds.
+  - Why: Activity still decides for every other project, so there is nothing to keep up to date.
+  - If wrong: `auto` removes the mark.
+- **I21** `agents stop` ends only a session that `agents` lists, after asking. Retep never does it by itself.
+  - Why: A background Claude session is stopped by Claude Code, which keeps its conversation. Others are asked to end, and killed only with `--force`.
+  - If wrong: what a session started may go on without it.
 
 ## Claude Code (plan 4)
 

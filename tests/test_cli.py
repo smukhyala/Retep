@@ -478,3 +478,30 @@ def test_shell_and_prompt_show_real_rendering(monkeypatch, capsys):
         assert "QUIET (1)" in output and "meshcam: git: timed out" in output
         assert output.index("PROBLEMS") < output.index("\n\nInferred")
         assert "based on: meshcam git.commit" in output
+
+
+def test_projects_are_turned_on_and_off_by_name(monkeypatch, capsys):
+    asked = []
+
+    class Daemon:
+        def get(self, path):
+            return {"active": [{"name": "app", "last_active": 0}], "quiet": ["old"], "marks": {"app": True}}
+
+        def post(self, path, body=None, timeout=None):
+            asked.append((path, body))
+            return {"name": body["name"], "active": body["active"]}
+
+    monkeypatch.setattr(commands.client, "Client", Daemon)
+    monkeypatch.setattr(commands.launcher, "ensure_running", lambda: None)
+    assert commands.dispatch("status", ["project", "my", "app", "off"]) == 0
+    assert commands.dispatch("status", ["projects", "app", "auto"]) == 0
+    assert asked == [
+        ("/projects/mark", {"name": "my app", "active": False}),
+        ("/projects/mark", {"name": "app", "active": None}),
+    ]
+    assert "my app is inactive" in capsys.readouterr().out
+    assert commands.dispatch("status", ["projects", "all"]) == 0
+    listed = capsys.readouterr().out
+    assert "INACTIVE (1)" in listed and "you turned it on" in listed
+    assert commands.dispatch("status", ["project", "app"]) == 2
+    assert commands.dispatch("status", ["project", "on"]) == 2

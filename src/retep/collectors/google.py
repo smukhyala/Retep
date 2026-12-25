@@ -110,10 +110,13 @@ class GoogleCollector(MachineCollector):
             text = keychain.load(secret_name(address))
             if text is None:
                 raise GoogleError("There is no sign-in in the Keychain. Run: retep connect google")
-            google = Google(unpack(text))
+            kept = unpack(text)
+            google = Google(kept)
             try:
                 found = []
-                for event in google.events(now):
+                # Sign-ins from before there was a choice have both.
+                events = [] if kept.get("mail_only") else google.events(now)
+                for event in events:
                     ref = _ref(address, event["calendar_id"], event["id"])
                     found.append(("google.event", {"ref": ref, **event}))
                 found.extend(self._mail(google, address, account, now))

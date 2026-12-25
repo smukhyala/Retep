@@ -47,7 +47,7 @@ class ProcessesCollector(MachineCollector):
             # argv[0], arguments included, so only the start of the name is stored.
             try:
                 name = process.name()
-                agent = _agent_for(name)
+                agent = agent_for(name)
                 if _is_excluded(name):
                     continue
                 started_at = process.create_time()
@@ -134,7 +134,8 @@ def _runs_supervisor(process: psutil.Process) -> bool:
     return False
 
 
-def _agent_for(name: str) -> str | None:
+def agent_for(name: str) -> str | None:
+    """Return the agent that a process of this name is, if any."""
     if name in AGENT_NAMES:
         return name
     if CLAUDE_VERSION_NAME.fullmatch(name):

@@ -295,15 +295,20 @@ def test_confirmations_match_whole_names():
     assert not is_course_mail("x@notgradescope.com")
 
 
-def browser(answer):
-    """Return a stand-in for webbrowser.open that comes back as Google's page would."""
+def browser(answer, scopes=None):
+    """Return a stand-in for webbrowser.open that comes back as Google's page would.
+
+    It adds the scopes it was asked for to the list.
+    """
+    scopes = [] if scopes is None else scopes
     real = httpx.Client
 
     def visit(url):
         given = {name: values[0] for name, values in parse_qs(urlsplit(url).query).items()}
         back = given["redirect_uri"]
         assert re.fullmatch(r"http://127\.0\.0\.1:\d+", back)
-        assert given["code_challenge_method"] == "S256" and given["scope"].split() == google.SCOPES
+        assert given["code_challenge_method"] == "S256" 
+        scopes.append(given["scope"].split())
 
         def follow():
             with real() as page:
@@ -327,7 +332,8 @@ def person(monkeypatch, tmp_path):
 
 
 def test_signing_in_from_the_file_to_the_calendar(monkeypatch, capsys, person, request, secrets):
-    visit = browser({"code": "good"})
+    scopes = []
+    visit = browser({"code": "good"}, scopes)
     server = request.getfixturevalue("server")
     servers = request.getfixturevalue("servers")
 
@@ -348,12 +354,31 @@ def test_signing_in_from_the_file_to_the_calendar(monkeypatch, capsys, person, r
     exchange = parse_qs(servers.requests[0].content.decode())
     assert exchange["code"] == ["good"] and len(exchange["code_verifier"][0]) >= 43
     assert googlecommands.run_calendar([], False) == 0 and googlecommands.run_mail(["--refresh"], False) == 0
+    # Another account brings its own client: Google refuses the first one's.
+    school = {"client_id": "school-client", "client_secret": "CLIENT-SECRET"}
+    person.write_text(json.dumps({"installed": school}))
+    servers.address = "school@example.edu"
+    before = len(servers.requests)
+    capsys.readouterr()
+    # Its calendar is neither asked for nor read.
+    servers.scope = google.MAIL_SCOPE
+    assert googlecommands.run_connect_google(["add", "--mail-only"], False) == 0
+    printed = capsys.readouterr().err
+    assert "its own Google client" in printed and "skip the calendar page" in printed
+    assert scopes == [google.SCOPES, [google.MAIL_SCOPE]]
+    assert unpack(secrets["google:school@example.edu"])["mail_only"] is True
+    answer = server.get("/google").json()
+    assert titles(answer, "events", "account") and "school@example.edu" not in titles(answer, "events", "account")
+    assert "school@example.edu" in titles(answer, "mail", "account")
+    exchange = parse_qs(servers.requests[before].content.decode())
+    assert exchange["client_id"] == ["school-client"]
     # Signing in again needs no file.
     person.unlink()
-    # Nor does another account.
-    servers.address = "school@example.edu"
-    assert googlecommands.run_connect_google(["add"], False) == 0
     assert settings.load().google == [ME, "school@example.edu"]
+    # Signing in again keeps to the mail.
+    assert googlecommands.run_connect_google(["school@example.edu"], False) == 0
+    assert scopes[-1] == [google.MAIL_SCOPE]
+    servers.scope = " ".join(google.SCOPES)
     assert googlecommands.run_connect_google(["off", "school@example.edu"], False) == 0
     servers.address = ME
     assert googlecommands.run_connect_google([ME], False) == 0

@@ -107,6 +107,41 @@ class Store:
                 result.append(project)
             return result
 
+    def marks(self) -> dict[str, bool]:
+        """Return, by project ID, which projects the person marked as active or not."""
+        with self._lock:
+            result = {}
+            for row in self._connection.execute("SELECT project_id, active FROM marks"):
+                result[row["project_id"]] = bool(row["active"])
+            return result
+
+    def mark(self, name: str, active: bool | None) -> str:
+        """Mark a project as active or not, or with None let its activity decide.
+
+        Letter case in the name does not matter. Returns the project's own name, or raises
+        ValueError, with a message fit to show, if there is no such project.
+        """
+        with self._lock, self._connection:
+            found = []
+            for project in self.projects():
+                if project.hidden or project.missing:
+                    continue
+                if project.name == name:
+                    found = [project]
+                    break
+                if project.name.casefold() == name.casefold():
+                    found.append(project)
+            if len(found) != 1:
+                raise ValueError(f"There is no project named {name}. See: retep status projects")
+            project = found[0]
+            if active is None:
+                self._connection.execute("DELETE FROM marks WHERE project_id = ?", (project.id,))
+            else:
+                self._connection.execute(
+                    "INSERT OR REPLACE INTO marks VALUES (?, ?)", (project.id, int(active))
+                )
+            return project.name
+
     def relink(self, name: str, new_path: Path) -> Project:
         """Give a missing project the place of the one now found at new_path.
 
@@ -370,6 +405,9 @@ class Store:
         """Remove rows of deleted projects, and errors of projects that were not found."""
         self._connection.execute(
             "DELETE FROM checkouts WHERE project_id NOT IN (SELECT id FROM projects)"
+        )
+        self._connection.execute(
+            "DELETE FROM marks WHERE project_id NOT IN (SELECT id FROM projects)"
         )
         self._connection.execute(
             "DELETE FROM facts WHERE project_id NOT IN (SELECT id FROM projects)"
