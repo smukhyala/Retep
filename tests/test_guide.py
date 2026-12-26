@@ -42,6 +42,10 @@ def test_every_example_is_a_command_that_exists():
                     assert word in OPTIONS[command]
             if command in ("folders", "projects", "inbox", "awake", "guide", "connect") and len(words) > 1:
                 assert words[1] in SUBCOMMANDS[command]
+    grouped = []
+    for names in guide.GROUPS.values():
+        grouped.extend(names)
+    assert sorted(grouped) == sorted(commands.COMMANDS)
     # Those left out are explained by /help.
     assert set(commands.COMMANDS) - seen == {"init", "daemon"}
 

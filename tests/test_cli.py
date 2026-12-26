@@ -115,7 +115,7 @@ def test_shell_and_prompt_use_the_same_commands(monkeypatch):
     plan_3 = {"inbox", "awake"}
     later = {"guide", "banner", "folders", "connect", "assignments", "calendar", "mail"}
     later |= {"github", "usage", "agents", "skydive", "today", "ask", "school", "notes"}
-    later |= {"review", "handoff", "remember", "forget", "notify", "do", "work", "todo", "harvest"}
+    later |= {"help", "review", "handoff", "remember", "forget", "notify", "do", "work", "todo", "harvest"}
     assert set(commands.COMMANDS) == plan_1 | plan_2 | plan_3 | later
     calls = []
 
@@ -238,6 +238,48 @@ def test_projects_add_and_relink_send_absolute_paths(fake, tmp_path, monkeypatch
     assert fake.timeouts == {"/projects": 600, "/projects/relink": 600}
 
 
+def test_a_path_with_spaces_may_come_unquoted(fake):
+    fake.answers["/folders"] = {"roots": [], "exclude": []}
+    assert prompt("/projects add /a/My notes", "/folders add /a/Sam's work") == 0
+    assert fake.requests == [
+        ("POST", "/projects", {"path": "/a/My notes"}),
+        ("POST", "/folders", {"action": "add", "path": "/a/Sam's work"}),
+    ]
+
+
+def test_projects_are_readable_in_a_narrow_window(fake, monkeypatch):
+    monkeypatch.setenv("COLUMNS", "40")
+    path = str(paths.Path.home() / "projects" / "engine")
+    project = {"id": "1", "name": "engine", "kind": "git", "path": path, "missing": False, "checkouts": 1}
+    fake.answers["/projects"] = {"projects": [project]}
+    output = shell("projects").output
+    assert "~/projects/engine" in output and "Checkouts" not in output
+    assert json.loads(shell("projects", "--json").output)["projects"][0]["path"] == path
+
+
+def test_help_lists_all_and_explains_one(fake, capsys):
+    listed = shell("help").output
+    for name in commands.COMMANDS:
+        assert f"/{name} " in listed
+    for words in (["help", "folders"], ["folders", "--help"], ["folders", "add", "--help"]):
+        result = shell(*words)
+        assert result.exit_code == 0 and "/folders skip" in result.output
+        assert "/projects allow" not in result.output
+    assert prompt("/help folders", "/folders --help") == 0
+    assert capsys.readouterr().out.count("/folders skip") == 2
+    assert shell("help", "nope").exit_code == 2
+    assert fake.requests == []
+
+
+def test_a_slip_is_answered_with_the_nearest_command(fake, capsys):
+    assert prompt("/stauts", "stauts", "what should I do today") == 0
+    lines = capsys.readouterr().err.splitlines()
+    assert lines[0] == "There is no command named stauts. Did you mean status? All commands: retep help"
+    assert lines[1] == "That is not a command. Did you mean /status?"
+    assert lines[4] == "That is not a command."
+    assert "/ask <question>" in lines[5]
+
+
 @pytest.mark.parametrize(
     "words",
     [["status", "--bogus"], ["projects", "add"], ["projects", "nope"], ["daemon", "later"], ["init", "x"]],
@@ -260,11 +302,24 @@ def test_init_shows_folders_and_writes_only_after_yes():
     assert config.load() == config.suggested()
 
 
+def test_init_says_which_folders_are_not_there():
+    there = paths.Path.home() / "projects"
+    there.mkdir()
+    output = shell("init", typed="y\n").output
+    assert f"{there}\n" in output
+    assert f"{there.parent / 'Claude' / 'Projects'}  (it is not there)" in output
+    assert "Next: retep status" in output
+    config.file().unlink()
+    there.rmdir()
+    assert "choose your own: retep folders add" in shell("init", typed="y\n").output
+
+
 def test_init_keeps_an_existing_config():
     kept = config.Config(roots=[paths.Path("/kept")], exclude=[])
     config.save(kept)
     result = shell("init", typed="y\n")
     assert result.exit_code == 0 and "/kept" in result.output
+    assert "will skip" not in result.output
     assert config.load() == kept
 
 
@@ -409,6 +464,13 @@ def test_doctor_creates_nothing_and_survives_a_broken_config(fake, monkeypatch):
     result = shell("doctor")
     assert result.exit_code == 1
     assert "roots must be a list" in result.output and "running, pid 42" in result.output
+
+
+def test_doctor_names_a_folder_that_is_not_there(fake, tmp_path):
+    config.save(config.Config(roots=[tmp_path, tmp_path / "gone"], exclude=[]))
+    output = shell("doctor", "--json").output
+    detail = json.loads(output)["checks"][0]["detail"]
+    assert detail == f"2 approved folders; {tmp_path / 'gone'} is not there"
 
 
 def test_doctor_names_problems(fake, monkeypatch):

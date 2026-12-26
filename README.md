@@ -48,6 +48,7 @@ Every command works in the shell, as `retep status`, and in the interface, as `/
 | Command | What it does |
 |---|---|
 | `guide`, `guide <topic>` | Explain what Retep can do, with examples |
+| `help`, `help <command>` | List all commands, or explain one with its examples |
 | `init` | Approve the folders to look in |
 | `connect canvas`, `connect canvas off` | Connect Canvas for reading, after asking for a token, or disconnect it. `connect canvas <site>` is for a Canvas other than bCourses |
 | `assignments` | List what is not handed in on Canvas. Canvas is slow, so an answer under two minutes old is shown again. `--refresh` asks in any case |

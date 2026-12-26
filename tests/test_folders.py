@@ -129,5 +129,5 @@ def test_the_command_shows_and_sends(monkeypatch, server, places):
     assert result.exit_code == 0
     assert f"{places / 'school'}  (2 projects)" in result.output
     assert f"{places / 'work'}  (1 project)" in result.output
-    for words in (["add"], ["nope", "x"], ["add", " "], ["add", "a", "b"]):
+    for words in (["add"], ["nope", "x"], ["add", " "]):
         assert CliRunner().invoke(cli.app, ["folders", *words]).exit_code == 2
