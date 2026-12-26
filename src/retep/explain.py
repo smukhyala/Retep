@@ -39,7 +39,12 @@ def explain_input(view: StatusView) -> tuple[list[Fact], dict[str, str]]:
 
 
 def ask_input(
-    question: str, view: StatusView, stored: list[Fact], jobs: list[Job], personal: bool
+    question: str,
+    view: StatusView,
+    stored: list[Fact],
+    jobs: list[Job],
+    personal: bool,
+    notes: list[dict] | None = None,
 ) -> tuple[list[Fact], dict[str, str]]:
     """Return what a question is answered from: explain_input, projects it names, and jobs.
 
@@ -70,6 +75,13 @@ def ask_input(
         }
         job_fact = Fact(f"retep.job:{job.id}", None, "jobs", "retep.job", value, "Retep", job.created_at)
         facts.append(_redacted(job_fact))
+    for note in notes or []:
+        if note["project_id"] is None or note["project_id"] in names:
+            value = {"text": note["text"]}
+            facts.append(
+                Fact(f"retep.note:{note['id']}", note["project_id"], "memory", "retep.note", value,
+                     "the person", note["created_at"])
+            )
     return facts, names
 
 

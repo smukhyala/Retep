@@ -5,7 +5,7 @@ import os
 from dataclasses import asdict
 from pathlib import Path
 
-from retep import attemptfiles, paths
+from retep import attemptfiles, memory, paths
 from retep.agents import base
 from retep.collectors.docs import KNOWN_NAMES
 from retep.models import Attempt, Job, Project
@@ -33,9 +33,14 @@ def session_to_continue(attempts: list[Attempt], agent: str) -> str | None:
 
 
 def build_prompt(
-    job: Job, project: Project, folder: Path, attempts: list[Attempt], session: str | None
+    job: Job,
+    project: Project,
+    folder: Path,
+    attempts: list[Attempt],
+    session: str | None,
+    notes: list[dict] | None = None,
 ) -> str:
-    """Return what the next attempt is told."""
+    """Return what the next attempt is told. notes are those of jobstore.memories_for."""
     parts = []
     if session is None:
         documents = []
@@ -43,6 +48,9 @@ def build_prompt(
             if (folder / name).is_file():
                 documents.append(name)
         parts.append(base.build_prompt(job.prompt, project, documents))
+        kept = memory.told(notes or [])
+        if kept is not None:
+            parts.append(kept)
         if attempts:
             parts.extend(_earlier_work(job))
     if job.next_profile is not None:

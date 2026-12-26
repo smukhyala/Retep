@@ -10,7 +10,7 @@ from concurrent.futures import ThreadPoolExecutor
 from rich.console import Console, Group
 from rich.text import Text
 
-from retep import canvascommands, client, commands, github
+from retep import canvascommands, client, commands, docommand, github
 from retep.render import (
     DAY, add_section, ago, clean, due_rows, event_rows, first_line, grid, mail_rows, primary,
     state_name,
@@ -19,6 +19,7 @@ from retep.render import (
 GOOGLE_TIMEOUT = 60
 DUE_DAYS = 3
 MISSING_DAYS = 7
+REVIEW_DAYS = 7  # finished work older than this is no longer brought up
 MAX_ROWS = 6
 MAX_FIRST = 3
 
@@ -76,9 +77,14 @@ def pick(found: dict, now: float) -> dict:
         if message["important"]:
             mail.append(message)
     jobs = []
+    finished = []
     for job in found["jobs"]:
         if job["state"] in ("needs_approval", "interrupted"):
             jobs.append(job)
+        elif job["state"] == "succeeded" and job.get("changed_files") and not job.get("pull_request"):
+            if job["finished_at"] > now - REVIEW_DAYS * DAY:
+                finished.append(job)
+    jobs += finished
     return {
         "events": events,
         "due": due,
@@ -89,43 +95,63 @@ def pick(found: dict, now: float) -> dict:
     }
 
 
-def first_things(chosen: dict, now: float) -> list[str]:
-    """Return up to three things to do first, most pressing first."""
+def first_items(chosen: dict, now: float) -> list[dict]:
+    """Return up to three things to do first, most pressing first.
+
+    Each is {"text", "kind", "about"}: about is the event, assignment, job, pull request or
+    project it came from, by which `do` acts on it.
+    """
 
     def when(assignment: dict) -> float:
         return assignment["due_at"]
 
-    due = sorted(chosen["due"], key=when)
     things = []
+
+    def add(to: list, text: str, kind: str, about: dict) -> None:
+        to.append({"text": text, "kind": kind, "about": about})
+
     for event in chosen["events"]:
         if not event["all_day"] and now < event["start"] < now + 3600:
             minutes = max(1, round((event["start"] - now) / 60))
-            things.append(f"Get ready for {first_line(event['title'], 60)}, in {minutes} min")
-    soon = []
+            add(things, f"Get ready for {first_line(event['title'], 60)}, in {minutes} min", "event", event)
     later = []
-    for assignment in due:
+    for assignment in sorted(chosen["due"], key=when):
         text = f"{first_line(assignment['name'], 60)} for {clean(assignment['course'])}"
         if assignment["due_at"] < now:
-            later.append(f"See if you can still hand in {text}")
+            add(later, f"See if you can still hand in {text}", "assignment", assignment)
         elif assignment["due_at"] < now + DAY:
-            soon.append(f"Finish {text}, due within a day")
+            add(things, f"Finish {text}, due within a day", "assignment", assignment)
         else:
-            later.append(f"Start {text}")
-    things += soon
+            add(later, f"Start {text}", "assignment", assignment)
     for job in chosen["jobs"]:
-        things.append(f"Answer job {clean(job['id'])} in {clean(job['project_name'])}: retep jobs {clean(job['id'])}")
+        job_id = clean(job["id"])
+        verb = "Answer"
+        command = "jobs"
+        if job["state"] == "succeeded":
+            verb = "Review"
+            command = "review"
+        add(things, f"{verb} job {job_id} in {clean(job['project_name'])}: retep {command} {job_id}", "job", job)
     for pull in chosen["pulls"]:
         name = f"{clean(pull['repository'])} #{pull['number']}"
         if pull["checks"] in ("FAILURE", "ERROR"):
-            things.append(f"Fix the failing checks of {name}")
+            add(things, f"Fix the failing checks of {name}", "pull", pull)
         elif pull["review"] == "CHANGES_REQUESTED":
-            things.append(f"Answer the review of {name}")
+            add(things, f"Answer the review of {name}", "pull", pull)
         elif pull["review"] == "APPROVED":
-            things.append(f"Merge {name}, which is approved")
+            add(things, f"Merge {name}, which is approved", "merge", pull)
     things += later
     if not things and chosen["projects"]:
-        things.append(f"Go on with {clean(chosen['projects'][0]['name'])}, where you worked last")
+        project = chosen["projects"][0]
+        add(things, f"Go on with {clean(project['name'])}, where you worked last", "project", {"name": project["name"]})
     return things[:MAX_FIRST]
+
+
+def first_things(chosen: dict, now: float) -> list[str]:
+    """Return the words of first_items."""
+    texts = []
+    for item in first_items(chosen, now):
+        texts.append(item["text"])
+    return texts
 
 
 def render_today(chosen: dict, problems: dict, now: float) -> Group:
@@ -138,6 +164,7 @@ def render_today(chosen: dict, problems: dict, now: float) -> Group:
         for number, thing in enumerate(things, 1):
             rows.append((f"{number}.", thing))
         add_section(parts, "DO FIRST", grid(rows))
+        parts.append(Text("  Act on one: retep do 1", style="dim"))
     pulls = []
     for pull in chosen["pulls"]:
         name = f"{clean(pull['repository'])} #{pull['number']}"
@@ -175,6 +202,7 @@ def run_today(args: list[str], as_json: bool) -> int:
     found, problems = read()
     now = time.time()
     chosen = pick(found, now)
+    docommand.keep(first_items(chosen, now), now)
     if as_json:
         commands._print_json({**chosen, "first": first_things(chosen, now), "problems": problems})
     else:

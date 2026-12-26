@@ -2,7 +2,7 @@
 
 import logging
 from fnmatch import fnmatchcase
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 
 from retep import attemptfiles, isolation, paths
 from retep.gitio import GitError
@@ -83,6 +83,21 @@ def keep(job: Job) -> tuple[list[str], str | None]:
         reason = attemptfiles.one_line(str(problem))
         sentence = f"The worktree has changes that are not saved: {reason}"
         return job.changed_files, add_note(job.note, sentence)
+
+
+def discard(job: Job, main: Path) -> None:
+    """Save the latest changes to diff.patch, then remove the job's worktree and branch.
+
+    Raises IsolationError, and removes nothing, if the changes cannot be saved first.
+    """
+    if job.worktree.is_symlink():
+        raise IsolationError("The worktree is now a link, so Retep does not remove it.")
+    if job.worktree.is_dir():
+        try:
+            _save(job)
+        except (GitError, OSError) as error:
+            raise IsolationError(f"The latest changes could not be saved first: {error}") from error
+    isolation.remove(_workspace(job), main)
 
 
 def _save(job: Job) -> list[str]:

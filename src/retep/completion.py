@@ -34,6 +34,8 @@ SUBCOMMANDS = {
     "daemon": ["start", "stop", "restart", "run", "install", "uninstall"],
     "inbox": ["on", "off"],
     "awake": ["on", "off"],
+    "notify": ["on", "off", "test"],
+    "do": ["1", "2", "3"],
 }
 # Each option of a command, with the values it can take. None marks a value of any kind.
 OPTIONS = {
@@ -45,6 +47,9 @@ OPTIONS = {
         "--follow": [],
     },
     "ask": {"--personal": []},
+    "review": {"--diff": []},
+    "handoff": {"--to": ["codex", "claude"], "--show": []},
+    "remember": {"--everywhere": []},
     "assignments": {"--refresh": []},
     "agents": {"--force": []},
     "connect": {"--mail-only": []},
@@ -61,6 +66,7 @@ JOB_STATES = {
     "stop": ["queued", "running", "needs_approval", "interrupted"],
     "resume": ["succeeded", "failed", "cancelled", "needs_approval", "interrupted"],
     "approve": ["needs_approval"],
+    "review": ["succeeded", "failed", "cancelled", "needs_approval", "interrupted"],
 }
 NAMED_PROJECT = ("relink", "allow", "disallow")
 TAKES_FOLDER = {"folders": ("add", "skip", "remove"), "projects": ("add",)}
@@ -96,7 +102,7 @@ class RetepCompleter(Completer):
             yield from _matching(typed, values)
         elif not before:
             yield from _matching(typed, SUBCOMMANDS.get(command, []))
-            if command in ("run", "github"):
+            if command in ("run", "github", "handoff", "remember"):
                 yield from self._projects(typed)
             if command in JOB_STATES:
                 yield from self._jobs(typed, JOB_STATES[command])

@@ -133,6 +133,7 @@ class Job:
     next_message: str | None = None
     next_agent: str | None = None
     next_profile: str | None = None
+    pull_request: str | None = None  # the address of the one made of its work
 
 
 @dataclass

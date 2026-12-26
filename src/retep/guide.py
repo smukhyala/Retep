@@ -30,6 +30,7 @@ TOPICS: dict[str, Topic] = {
                 "/ask What should I finish before Friday? --personal",
                 "This once, your calendar, assignments, mail subjects, course files and note titles go along too.",
             ),
+            ("/do 1", "Act on the first thing in that list: opens it, or suggests a job and asks first."),
         ],
         ["Without --personal, nothing from your accounts or courses is sent to Codex."],
     ),
@@ -47,6 +48,11 @@ TOPICS: dict[str, Topic] = {
             ("/github", "Open pull requests, and what was last worked on, for each project on GitHub."),
             ("/github PuzzleEngine", "One project: its pull requests, failing checks and latest commits."),
             ("/agents", "Every agent at work: Retep's jobs, and Claude and Codex sessions you opened."),
+            (
+                "/handoff PuzzleEngine",
+                "Go on with your last Claude session there in Codex, or the other way. Asks first.",
+            ),
+            ("/handoff PuzzleEngine --show", "Only read what the other agent would be told."),
             ("/agents stop bfbb1a92", "End a Claude or Codex session. Shows which one, and asks first."),
             (
                 "/skydive Export my invoices as PDFs",
@@ -73,8 +79,12 @@ TOPICS: dict[str, Topic] = {
                 "/run PuzzleEngine Fix the slow page --agent claude",
                 "Use Claude Code. Without this, jobs use Codex.",
             ),
+            ("/remember PuzzleEngine We chose SQLite, so add no other database", "Tell every agent from now on."),
+            ("/remember --everywhere Use explicit loops", "The same for all projects."),
+            ("/remember", "All your notes, with numbers."),
+            ("/forget 3", "Remove a note."),
         ],
-        ["A task needs no quotation marks. Options go before or after it."],
+        ["Notes from /remember go to every new job, whichever agent does it.", "A task needs no quotation marks. Options go before or after it."],
     ),
     "track": Topic(
         "FOLLOW YOUR JOBS",
@@ -82,6 +92,8 @@ TOPICS: dict[str, Topic] = {
         [
             ("/jobs", "All jobs, newest first."),
             ("/jobs e8a40d", "One job's report, branch and next step."),
+            ("/review e8a40d", "See what changed, run the tests, then open a pull request, ask for a fix or drop it."),
+            ("/notify on", "A notification when a job ends or an agent needs you. Off until you turn it on."),
             ("/logs e8a40d --follow", "Watch it live. Ctrl-C ends only the watching."),
             ("/resume e8a40d Show me the smallest fix", "Ask a follow-up, or continue a stopped job."),
             ("/resume e8a40d --agent claude", "Hand it over to Claude."),

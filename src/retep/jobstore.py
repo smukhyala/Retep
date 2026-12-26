@@ -10,7 +10,7 @@ from contextlib import contextmanager
 from dataclasses import asdict, fields
 from pathlib import Path
 
-from retep import schema
+from retep import memory, schema
 from retep.models import STATES, Attempt, Job, JobRequest, Project, Report
 
 MACHINE = "local"
@@ -320,6 +320,41 @@ class JobStore:
                 raise ValueError(f"Job {job_id} has no attempt {number}.")
             return Attempt(**dict(row))
 
+    def remember(self, project_id: str | None, text: str, now: float) -> dict:
+        """Keep a note for one project, or with None for all, and return it."""
+        with self._writing():
+            made = self._connection.execute(
+                "INSERT INTO memories (project_id, text, created_at) VALUES (?, ?, ?)",
+                (project_id, text, now),
+            )
+            return {"id": made.lastrowid, "project_id": project_id, "text": text, "created_at": now}
+
+    def memories(self) -> list[dict]:
+        """Return every note, oldest first."""
+        with self._lock:
+            rows = self._connection.execute("SELECT * FROM memories ORDER BY id").fetchall()
+        result = []
+        for row in rows:
+            result.append(dict(row))
+        return result
+
+    def memories_for(self, project_id: str) -> list[dict]:
+        """Return the notes for a project and those for all of them, oldest first."""
+        result = []
+        for note in self.memories():
+            if note["project_id"] in (None, project_id):
+                result.append(note)
+        return result
+
+    def forget(self, note_id: int) -> dict:
+        """Delete a note and return what it was."""
+        with self._writing():
+            row = self._connection.execute("SELECT * FROM memories WHERE id = ?", (note_id,)).fetchone()
+            if row is None:
+                raise ValueError(f"There is no note {note_id}.")
+            self._connection.execute("DELETE FROM memories WHERE id = ?", (note_id,))
+            return dict(row)
+
     @contextmanager
     def _writing(self) -> Iterator[None]:
         """Run a block as one transaction that no other connection can write during."""
@@ -370,11 +405,12 @@ class JobStore:
 def move_jobs(connection: sqlite3.Connection, from_project: str, to_project: str) -> None:
     """Give one project's jobs to another, as two records of one project become one.
 
-    The permission to run agents does not move. The caller holds the transaction.
+    Its notes go along. The permission to run agents does not. The caller holds the transaction.
     """
     connection.execute(
         "UPDATE jobs SET project_id = ? WHERE project_id = ?", (to_project, from_project)
     )
+    memory.move(connection, from_project, to_project)
     drop_permission(connection, from_project)
 
 

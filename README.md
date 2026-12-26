@@ -56,6 +56,7 @@ Every command works in the shell, as `retep status`, and in the interface, as `/
 | `today` | The day on one screen, and up to three things to do first, chosen by rules without a model |
 | `ask <question>` | Codex answers from facts about projects and jobs, and says which. Only with `--personal` do calendar, assignments, mail subjects, course file names and note titles go along, for that one question |
 | `connect school <folder>`, `connect school off` | Choose a folder with a folder per term in it, such as `Fall2026`. Nothing else in it is looked at |
+| `do <number>` | Act on one of the things `today` put first. It opens it, or suggests a job and asks before starting it |
 | `school` | List courses by term, and the documents changed last. Only names and dates are read |
 | `connect granola`, `connect granola off` | Connect Granola for reading, with a personal API key, which needs its Business plan |
 | `notes`, `notes <id>` | List the meeting notes of the last 30 days, or open one. Its text is not stored |
@@ -81,12 +82,17 @@ Every command works in the shell, as `retep status`, and in the interface, as `/
 | `projects disallow <name>` | Refuse new jobs there |
 | `run <project> <task>` | Start a job. Options: `--profile read`, `edit` (the default) or `edit+network`, `--from REF`, `--agent codex` (the default) or `claude`, `--follow`. With `--follow` it exits with 1 unless the job succeeds |
 | `jobs`, `jobs <id>` | List jobs, newest first, or show one with its report, branch, changed files and next step |
+| `review <id>` | Show what a job changed, then run the tests, open a pull request, ask for a fix or discard the work. Each asks first. `--diff` prints the changes at once |
+| `handoff <project or id>` | Go on with a Claude session in Codex, or the other way, in the same folder. `--show` prints what the other agent would be told, `--to` chooses it |
+| `remember <project> <note>`, `remember` | Keep a note that every new agent job there gets, or list the notes. `--everywhere` is for all projects |
+| `forget <number>` | Remove a note |
 | `logs <id>` | Show a job's events. `--follow` keeps watching, and Ctrl-C ends only the watching. `--raw` shows all output of the setup command and the agent |
 | `stop <id>` | Stop a job, or drop an interrupted one. Its work is kept |
 | `resume <id> [message]` | Give a job another attempt. `--agent A` hands it to another agent |
 | `approve <id>` | Show what a job asks for, then approve or refuse it. Needs a terminal |
 | `inbox` | Say whether jobs are taken from iCloud Drive, from which folder, and any problem |
 | `inbox on [folder]`, `inbox off` | Turn that on, after asking, or off. Files stay |
+| `notify`, `notify on`, `notify off` | Notifications on this Mac when a job ends, an agent needs you or a plan runs low. `notify test` shows one |
 | `awake`, `awake on`, `awake off` | Show or change whether the Mac is kept awake |
 | `doctor` | Check the installation, changing nothing |
 | `daemon` | Say whether the background service runs |

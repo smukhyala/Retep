@@ -106,6 +106,17 @@ def discard_unused(project: Project, job_id: str) -> None:
         raise IsolationError(f"An unfinished copy could not be removed: {error}") from error
 
 
+def remove(workspace: Workspace, main: Path) -> None:
+    """Remove a job's worktree and its branch, or raise IsolationError if either stays."""
+    ref = f"refs/heads/{workspace.branch}"
+    try:
+        _discard(workspace.common_dir, main, workspace.path, workspace.branch)
+        if workspace.path.exists() or run_git(main, ["for-each-ref", ref]):
+            raise IsolationError("The worktree or its branch could not be removed.")
+    except (GitError, OSError) as error:
+        raise IsolationError(f"The work could not be removed: {error}") from error
+
+
 def tracked_files(workspace: Workspace) -> list[str]:
     """Return the names of the files that came with the copy."""
     names = []
