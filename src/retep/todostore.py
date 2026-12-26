@@ -1,0 +1,116 @@
+"""The to-do list in the database, and which mails and notes were looked through for it."""
+
+import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
+from pathlib import Path
+
+from retep import schema, todo
+
+STATES = ("open", "done", "deleted")
+CHANGEABLE = ("title", "category", "due", "is_new", "project", "job_id")
+
+
+class TodoStore:
+    """Every query about to-dos. Safe to share between threads.
+
+    A to-do is {"id", "title", "category", "due", "state", "source", "source_key", "about",
+    "is_new", "project", "can_research", "job_id", "created_at", "finished_at"}. source is
+    "you", "paste", "mail", "granola" or "canvas", and about says which one, for the person.
+    """
+
+    def __init__(self, path: Path):
+        self._lock = threading.RLock()
+        self._connection = schema.connect(path)
+
+    def close(self) -> None:
+        """Close the database."""
+        with self._lock:
+            self._connection.close()
+
+    def items(self, state: str | None = "open") -> list[dict]:
+        """Return the to-dos in a state, or with None all but the deleted ones."""
+        with self._lock:
+            if state is None:
+                rows = self._connection.execute("SELECT * FROM todos WHERE state != 'deleted' ORDER BY id")
+            else:
+                rows = self._connection.execute("SELECT * FROM todos WHERE state = ? ORDER BY id", (state,))
+            found = []
+            for row in rows.fetchall():
+                found.append(dict(row))
+            return found
+
+    def add(
+        self, title: str, category: str, now: float, due: float | None = None, source: str = "you",
+        source_key: str | None = None, about: str = "", project: str | None = None,
+        can_research: bool = False,
+    ) -> dict | None:
+        """Add one, or return None if it is known.
+
+        What the person typed is known only while it is open. What was found elsewhere is also
+        known when it was done or deleted, so it does not come back.
+        """
+        with self._writing():
+            for row in self._connection.execute("SELECT * FROM todos").fetchall():
+                same = todo.key_of(row["title"]) == todo.key_of(title)
+                if source_key is not None and source == "canvas":
+                    same = row["source_key"] == source_key
+                if same and (row["state"] == "open" or source not in ("you", "paste")):
+                    return None
+            made = self._connection.execute(
+                "INSERT INTO todos (title, category, due, state, source, source_key, about, is_new,"
+                " project, can_research, created_at) VALUES (?, ?, ?, 'open', ?, ?, ?, ?, ?, ?, ?)",
+                (title, category, due, source, source_key, about, int(source not in ("you", "paste")),
+                 project, int(can_research), now),
+            )
+            return self._one(made.lastrowid)
+
+    def change(self, todo_id: int, **values) -> dict:
+        """Change fields of a to-do and return it."""
+        with self._writing():
+            for name, value in values.items():
+                if name not in CHANGEABLE:
+                    raise ValueError(f"{name} cannot be changed.")
+                self._connection.execute(f"UPDATE todos SET {name} = ? WHERE id = ?", (value, todo_id))
+            return self._one(todo_id)
+
+    def move(self, todo_id: int, state: str, now: float) -> dict:
+        """Finish, delete or reopen a to-do and return it."""
+        if state not in STATES:
+            raise ValueError(f"{state} is not a state.")
+        with self._writing():
+            self._connection.execute(
+                "UPDATE todos SET state = ?, finished_at = ?, is_new = 0 WHERE id = ?",
+                (state, None if state == "open" else now, todo_id),
+            )
+            return self._one(todo_id)
+
+    def seen(self) -> None:
+        """Take the mark "new" off every to-do."""
+        with self._writing():
+            self._connection.execute("UPDATE todos SET is_new = 0")
+
+    def looked_through(self, key: str) -> bool:
+        """Say whether a mail or note was looked through before."""
+        with self._lock:
+            row = self._connection.execute("SELECT 1 FROM harvested WHERE source_key = ?", (key,)).fetchone()
+            return row is not None
+
+    def note_looked_through(self, keys: list[str], now: float) -> None:
+        """Remember that these mails or notes need no second look."""
+        with self._writing():
+            for key in keys:
+                self._connection.execute("INSERT OR IGNORE INTO harvested VALUES (?, ?)", (key, now))
+
+    def _one(self, todo_id: int) -> dict:
+        row = self._connection.execute("SELECT * FROM todos WHERE id = ?", (todo_id,)).fetchone()
+        if row is None:
+            raise ValueError(f"There is no item {todo_id}.")
+        return dict(row)
+
+    @contextmanager
+    def _writing(self) -> Iterator[None]:
+        with self._lock:
+            self._connection.execute("BEGIN IMMEDIATE")
+            with self._connection:
+                yield

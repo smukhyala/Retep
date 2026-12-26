@@ -31,6 +31,10 @@ class Reasoner(ABC):
         """Answer a question from the facts alone, as explain does."""
         raise ReasonerError(f"{self.name} cannot answer questions.")
 
+    def extract(self, prompt: str, schema: dict) -> dict:
+        """Return an answer of the schema's form to a prompt that holds all there is to know."""
+        raise ReasonerError(f"{self.name} cannot make to-do lists.")
+
     def stop(self) -> None:
         """End any work in progress, because Retep is stopping."""
 

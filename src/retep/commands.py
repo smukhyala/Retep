@@ -35,6 +35,7 @@ from retep import (
     render,
     review,
     skydive,
+    todocommands,
     usage,
 )
 
@@ -604,6 +605,21 @@ COMMANDS: dict[str, Command] = {
         _run_ask,
     ),
     "do": Command("do", "Act on one of the things that today put first: do <number>.", _run_do),
+    "work": Command(
+        "work",
+        "Say what you need to do, and it is sorted into your to-do list: work <in your own words>.",
+        todocommands.run_work,
+    ),
+    "todo": Command(
+        "todo",
+        "Your to-do list. Also: all, complete <item>, assign date <item> <date>, delete, move, run, week, auto.",
+        todocommands.run_todo,
+    ),
+    "harvest": Command(
+        "harvest",
+        "Find to-dos in notes you copied. Also: harvest mail <id>, harvest note <id>.",
+        todocommands.run_harvest,
+    ),
     "remember": Command(
         "remember",
         "Keep a note that every new agent job gets: remember <project> <note>. Option: --everywhere.",
@@ -653,13 +669,13 @@ COMMANDS: dict[str, Command] = {
     ),
     "skydive": Command(
         "skydive",
-        "Open the Skydive app, with a task to paste: skydive <task>.",
+        "Open the Skydive app, with a task to paste: skydive <task>. For later: --later, then skydive next.",
         skydive.run_skydive,
         needs_daemon=False,
     ),
     "run": Command(
         "run",
-        "Start a job: run <project> <task>. Options: --profile, --from, --agent, --follow.",
+        "Start a job: run <project> <task>. Options: --profile, --from, --agent, --follow, --async.",
         jobcommands.run_run,
     ),
     "jobs": Command("jobs", "List jobs, or show one: jobs <id>.", jobcommands.run_jobs),

@@ -11,11 +11,11 @@ from retep import commands
 # These end in the person's own words, in which an apostrophe is no quotation mark. With
 # each go its options, and whether they take a value.
 FREE_TEXT = {
-    "run": {"--profile": True, "--from": True, "--agent": True, "--follow": False, "--json": False},
+    "run": {"--profile": True, "--from": True, "--agent": True, "--follow": False, "--async": False, "--json": False},
     "resume": {"--agent": True, "--json": False},
     "remember": {"--everywhere": False, "--json": False},
 }
-WHOLE_TEXT = {"ask": {"--personal": False, "--json": False}, "skydive": {"--json": False}}
+WHOLE_TEXT = {"ask": {"--personal": False, "--json": False}, "skydive": {"--later": False, "--json": False}, "work": {"--json": False}}
 # With this, a note names no project, so all of it is one text.
 EVERYWHERE = re.compile(r"/?remember\s+(?:.*\s)?--everywhere(?:\s|$)", re.DOTALL)
 # An option's value at the end of a text: a plain word, or one quoted as a whole.

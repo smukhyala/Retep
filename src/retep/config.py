@@ -33,6 +33,10 @@ class Config:
     google: list[str] = field(default_factory=list)  # addresses; the sign-ins are in the Keychain
     granola: bool = False  # whether it is connected; its key is in the Keychain
     school: Path | None = None  # the folder that holds a folder per term
+    todo_mail: bool = False  # whether the text of Primary mail goes to the reasoner for to-dos
+    todo_granola: bool = False  # the same for meeting notes
+    todo_jobs: bool = False  # whether read-only jobs may start for to-dos the person typed
+    todo_block: list[str] = field(default_factory=list)  # senders whose mail is never sent
 
 
 def suggested() -> Config:
@@ -65,6 +69,10 @@ def load() -> Config | None:
         config.granola = _to_switch(data, "granola", config.granola)
         config.school = _to_folder(data, "school")
         config.notify = _to_switch(data, "notify", config.notify)
+        config.todo_mail = _to_switch(data, "todo_mail", config.todo_mail)
+        config.todo_granola = _to_switch(data, "todo_granola", config.todo_granola)
+        config.todo_jobs = _to_switch(data, "todo_jobs", config.todo_jobs)
+        config.todo_block = _to_names(data, "todo_block")
         config.keep_awake = _to_switch(data, "keep_awake", config.keep_awake)
     except FileNotFoundError:
         return None
@@ -87,6 +95,10 @@ def save(config: Config) -> None:
         "notify": config.notify,
         "google": config.google,
         "granola": config.granola,
+        "todo_mail": config.todo_mail,
+        "todo_granola": config.todo_granola,
+        "todo_jobs": config.todo_jobs,
+        "todo_block": config.todo_block,
     }
     # TOML has no null.
     if config.inbox is not None:

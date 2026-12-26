@@ -10,7 +10,7 @@ from concurrent.futures import ThreadPoolExecutor
 from rich.console import Console, Group
 from rich.text import Text
 
-from retep import canvascommands, client, commands, docommand, github
+from retep import canvascommands, client, commands, docommand, github, todocommands
 from retep.render import (
     DAY, add_section, ago, clean, due_rows, event_rows, first_line, grid, mail_rows, primary,
     state_name,
@@ -34,6 +34,7 @@ def read() -> tuple[dict, dict]:
         "google": lambda: client.Client().post("/google/refresh", timeout=GOOGLE_TIMEOUT),
         "canvas": canvascommands.fresh_assignments,
         "github": github.my_pulls,
+        "todos": lambda: client.Client().get("/todos")["items"],
     }
     waiting = {}
     found = {"jobs": jobs}
@@ -85,8 +86,14 @@ def pick(found: dict, now: float) -> dict:
             if job["finished_at"] > now - REVIEW_DAYS * DAY:
                 finished.append(job)
     jobs += finished
+    todos = []
+    for item in found.get("todos", []):
+        # Canvas has its own list here.
+        if item["source"] != "canvas" and item["due"] is not None and item["due"] < now + DUE_DAYS * DAY:
+            todos.append(item)
     return {
         "events": events,
+        "todos": sorted(todos, key=todocommands.order),
         "due": due,
         "mail": mail,
         "jobs": jobs,
@@ -123,6 +130,10 @@ def first_items(chosen: dict, now: float) -> list[dict]:
             add(things, f"Finish {text}, due within a day", "assignment", assignment)
         else:
             add(later, f"Start {text}", "assignment", assignment)
+    for item in chosen["todos"]:
+        words = todocommands.due_words(item["due"], now)
+        text = f"{first_line(item['title'], 70)} ({words})"
+        add(things if item["due"] < now + DAY else later, text, "todo", item)
     for job in chosen["jobs"]:
         job_id = clean(job["id"])
         verb = "Answer"
@@ -177,6 +188,7 @@ def render_today(chosen: dict, problems: dict, now: float) -> Group:
         projects.append((clean(project["name"]), "last activity " + ago(project["last_active"], now)))
     sections = (
         ("NEXT 24 HOURS", event_rows(chosen["events"], now, with_day=True), "calendar"),
+        ("TO DO", todocommands.rows_of(chosen["todos"], now), "todo all"),
         ("DUE SOON", due_rows(chosen["due"], now), "assignments"),
         ("IMPORTANT MAIL", mail_rows(chosen["mail"], now), "mail"),
         ("JOBS THAT NEED YOU", jobs, "jobs"),

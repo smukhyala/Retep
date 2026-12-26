@@ -79,7 +79,7 @@ def test_today_puts_what_presses_most_first():
 def test_today_shows_the_rest_when_a_source_fails(monkeypatch, capsys):
     class Daemon:
         def get(self, path):
-            return {"jobs": {"jobs": []}, "status": {"active": [], "refreshed_at": None}}[path.strip("/")]
+            return {"jobs": {"jobs": []}, "todos": {"items": []}, "status": {"active": [], "refreshed_at": None}}[path.strip("/")]
 
         def post(self, path, body=None, timeout=0):
             raise client.NoAnswer("It did not answer.")

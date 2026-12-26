@@ -36,6 +36,9 @@ SUBCOMMANDS = {
     "awake": ["on", "off"],
     "notify": ["on", "off", "test"],
     "do": ["1", "2", "3"],
+    "todo": ["all", "complete", "assign", "delete", "move", "run", "done", "week", "read", "reopen", "auto", "block", "unblock"],
+    "harvest": ["mail", "note"],
+    "skydive": ["next"],
 }
 # Each option of a command, with the values it can take. None marks a value of any kind.
 OPTIONS = {
@@ -45,7 +48,9 @@ OPTIONS = {
         "--agent": ["codex", "claude"],
         "--from": None,
         "--follow": [],
+        "--async": [],
     },
+    "skydive": {"--later": []},
     "ask": {"--personal": []},
     "review": {"--diff": []},
     "handoff": {"--to": ["codex", "claude"], "--show": []},

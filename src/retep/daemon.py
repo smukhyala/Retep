@@ -19,7 +19,7 @@ Routes, all JSON. This is the contract between daemon, client and commands:
 
 The routes for jobs are listed in jobroutes, those for phone access in phoneroutes, and
 those for the folders Retep looks in in folders, those for Canvas in canvasroutes,
-those for Google in googleroutes, those for finished work, notes and notifications in
+those for Google in googleroutes, those for to-dos in todoroutes, those for finished work, notes and notifications in
 workroutes, and those for Granola and school in connectroutes.
 
 A request that cannot be done answers 400 with {"detail": "<one line to show>"}.
@@ -53,6 +53,7 @@ from retep.config import Config
 from retep.explain import ask_input, explain_input
 from retep.connectroutes import add_connect_routes
 from retep.googleroutes import add_google_routes
+from retep.harvester import Harvester
 from retep.inbox import Inbox
 from retep.jobroutes import add_routes
 from retep.jobstore import JobStore
@@ -64,6 +65,8 @@ from retep.redact import redact
 from retep.refresher import Refresher, refresh_loop
 from retep.runner import Runner
 from retep.store import Store
+from retep.todoroutes import add_todo_routes
+from retep.todostore import TodoStore
 from retep.workroutes import add_notify_routes, add_work_routes
 
 REASONER = "codex"
@@ -110,6 +113,7 @@ def create_app(
     inbox: Inbox | None = None,
     awake: KeepAwake | None = None,
     notifier: Notifier | None = None,
+    harvester: Harvester | None = None,
 ) -> FastAPI:
     """Build the application around an open store.
 
@@ -273,6 +277,8 @@ def create_app(
         add_work_routes(app, runner, jobs, store)
     if notifier is not None:
         add_notify_routes(app, notifier, config)
+    if harvester is not None:
+        add_todo_routes(app, harvester, config)
     if inbox is not None and awake is not None:
         add_phone_routes(app, inbox, awake, config)
 
@@ -330,17 +336,24 @@ def _serve_with_phone(
     """Serve requests while phone jobs are taken and the Mac is kept awake, if turned on."""
     inbox = Inbox(runner, jobs, store, config, FolderChannel)
     awake = KeepAwake(jobs, config, is_on_power, start_caffeinate)
+    todos = TodoStore(paths.db_path())
+    harvester = Harvester(todos, store, config, runner, jobs, REASONER)
     try:
         inbox.start()
         awake.start()
-        app = create_app(store, config, runner, jobs, inbox, awake, notifier)
+        harvester.start()
+        app = create_app(store, config, runner, jobs, inbox, awake, notifier, harvester)
         _make_server(app).run(sockets=[listener])
     finally:
         # The helper goes first: closing the inbox can take seconds.
         try:
             awake.close()
         finally:
-            inbox.close()
+            try:
+                harvester.close()
+                todos.close()
+            finally:
+                inbox.close()
 
 
 def bind_socket(path: Path) -> socket.socket:

@@ -34,6 +34,30 @@ TOPICS: dict[str, Topic] = {
         ],
         ["Without --personal, nothing from your accounts or courses is sent to Codex."],
     ),
+    "todo": Topic(
+        "YOUR TO-DO LIST",
+        "Say what you need to do, and Retep sorts it. Canvas work adds itself, and leaves when you hand it in.",
+        [
+            ("/work email Sam the plots by Friday, finish hw5, fix the login page", "Codex splits, sorts and dates it."),
+            ("/todo", "What is due this week, and what is new."),
+            ("/todo all", "Everything, by category."),
+            ("/todo complete hw5", "Done. A part of the name or its number will do."),
+            ("/todo assign date login page Jan 3", "Also: today, friday, 2027-01-03, or none."),
+            ("/todo move login page Projects", "Another category."),
+            ("/todo delete 4", "Off the list. What came from mail does not come back."),
+            ("/todo run 3", "Suggest an agent job for an item of a project. Asks first."),
+            ("/todo week", "What you finished, what slipped, and what has been lying around."),
+            ("/harvest", "Find to-dos in notes you copied, such as from Granola. Shows them and asks first."),
+            ("/harvest mail 7b02de", "The same for one mail in /mail. With note, for one in /notes."),
+            ("/todo auto mail on", "From now on, look through new unread Primary mail by itself."),
+            ("/todo block newsletter@example.com", "Never send this sender's mail."),
+            ("/todo auto jobs on", "Let read-only jobs start by themselves for items you typed. At most 3 a day."),
+        ],
+        [
+            "With auto mail on, the text of Primary mail goes to Codex (OpenAI). Newsletters and sign-in codes do not.",
+            "What came from a mail or note never starts an agent by itself, because somebody else wrote it.",
+        ],
+    ),
     "status": Topic(
         "SEE WHERE THINGS STAND",
         "Retep looks at your folders itself, so there is nothing to keep up to date.",
@@ -58,6 +82,7 @@ TOPICS: dict[str, Topic] = {
                 "/skydive Export my invoices as PDFs",
                 "Open Skydive with the task copied, to paste. It works on your real desktop: watch it.",
             ),
+            ("/skydive Export my invoices as PDFs --later", "Keep it for when you are at your Mac. Then: /skydive next"),
             ("/usage", "What is left of your Codex and Claude plans, on which accounts, and which to use first."),
         ],
         [],
@@ -78,6 +103,10 @@ TOPICS: dict[str, Topic] = {
             (
                 "/run PuzzleEngine Fix the slow page --agent claude",
                 "Use Claude Code. Without this, jobs use Codex.",
+            ),
+            (
+                "/run PuzzleEngine Write tests for the parser --async",
+                "You are leaving: the agent decides small things itself and lists them. Keep the lid open.",
             ),
             ("/remember PuzzleEngine We chose SQLite, so add no other database", "Tell every agent from now on."),
             ("/remember --everywhere Use explicit loops", "The same for all projects."),
@@ -143,7 +172,7 @@ TOPICS: dict[str, Topic] = {
             ("/notes", "Your notes of the last 30 days. /notes and an ID opens the summary."),
         ],
         [
-            "Tokens and sign-ins stay in your Mac's Keychain. What is read goes to no model, except with /ask --personal.",
+            "Tokens and sign-ins stay in your Mac's Keychain. What is read goes to no model, except with /ask --personal, /harvest and /todo auto.",
             "Canvas cannot see work handed in elsewhere, such as on Gradescope. Retep marks it.",
             "To drop such an item from the list, tick it off in the to-do list on your Canvas dashboard.",
             "Berkeley may not allow connecting a school account. Google then says so, and nothing changes.",
@@ -168,7 +197,7 @@ TOPICS: dict[str, Topic] = {
         "Everything also works in the shell: retep status, retep jobs. There, quote the task.",
         [
             ("/", "See the commands while you type. Tab completes."),
-            ("/guide folders", "One part of this guide: " + "today, status, jobs, track, folders, connect, phone."),
+            ("/guide folders", "One part of this guide: " + "today, todo, status, jobs, track, folders, connect, phone."),
             ("/home", "Clear the screen and show the overview."),
             ("/banner ~/Pictures/me.png", "Your own picture at the top. Only a small copy is kept, on this Mac."),
             ("/banner off", "The turtle again."),

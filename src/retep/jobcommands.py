@@ -33,6 +33,12 @@ SUBMIT_TIMEOUT = 1200
 # How much of an agent's own words the approval shows. More could hide what is asked for.
 REQUEST_LENGTH = 500
 
+# Added to a task with --async.
+AWAY = (
+    "\n\nThe person is away and cannot answer. Where something small is unclear, choose the simplest"
+    " option that is easy to undo, go on, and list those choices in your report."
+    " Do not go beyond the task or your permissions."
+)
 
 def run_allow(args: list[str], as_json: bool) -> int:
     """projects allow <name> [--setup CMD | --no-setup]: ask, then let agents run there."""
@@ -115,13 +121,16 @@ def run_run(args: list[str], as_json: bool) -> int:
 
     With --follow, the exit code is 0 only if the job succeeds or Ctrl-C ends the watching.
     """
-    usage = "run <project> <task> [--profile P] [--from REF] [--agent A] [--follow] [--json]"
-    words, options = _parse(args, ["--profile", "--from", "--agent"], ["--follow"], usage)
+    usage = "run <project> <task> [--profile P] [--from REF] [--agent A] [--follow | --async] [--json]"
+    words, options = _parse(args, ["--profile", "--from", "--agent"], ["--follow", "--async"], usage)
     if len(words) < 2:
         raise _usage(usage)
     task = " ".join(words[1:])
-    if not task.strip():
+    away = "--async" in options
+    if not task.strip() or (away and "--follow" in options):
         raise _usage(usage)
+    if away:
+        task += AWAY
     body = {
         "project": words[0],
         "prompt": task,
@@ -157,7 +166,19 @@ def run_run(args: list[str], as_json: bool) -> int:
         return 0 if state in (None, "succeeded") else 1
     if not as_json:
         print(f"Watch it: retep logs {render.clean(job['id'])} --follow")
+        if away:
+            _say_away(daemon_client)
     return 0
+
+
+def _say_away(daemon_client) -> None:
+    """Say what could keep a job from going on while the person is away."""
+    print("It was told that you are away, so it decides small things itself and lists them.")
+    if not daemon_client.get("/notify")["on"]:
+        print("To hear when it ends: retep notify on")
+    if not daemon_client.get("/awake")["on"]:
+        print("A sleeping Mac stops it. To stay awake for jobs: retep awake on")
+    print("Leave the lid open and the Mac on power.")
 
 
 def _new_submission() -> str:

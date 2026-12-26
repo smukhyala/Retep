@@ -1,0 +1,172 @@
+"""The daemon's routes for the to-do list, all JSON.
+
+    GET  /todos?done=        Todos. With done=1, finished ones too
+    POST /todos/work         body {"text"}: what the person has to do, in their words; Added
+    POST /todos/harvest      body {"text", "about"}: a paste, a mail or a note the person chose; Added
+    POST /todos/read         looks through new mail and notes now; Added
+    POST /todos/seen         {"ok": true}: nothing is new any more
+    POST /todos/later        body {"text"}: a task to do in Skydive later; {"item": Todo}
+    POST /todos/{id}/change  body {"category"?, "due"?, "no_due"?, "title"?, "job_id"?}; {"item": Todo}
+    POST /todos/{id}/move    body {"state": "open" | "done" | "deleted"}; {"item": Todo}
+    GET  /todos/settings     {"mail", "granola", "jobs": bool, "block": [str], "error": str | null}
+    POST /todos/settings     body {"name", "on"} or {"block" or "unblock": str}; the same
+
+    Todos  {"items": [Todo], "error": str | null}, and Todo is a row of todostore
+    Added  {"added": [Todo]}
+"""
+
+import time
+
+from fastapi import FastAPI
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, Field
+
+from retep import liveconfig, todo
+from retep.config import Config
+from retep.harvester import Harvester
+from retep.reasoner.base import ReasonerError
+
+SWITCHES = {"mail": "todo_mail", "granola": "todo_granola", "jobs": "todo_jobs"}
+
+
+class TextRequest(BaseModel):
+    text: str = Field(min_length=1, max_length=60_000)
+
+
+class HarvestRequest(BaseModel):
+    text: str | None = Field(default=None, max_length=60_000)
+    about: str = ""
+
+
+class ChangeRequest(BaseModel):
+    title: str | None = None
+    category: str | None = None
+    due: float | None = None
+    no_due: bool = False
+    job_id: str | None = None
+
+
+class MoveRequest(BaseModel):
+    state: str
+
+
+class SettingsRequest(BaseModel):
+    name: str | None = None
+    on: bool = False
+    block: str | None = None
+    unblock: str | None = None
+
+
+def add_todo_routes(app: FastAPI, harvester: Harvester, config: Config) -> None:
+    """Add every route above to the daemon's application."""
+    todos = harvester.todos
+
+    def answer(work) -> object:
+        try:
+            return work()
+        except (ReasonerError, ValueError, TypeError, OSError) as error:
+            return JSONResponse(status_code=400, content={"detail": " ".join(str(error).split())[:300]})
+
+    def settings() -> dict:
+        state = {"block": config.todo_block, "error": harvester.error}
+        for name, field in SWITCHES.items():
+            state[name] = getattr(config, field)
+        return state
+
+    @app.get("/todos")
+    def list_todos(done: bool = False) -> dict:
+        harvester.follow_canvas(time.time())
+        return {"items": todos.items(None if done else "open"), "error": harvester.error}
+
+    @app.post("/todos/work")
+    def add_work(body: TextRequest):
+        text = {"id": "typed", "kind": "you", "about": "", "text": body.text}
+        return answer(lambda: {"added": harvester.harvest([text], time.time())})
+
+    @app.post("/todos/harvest")
+    def harvest(body: HarvestRequest):
+        def work() -> dict:
+            if not (body.text or "").strip():
+                raise ValueError("There is no text to look through.")
+            added = []
+            # Long notes go in parts, so nothing is left out unseen.
+            for start in range(0, len(body.text), todo.MAX_TEXT):
+                part = body.text[start : start + todo.MAX_TEXT]
+                added += harvester.harvest([{"id": "paste", "kind": "paste", "about": body.about, "text": part}], time.time())
+            return {"added": added}
+
+        return answer(work)
+
+    @app.post("/todos/read")
+    def read_now():
+        def work() -> dict:
+            added = harvester.read_new(time.time())
+            if harvester.error is not None and not added:
+                raise ValueError(harvester.error)
+            return {"added": added}
+
+        return answer(work)
+
+    @app.post("/todos/seen")
+    def seen() -> dict:
+        todos.seen()
+        return {"ok": True}
+
+    @app.post("/todos/later")
+    def later(body: TextRequest):
+        def work() -> dict:
+            title = todo.tidy_title(body.text)
+            item = todos.add(title, todo.CATEGORIES[-1], time.time())
+            if item is None:
+                raise ValueError("That is on the list already.")
+            return {"item": item}
+
+        return answer(work)
+
+    @app.get("/todos/settings")
+    def get_settings() -> dict:
+        return settings()
+
+    @app.post("/todos/settings")
+    def change_settings(body: SettingsRequest):
+        def apply(latest: Config) -> None:
+            blocked = list(latest.todo_block)
+            if body.name is not None:
+                setattr(latest, SWITCHES[body.name], body.on)
+            if body.block and body.block not in blocked:
+                blocked.append(body.block)
+            if body.unblock in blocked:
+                blocked.remove(body.unblock)
+            latest.todo_block = blocked
+
+        def work() -> dict:
+            if body.name is not None and body.name not in SWITCHES:
+                raise ValueError("Choose one of: " + ", ".join(SWITCHES))
+            liveconfig.change(config, apply)
+            return settings()
+
+        return answer(work)
+
+    @app.post("/todos/{todo_id}/change")
+    def change(todo_id: int, body: ChangeRequest):
+        def work() -> dict:
+            values = {}
+            if body.category is not None:
+                if body.category not in todo.CATEGORIES:
+                    raise ValueError("Choose one of: " + ", ".join(todo.CATEGORIES))
+                values["category"] = body.category
+            if body.title is not None:
+                values["title"] = todo.tidy_title(body.title)
+                if not values["title"]:
+                    raise ValueError("A to-do needs a name.")
+            if body.due is not None or body.no_due:
+                values["due"] = None if body.no_due else body.due
+            if body.job_id is not None:
+                values["job_id"] = body.job_id
+            return {"item": todos.change(todo_id, **values)}
+
+        return answer(work)
+
+    @app.post("/todos/{todo_id}/move")
+    def move(todo_id: int, body: MoveRequest):
+        return answer(lambda: {"item": todos.move(todo_id, body.state, time.time())})

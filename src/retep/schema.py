@@ -145,6 +145,29 @@ MIGRATIONS = [
         )
         """,
     ],
+    [
+        # The to-do list. Deleted rows stay, so what was found in a mail does not come back.
+        """
+        CREATE TABLE todos (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            title TEXT NOT NULL,
+            category TEXT NOT NULL,
+            due REAL,
+            state TEXT NOT NULL,
+            source TEXT NOT NULL,
+            source_key TEXT,
+            about TEXT NOT NULL,
+            is_new INTEGER NOT NULL,
+            project TEXT,
+            can_research INTEGER NOT NULL,
+            job_id TEXT,
+            created_at REAL NOT NULL,
+            finished_at REAL
+        )
+        """,
+        # Mails and notes that were looked through for to-dos. Only their IDs are kept.
+        "CREATE TABLE harvested (source_key TEXT PRIMARY KEY, at REAL NOT NULL)",
+    ],
 ]
 
 

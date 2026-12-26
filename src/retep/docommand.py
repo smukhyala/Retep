@@ -64,8 +64,6 @@ def course_files(course: str, files: list[dict]) -> list[str]:
 
 def run_do(args: list[str], as_json: bool) -> int:
     """do <number>: act on one item of the last list."""
-
-
     if len(args) != 1 or not args[0].isdecimal():
         raise jobcommands._usage(USAGE)
     try:
@@ -91,6 +89,11 @@ def run_do(args: list[str], as_json: bool) -> int:
         if job["state"] in review.ENDED:
             return review.run_review([job["id"]], False)
         return jobcommands.run_jobs([job["id"]], False)
+    if kind == "todo":
+        from retep import todocommands
+
+        print(f"When it is done: retep todo complete {about['id']}")
+        return todocommands._run(about) if about["project"] else 0
     if kind == "merge":
         print(f"Merging is yours to do: https://github.com/{clean(about['repository'])}/pull/{about['number']}")
         return 0

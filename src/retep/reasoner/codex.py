@@ -22,6 +22,7 @@ from retep.redact import redact, redact_value
 
 TIMEOUT_SECONDS = 90
 MAX_STATEMENTS = 6
+UNREADABLE = "Codex gave an answer Retep could not read."
 
 SCHEMA = {
     "type": "object",
@@ -97,17 +98,34 @@ class CodexReasoner(Reasoner):
         statements = keep_cited(_parse(output), facts)
         return statements[:MAX_STATEMENTS]
 
+    def extract(self, prompt: str, schema: dict) -> dict:
+        """Return Codex's answer in the schema's form."""
+        program = codex_cli.find_codex()
+        if program is None:
+            raise ReasonerError("Codex is not installed.")
+        try:
+            output = self._run(program, prompt, schema)
+        except OSError as error:
+            raise ReasonerError("Retep could not use a temporary folder for Codex.") from error
+        try:
+            answer = json.loads(_last_message(output))
+        except ValueError as error:
+            raise ReasonerError(UNREADABLE) from error
+        if type(answer) is not dict:
+            raise ReasonerError(UNREADABLE)
+        return answer
+
     def stop(self) -> None:
         """Kill Codex if it is running. It has its own session, so it would outlive Retep."""
         with self._lock:
             for process in self._running:
                 _kill_group(process)
 
-    def _run(self, program: Path, prompt: str) -> str:
+    def _run(self, program: Path, prompt: str, form: dict = SCHEMA) -> str:
         """Run Codex once and return its event stream. The prompt goes through stdin."""
         with tempfile.TemporaryDirectory(prefix="retep-explain-") as folder:
             schema = Path(folder) / "schema.json"
-            schema.write_text(json.dumps(SCHEMA), encoding="utf-8")
+            schema.write_text(json.dumps(form), encoding="utf-8")
             work = Path(folder) / "work"
             work.mkdir()
             output = Path(folder) / "events.jsonl"
@@ -173,8 +191,8 @@ def _kill_group(process: subprocess.Popen) -> None:
     process.wait()
 
 
-def _parse(output: str) -> list[Statement]:
-    """Read the statements from the last agent message in the event stream."""
+def _last_message(output: str) -> str:
+    """Return the last agent message in the event stream."""
     answer = None
     for line in output.splitlines():
         try:
@@ -185,20 +203,25 @@ def _parse(output: str) -> list[Statement]:
             continue
     if answer is None:
         raise ReasonerError("Codex gave no answer.")
-    unreadable = "Codex gave an answer Retep could not read."
+    return answer
+
+
+def _parse(output: str) -> list[Statement]:
+    """Read the statements from the last agent message."""
+    answer = _last_message(output)
     statements = []
     try:
         for entry in json.loads(answer)["statements"]:
             text = entry["text"]
             fact_ids = entry["fact_ids"]
             if type(text) is not str or type(fact_ids) is not list:
-                raise ReasonerError(unreadable)
+                raise ReasonerError(UNREADABLE)
             for fact_id in fact_ids:
                 if type(fact_id) is not str:
-                    raise ReasonerError(unreadable)
+                    raise ReasonerError(UNREADABLE)
             statements.append(Statement(redact(text), fact_ids))
     except (ValueError, KeyError, TypeError) as error:
-        raise ReasonerError(unreadable) from error
+        raise ReasonerError(UNREADABLE) from error
     return statements
 
 

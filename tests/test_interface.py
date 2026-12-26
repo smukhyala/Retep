@@ -221,7 +221,7 @@ def test_every_option_offered_is_one_the_command_knows(monkeypatch, capsys):
 
     monkeypatch.setattr(client, "Client", Refusing)
     words = {"status": [], "ask": ["what?"], "assignments": [], "calendar": [], "mail": [], "run": ["app", "go"], "logs": ["7f"], "resume": ["7f"], "projects": ["allow", "app"], "agents": ["stop", "7f"], "connect": ["google", "me@example.com"]}
-    words |= {"review": ["7f"], "handoff": ["app"], "remember": ["note"]}
+    words |= {"review": ["7f"], "handoff": ["app"], "remember": ["note"], "skydive": ["task"]}
     assert set(words) == set(OPTIONS)
     for command, options in OPTIONS.items():
         for option, values in options.items():

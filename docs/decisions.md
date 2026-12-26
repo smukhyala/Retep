@@ -194,6 +194,18 @@ Claude made these without asking Sanjay, on 21 and 22 December 2026. Each line s
 - **I33** `do` goes by the list that `today` showed last. For coursework it only shows the page and the files.
   - Why: A number must mean what the person saw. Doing coursework with an agent may break a course's rules.
   - If wrong: change `docommand.py`.
+- **I34** To-dos from Canvas need no model. Mail and notes are looked through only after `todo auto mail on` or `granola on`.
+  - Why: Their text goes to OpenAI. Newsletters, other tabs, blocked senders and mail about signing in are never sent.
+  - If wrong: `todo auto mail off`, or `harvest mail <id>` for one at a time.
+- **I35** Only a to-do that the person typed can start a job by itself, and only a read-only one, at most three a day.
+  - Why: Anybody can write a mail. One that says "run this" must never reach an agent as a task.
+  - If wrong: `todo run <item>` starts any other, after a yes.
+- **I36** Deleted to-dos stay in the database, marked as deleted.
+  - Why: Otherwise the same mail or a reworded one would bring them back.
+  - If wrong: `todo reopen <number>`.
+- **I37** `--async` runs a normal job that is told the person is away. Tasks for Skydive wait in the to-do list.
+  - Why: Skydive takes no task from other programs, and OpenAI does not say that it works on a locked Mac.
+  - If wrong: replace `skydive.py` when it has an official way in.
 
 ## Claude Code (plan 4)
 
