@@ -32,9 +32,11 @@ SIGN_IN = re.compile(
     re.I,
 )
 # In a message: a code after the word on the same line, one on a line of its own below it, such
-# as 482913, 482 913, G-482913 or ABC-12D, or "482913 is your code". A year is no code.
+# as 482913, 482 913, G-482913 or ABC-12D, or "482913 is your code". A year is no code,
+# except right after "code is" or "code:".
 CODE = re.compile(
-    r"\bcode\b[^\n]{0,40}\b(?!(?:19|20)\d\d\b)\d{4,8}\b"
+    r"\bcode(?: is|:)\s*\d{4,8}\b"
+    r"|\bcode\b[^\n]{0,40}\b(?!(?:19|20)\d\d\b)\d{4,8}\b"
     r"|\bcode\b[^\n]{0,80}\n\s*(?!(?:19|20)\d\d\s)"
     r"(?:(?:[A-Z]{1,3}-)?\d{4,8}|\d{3,4} \d{3,4}|(?-i:[A-Z\d]{3}-[A-Z\d]{3}))[ \t]*(?:\n|$)"
     r"|\b(?!(?:19|20)\d\d\b)\d{4,8} is your\b",

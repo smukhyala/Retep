@@ -501,7 +501,7 @@ def test_pasted_tasks_are_shown_as_worded_by_others(shell, todos, capsys, monkey
 def test_apostrophes_in_names_are_kept():
     assert split_line("/todo complete Pat's page") == ["/todo", "complete", "Pat's", "page"]
     assert split_line("/todo add ask Pat's and Sam's boss")[2:] == ["ask", "Pat's", "and", "Sam's", "boss"]
-    assert split_line("/todo complete 'Oasis login'") == ["/todo", "complete", "Oasis login"]
+    assert split_line("/todo complete 'Login page'") == ["/todo", "complete", "Login page"]
 
 
 def test_apostrophes_in_work_are_kept():
@@ -518,7 +518,8 @@ def test_lateness_is_counted_in_days():
     "subject, text",
     [("Confirm your email address", "Hi"), ("Your Slack confirmation code: ABC-123", ""), ("Your magic link", ""),
      ("Welcome", "Enter this code:\n\n482913\n\nThanks"), ("Welcome", "482913 is your Acme code"),
-     ("Welcome", "Use this code to go on:\n482 913"), ("Welcome", "Your code:\nABC-12D\n"), ("Hello", "Your code is 123456")],
+     ("Welcome", "Use this code to go on:\n482 913"), ("Welcome", "Your code:\nABC-12D\n"), ("Hello", "Your code is 123456"),
+     ("Hello", "Your code is 2048"), ("Hello", "Code: 1984")],
 )
 def test_mail_with_a_code_is_about_signing_in(subject, text):
     assert todo.is_sign_in(subject, text)
