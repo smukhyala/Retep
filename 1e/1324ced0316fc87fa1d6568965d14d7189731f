@@ -1,0 +1,85 @@
+README.md
+  s_cc40409b0fa6e7::t_497f0813b91dea 52,87-89
+docs/decisions.md
+  s_cc40409b0fa6e7::t_1a203c6329bbc1 248-254
+src/retep/agents/base.py
+  s_cc40409b0fa6e7::t_b4932970c9f074 4,50-52,76,131-136
+src/retep/agents/claude.py
+  s_cc40409b0fa6e7::t_30a3317179e293 12,48,88
+src/retep/agents/codex.py
+  s_cc40409b0fa6e7::t_0b77ca7e5c9ae9 12,50,76
+src/retep/claude_cli.py
+  s_cc40409b0fa6e7::t_9b22b3d6d7ca48 69,97-99
+src/retep/codex_cli.py
+  s_cc40409b0fa6e7::t_093f5dedc54a5e 63,102-104
+src/retep/commands.py
+  s_cc40409b0fa6e7::t_c41ea23cb5f5f1 250-253,255,263,266,269,754,757-761
+src/retep/completion.py
+  s_cc40409b0fa6e7::t_5004210b9f0293 40,67,120,123,141,143
+src/retep/config.py
+  s_cc40409b0fa6e7::t_089959d296abf6 44,46-53
+src/retep/copies.py
+  s_cc40409b0fa6e7::t_118d0ed9cda775 1-159
+src/retep/copiescommand.py
+  s_cc40409b0fa6e7::t_be3804b954a892 1-92
+src/retep/guide.py
+  s_cc40409b0fa6e7::t_5b193ca87bb934 114,133-134
+src/retep/jobcommands.py
+  s_cc40409b0fa6e7::t_e35b4cf663f35f 14-15,37,134,139-140,155,219-228,231,234-236,244-267,272,440
+src/retep/jobrender.py
+  s_cc40409b0fa6e7::t_0b9582b01151b6 170-181,184,243-245
+src/retep/jobroutes.py
+  s_cc40409b0fa6e7::t_0b63186fdfe336 16-17,19-20,41,94,152,154-161,163,165
+src/retep/jobstore.py
+  s_cc40409b0fa6e7::t_926d15188c8098 126,209-210,213-215,437-439
+src/retep/models.py
+  s_cc40409b0fa6e7::t_9b167384652ead 92,139,145-148
+src/retep/review.py
+  s_cc40409b0fa6e7::t_27fcb34f08548a 232
+src/retep/runner.py
+  s_cc40409b0fa6e7::t_19f118f4f86aad 16,110,223-230,394-397,403,534,540-541,794-798
+src/retep/schema.py
+  s_cc40409b0fa6e7::t_549230a6d9506c 182-185
+src/retep/workroutes.py
+  s_cc40409b0fa6e7::t_12d003c69ecb1f 4-6,23,67-74
+tests/test_claude_agent.py
+  s_cc40409b0fa6e7::t_a8d458cde55b54 353-363
+tests/test_cli.py
+  s_cc40409b0fa6e7::t_255cccc89cfa12 294-298,300,307,311,315-329
+tests/test_codex_agent.py
+  s_cc40409b0fa6e7::t_9d32f28040d311 469-482
+tests/test_config.py
+  s_cc40409b0fa6e7::t_d0d212adc2574e 71-74
+tests/test_copies.py
+  s_cc40409b0fa6e7::t_c5a9d49ec2d9d4 1-257
+tests/test_guide.py
+  s_cc40409b0fa6e7::t_cd496de9861df9 69-77
+tests/test_interface.py
+  s_cc40409b0fa6e7::t_b1fa0c0bb5cdb6 161,192-195
+tests/test_jobcommands.py
+  s_cc40409b0fa6e7::t_eaebaeb15da12d 9,180,187-193,222-252,268,471
+tests/test_jobrender.py
+  s_cc40409b0fa6e7::t_6987f5753dae17 205-215
+tests/test_jobroutes.py
+  s_cc40409b0fa6e7::t_2be26eec8ce442 328-336
+tests/test_jobstore.py
+  s_cc40409b0fa6e7::t_3315f38dddde6d 1-2,16,127,573-586
+tests/test_runner.py
+  s_cc40409b0fa6e7::t_5aba60abc77e90 637-667
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "1e1324ced0316fc87fa1d6568965d14d7189731f",
+  "prompts": {},
+  "sessions": {
+    "s_cc40409b0fa6e7": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "672c1a94-5895-4cfc-9d61-40e03d0aa4b5",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "smukhyala <smukhyala@gmail.com>"
+    }
+  }
+}
