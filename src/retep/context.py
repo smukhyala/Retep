@@ -7,18 +7,20 @@ The database is read directly: the sandbox of a Codex session lets it read files
 to the daemon.
 """
 
+import difflib
 import os
 import shutil
 import sqlite3
 import sys
 import time
+from dataclasses import dataclass
 from pathlib import Path
 
 from retep import discovery, jobcommands, memory, paths, processes
 from retep.collectors import sessions
 from retep.jobinput import project_named
 from retep.jobstore import JobStore
-from retep.models import Job, Project
+from retep.models import STATES, Job, Project
 from retep.redact import redact
 from retep.render import ago, clean, first_line
 from retep.store import Store
@@ -40,8 +42,18 @@ settles something that later sessions should know, suggest: retep remember <proj
 """
 
 
-def read(name: str | None, folder: Path, now: float) -> dict:
-    """Return {"project", "notes", "jobs", "todos"} for a named project, or the one around a folder.
+@dataclass
+class Known:
+    """What the database has about a project. It may hold what no agent should read: see read."""
+
+    project: Project | None
+    notes: list[dict]  # for this project and for every one, oldest first
+    jobs: list[Job]  # of this project, the last one first
+    todos: list[dict]  # open, as todostore has them, whoever worded them
+
+
+def gather(name: str | None, folder: Path) -> Known:
+    """Read what is known of a named project, or of the one around a folder.
 
     project is None outside of any, and then there are only the notes for every project.
     Raises ValueError, with one line to show, for a name nobody knows.
@@ -54,37 +66,55 @@ def read(name: str | None, folder: Path, now: float) -> dict:
         store.close()
     project = discovery.project_for(folder, projects) if name is None else project_named(projects, name)
     if project is None and name is not None:
-        raise ValueError(f"There is no project named {name}. See: retep projects")
+        names = []
+        for other in projects:
+            names.append(other.name)
+        close = difflib.get_close_matches(name, names, n=1)
+        hint = f" Did you mean {close[0]}?" if close else ""
+        raise ValueError(f"There is no project named {name}.{hint} See: retep projects")
+    known = Known(project, [], [], [])
     jobs = JobStore(path, read_only=True)
     try:
-        notes = []
         for note in jobs.memories():
             if note["project_id"] is None or (project is not None and note["project_id"] == project.id):
-                notes.append(note)
-        done = [] if project is None else _recent(jobs.jobs_in(["succeeded", "failed", "needs_approval"]), project, now)
+                known.notes.append(note)
+        if project is not None:
+            for job in sorted(jobs.jobs_in(STATES), key=_ended, reverse=True):
+                if job.project_id == project.id:
+                    known.jobs.append(job)
     finally:
         jobs.close()
-    todos = []
     if project is not None:
         kept = TodoStore(path, read_only=True)
         try:
             for item in kept.items():
-                # Others worded the rest, or it is none of an agent's business.
-                if item["source"] == "you" and item["project"] == project.name:
-                    todos.append(item["title"])
+                if item["project"] == project.name:
+                    known.todos.append(item)
         finally:
             kept.close()
+    return known
+
+
+def read(name: str | None, folder: Path, now: float) -> dict:
+    """Return {"project", "notes", "jobs", "todos"}: the part of gather that an agent may read."""
+    known = gather(name, folder)
+    todos = []
+    for item in known.todos:
+        # Others worded the rest, or it is none of an agent's business.
+        if item["source"] == "you":
+            todos.append(item["title"])
     return {
-        "project": None if project is None else project.name,
-        "notes": notes[-memory.MAX_TOLD :], "jobs": done, "todos": todos[:MAX_TODOS],
+        "project": None if known.project is None else known.project.name,
+        "notes": known.notes[-memory.MAX_TOLD :], "jobs": _recent(known.jobs, now), "todos": todos[:MAX_TODOS],
     }
 
 
-def _recent(jobs: list[Job], project: Project, now: float) -> list[dict]:
-    """Return the last jobs of a project, newest first."""
+def _recent(jobs: list[Job], now: float) -> list[dict]:
+    """Return the last of these jobs that an agent worked on to an end."""
     found = []
-    for job in sorted(jobs, key=_ended, reverse=True):
-        if job.project_id == project.id and _ended(job) > now - JOB_DAYS * 86400 and len(found) < MAX_JOBS:
+    for job in jobs:
+        is_told = job.state in ("succeeded", "failed", "needs_approval")
+        if is_told and _ended(job) > now - JOB_DAYS * 86400 and len(found) < MAX_JOBS:
             found.append(
                 {
                     "id": job.id, "task": first_line(redact(job.prompt), 160), "agent": job.agent,

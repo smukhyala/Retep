@@ -191,6 +191,8 @@ def complete(text):
         ("/resume 9", ["99dd05"]),
         ("/projects al", ["allow"]),
         ("/projects allow e", ["engine"]),
+        ("/projects e", ["engine"]),
+        ("/status y", ["yesterday"]),
         ("/daemon re", ["restart"]),
         ("/guide fo", ["folders"]),
         ("/folders s", ["skip"]),

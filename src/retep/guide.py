@@ -69,7 +69,12 @@ TOPICS: dict[str, Topic] = {
             ("/status", "What is running, your active projects and their latest commits. Uses no AI."),
             ("/status --refresh", "Look again now. Without it, that happens when the facts are over a minute old."),
             ("/status --explain", "Add a summary written by Codex, marked as inferred."),
+            ("/status yesterday", "What happened since yesterday: commits, merged work, jobs and to-dos, by project."),
             ("/projects", "Every project Retep found."),
+            (
+                "/projects PuzzleEngine",
+                "One project on a page: unfinished work, commits, pull requests, to-dos, notes, jobs and your last session.",
+            ),
             ("/status projects all", "Which projects count as active, and which do not."),
             ("/status project mint off", "Keep a project off the active list. Nothing in it changes."),
             ("/status project mint on", "Keep it active, however quiet. With auto, its activity decides again."),

@@ -45,6 +45,8 @@ def test_every_example_is_a_command_that_exists():
             for word in words[1:]:
                 if word.startswith("--"):
                     assert word in OPTIONS[command]
+            if words[1:] == ["PuzzleEngine"]:
+                continue  # Commands also take a project's name.
             if command in ("folders", "projects", "inbox", "awake", "guide", "connect") and len(words) > 1:
                 assert words[1] in SUBCOMMANDS[command]
     grouped = []

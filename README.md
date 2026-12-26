@@ -77,9 +77,10 @@ Every command works in the shell, as `retep status`, and in the interface, as `/
 | `status` | Show jobs that need you or wait for a review, running jobs and agents, what is due, active projects, quiet projects and problems |
 | `status --refresh` | Look again now. Without it, that happens when the facts are over a minute old |
 | `status --explain` | Add a summary written by Codex, with the facts it rests on |
+| `status yesterday` | What happened since the start of yesterday, by project: commits, merged work, jobs that ended and to-dos you finished |
 | `status projects` | List which projects are active and which are not |
 | `status project <name> on`, `off`, `auto` | Keep a project active, keep it off the active list, or let its activity decide |
-| `projects` | List projects |
+| `projects`, `projects <name>` | List projects, or show one on a page: unfinished work, last commits, pull requests made of its jobs, to-dos, notes, jobs, your last agent session and what to type next |
 | `projects add <path>` | Add a folder as a project |
 | `projects relink <name> <path>` | Reconnect a project that moved |
 | `projects allow <name>` | Let agents run in a project, after showing its folder and setup command. `--setup CMD` or `--no-setup` replaces the proposed command |
