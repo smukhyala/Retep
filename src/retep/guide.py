@@ -28,11 +28,11 @@ TOPICS: dict[str, Topic] = {
             ("/ask What did I leave unfinished last week?", "Codex answers from facts about your projects and jobs, and says which."),
             (
                 "/ask What should I finish before Friday? --personal",
-                "This once, your calendar, assignments, mail subjects, course files and note titles go along too.",
+                "This once, your to-dos, calendar, assignments, mail subjects, course files and note titles go along too.",
             ),
             ("/do 1", "Act on the first thing in that list: opens it, or suggests a job and asks first."),
         ],
-        ["Without --personal, nothing from your accounts or courses is sent to Codex."],
+        ["Without --personal, nothing from your to-dos, accounts or courses is sent to Codex."],
     ),
     "todo": Topic(
         "YOUR TO-DO LIST",

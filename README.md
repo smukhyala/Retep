@@ -54,7 +54,7 @@ Every command works in the shell, as `retep status`, and in the interface, as `/
 | `connect google` | Connect Gmail and Google Calendar for reading, with a Google client of your own. It explains the steps. `connect google add` adds another account, such as a school one, which needs a client of its own. `connect google <address>` signs in again. With `--mail-only`, Retep asks for no access to that account's calendar |
 | `connect google off [<address>]` | Take the access back and remove the sign-in |
 | `today` | The day on one screen, and up to three things to do first, chosen by rules without a model |
-| `ask <question>` | Codex answers from facts about projects and jobs, and says which. Only with `--personal` do calendar, assignments, mail subjects, course file names and note titles go along, for that one question |
+| `ask <question>` | Codex answers from facts about projects and jobs, and says which. Only with `--personal` do to-dos, calendar, assignments, mail subjects, course file names and note titles go along, for that one question |
 | `connect school <folder>`, `connect school off` | Choose a folder with a folder per term in it, such as `Fall2026`. Nothing else in it is looked at |
 | `work <what you need to do>` | Sort what you say into your to-do list, with dates and categories |
 | `todo`, `todo all` | What is due and new, or everything by category. Also `complete`, `assign date`, `move`, `delete`, `run`, `week` and `auto` |

@@ -135,6 +135,8 @@ def run_status(args: list[str], as_json: bool) -> int:
             return 0
         sys.stdout.flush()
     if explain:
+        if sys.stderr.isatty():
+            print("\nAsking Codex to sum that up…", file=sys.stderr)
         result = _explanation(daemon_client)
     if as_json:
         if explain:
