@@ -1,0 +1,21 @@
+src/retep/workroutes.py
+  s_cc40409b0fa6e7::t_9442680575415b 80-83
+tests/test_shared_memory_trouble.py
+  s_cc40409b0fa6e7::t_1c54428601dd30 10,131-137
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "b922304fd948506c4638fccafe1bccea291f7c41",
+  "prompts": {},
+  "sessions": {
+    "s_cc40409b0fa6e7": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "672c1a94-5895-4cfc-9d61-40e03d0aa4b5",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "smukhyala <smukhyala@gmail.com>"
+    }
+  }
+}
