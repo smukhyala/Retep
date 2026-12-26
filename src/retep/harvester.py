@@ -10,6 +10,7 @@ import time
 from collections.abc import Callable
 
 from retep import granola, keychain, todo, usage
+from retep.collectors import canvas
 from retep.collectors.google import secret_name, unpack
 from retep.collectors.granola import SECRET as GRANOLA_SECRET
 from retep.config import Config
@@ -27,6 +28,8 @@ READ_SECONDS = 900.0  # between two looks at mail and notes
 CLOSE_SECONDS = 2.0
 MAX_TEXTS = 8  # given to the reasoner at once
 FIRST_DAYS = 7  # older mail and notes are never looked through by themselves
+LATE_DAYS = 7  # Canvas work that was due longer ago is not added any more
+GONE_DAYS = 30  # for so long, a mail or note cannot bring back what was finished, in other words
 JOBS_A_DAY = 3
 JOB_LEFT = 40  # percent of a plan that must be left before a job starts by itself
 RESEARCH = (
@@ -88,23 +91,34 @@ class Harvester:
             if problem.collector == "canvas":
                 return  # Not knowing is no change.
         open_now = {}
+        closed = []
         for fact in self._store.facts():
             if fact.kind == "canvas.assignment":
                 open_now[fact.value["url"]] = fact.value
+            elif fact.kind == "canvas.closed":
+                closed = fact.value["courses"]
         known = {}
         for item in self.todos.items():
             if item["source"] == "canvas":
                 known[item["source_key"]] = item
         for url, work in open_now.items():
             title = todo.tidy_title(f"{work['name']} ({work['course']})")
+            due = work["due_at"]
             if url not in known:
-                self.todos.add(title, "School", now, work["due_at"], "canvas", url, "Canvas")
-            elif known[url]["due"] is None and work["due_at"] is not None:
-                self.todos.change(known[url]["id"], due=work["due_at"])
+                if due is None or due > now - LATE_DAYS * 86400:
+                    self.todos.add(title, "School", now, due, "canvas", url, work["course"])
+            elif known[url]["found_due"] != due:
+                # A day the person chose stays.
+                chosen = known[url]["due"] != known[url]["found_due"]
+                self.todos.change(known[url]["id"], found_due=due, due=known[url]["due"] if chosen else due)
         if not open_now:
-            return  # An empty answer can also be the first moments after a start.
+            # Just after a start or a new connection, no facts can also mean no answer yet.
+            answered_at = canvas.COLLECTOR.answered_at(self._config.canvas)
+            if answered_at is None or now - answered_at < LOOK_SECONDS:
+                return
         for url, item in known.items():
-            if url not in open_now:
+            # In a course that Canvas does not show, not knowing is no change either.
+            if url not in open_now and item["about"] not in closed:
                 self.todos.move(item["id"], "done", now)
 
     def read_new(self, now: float) -> list[dict]:
@@ -141,6 +155,10 @@ class Harvester:
         known = []
         for item in self.todos.items():
             known.append(item["title"])
+        for text in texts:
+            if text["kind"] not in ("you", "paste"):
+                known += self.todos.gone_titles(now - GONE_DAYS * 86400)
+                break
         projects = []
         for project in self._store.projects():
             if not project.hidden and not project.missing:
@@ -167,6 +185,21 @@ class Harvester:
                 added.append(made)
         return added
 
+    def harvest_long(self, kind: str, about: str, text: str, now: float) -> list[dict]:
+        """Harvest a text of the person's choice, in parts, so that nothing is left out unseen."""
+        added = []
+        text_id = "typed" if kind == "you" else kind
+        for part in todo.in_parts(text):
+            try:
+                added += self.harvest([{"id": text_id, "kind": kind, "about": about, "text": part}], now)
+            except reasoners.ReasonerError as error:
+                if not added:
+                    raise
+                raise reasoners.ReasonerError(
+                    f"{error} {len(added)} were added before that. Try again for the rest."
+                ) from error
+        return added
+
     def start_jobs(self, now: float) -> list[str]:
         """Start read-only jobs for to-dos the person typed, a few a day, if turned on."""
         if not self._config.todo_jobs:
@@ -175,10 +208,16 @@ class Harvester:
         for job in self._jobs.jobs():
             if job.origin == "todo" and job.created_at > now - 86400:
                 started_today += 1
+        allowed = set()
+        for project in self._store.projects():
+            if self._jobs.permission(project.id)[0]:
+                allowed.add(project.name)
         waiting = []
         for item in self.todos.items():
+            if item["category"] == "School" or item["project"] not in allowed:
+                continue  # No agent does coursework, and a project can still be allowed later.
             # The source is asked again here: nothing from a mail may start an agent.
-            if item["source"] == "you" and item["can_research"] and item["project"] and not item["job_id"]:
+            if item["source"] == "you" and item["can_research"] and not item["job_id"]:
                 waiting.append(item)
         waiting = waiting[: max(0, JOBS_A_DAY - started_today)]
         if not waiting or not self._has_room():

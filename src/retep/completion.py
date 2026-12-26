@@ -36,7 +36,7 @@ SUBCOMMANDS = {
     "awake": ["on", "off"],
     "notify": ["on", "off", "test"],
     "do": ["1", "2", "3"],
-    "todo": ["all", "complete", "assign", "delete", "move", "run", "done", "week", "read", "reopen", "auto", "block", "unblock"],
+    "todo": ["all", "add", "complete", "assign", "delete", "move", "run", "done", "week", "read", "reopen", "auto", "block", "unblock"],
     "harvest": ["mail", "note"],
     "skydive": ["next"],
 }

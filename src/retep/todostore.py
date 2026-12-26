@@ -8,15 +8,16 @@ from pathlib import Path
 from retep import schema, todo
 
 STATES = ("open", "done", "deleted")
-CHANGEABLE = ("title", "category", "due", "is_new", "project", "job_id")
+CHANGEABLE = ("title", "category", "due", "is_new", "project", "job_id", "found_due")
 
 
 class TodoStore:
     """Every query about to-dos. Safe to share between threads.
 
-    A to-do is {"id", "title", "category", "due", "state", "source", "source_key", "about",
+    A to-do is {"id", "title", "category", "due", "found_due", "state", "source", "source_key", "about",
     "is_new", "project", "can_research", "job_id", "created_at", "finished_at"}. source is
     "you", "paste", "mail", "granola" or "canvas", and about says which one, for the person.
+    found_due is the day the source gave last. If due differs, the person chose it.
     """
 
     def __init__(self, path: Path):
@@ -40,6 +41,17 @@ class TodoStore:
                 found.append(dict(row))
             return found
 
+    def gone_titles(self, since: float) -> list[str]:
+        """Return the titles of what was finished or deleted since a time."""
+        with self._lock:
+            rows = self._connection.execute(
+                "SELECT title FROM todos WHERE state != 'open' AND finished_at > ? ORDER BY id", (since,)
+            )
+            titles = []
+            for row in rows.fetchall():
+                titles.append(row["title"])
+            return titles
+
     def add(
         self, title: str, category: str, now: float, due: float | None = None, source: str = "you",
         source_key: str | None = None, about: str = "", project: str | None = None,
@@ -58,9 +70,9 @@ class TodoStore:
                 if same and (row["state"] == "open" or source not in ("you", "paste")):
                     return None
             made = self._connection.execute(
-                "INSERT INTO todos (title, category, due, state, source, source_key, about, is_new,"
-                " project, can_research, created_at) VALUES (?, ?, ?, 'open', ?, ?, ?, ?, ?, ?, ?)",
-                (title, category, due, source, source_key, about, int(source not in ("you", "paste")),
+                "INSERT INTO todos (title, category, due, found_due, state, source, source_key, about, is_new,"
+                " project, can_research, created_at) VALUES (?, ?, ?, ?, 'open', ?, ?, ?, ?, ?, ?, ?)",
+                (title, category, due, due, source, source_key, about, int(source not in ("you", "paste")),
                  project, int(can_research), now),
             )
             return self._one(made.lastrowid)

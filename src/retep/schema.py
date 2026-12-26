@@ -153,6 +153,7 @@ MIGRATIONS = [
             title TEXT NOT NULL,
             category TEXT NOT NULL,
             due REAL,
+            found_due REAL,
             state TEXT NOT NULL,
             source TEXT NOT NULL,
             source_key TEXT,

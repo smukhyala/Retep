@@ -107,6 +107,9 @@ def split_line(line: str) -> list[str]:
         return words
     options = FREE_TEXT.get(command.removeprefix("/"))
     if options is None:
+        if command.removeprefix("/") == "todo" and "'" in line and not re.search(r"\s'|\"", line):
+            # A name such as Pat's page, in which the apostrophe is no quotation mark.
+            return line.split()
         return shlex.split(line)
     words = [command]
     rest = line[len(command) :].lstrip()
