@@ -162,6 +162,7 @@ def add_jobs_and_processes(parts: list, view: dict, failed: set, now: float) -> 
             name = clean(names.get(job["project_id"], job["project_name"]))
             running.append(("job " + clean(job["id"]), name, _job_progress(job, attempt, now)))
     add_waiting_jobs(parts, [*view.get("jobs", []), *view.get("to_review", [])], names, now)
+    add_ended_jobs(parts, view.get("ended", []), names, now)
     has_jobs = bool(running)
     for fact, count in _running_groups(view["running"]):
         stale = now - fact["observed_at"] > STALE_SECONDS
@@ -196,6 +197,19 @@ def add_waiting_jobs(parts: list, jobs: list[dict], names: dict, now: float) -> 
             parts.append(Text(f"  and {len(to_review) - MAX_REVIEWS} more: retep review", style="dim"))
         else:
             parts.append(Text("  Look at one: retep review <id>", style="dim"))
+
+
+def add_ended_jobs(parts: list, jobs: list[dict], names: dict, now: float) -> None:
+    """Add the jobs that lately failed, or have an answer to read."""
+    rows = []
+    for job in jobs[:MAX_REVIEWS]:
+        name = clean(names.get(job.get("project_id"), job["project_name"]))
+        text = f"{job_state(job, now)} · {first_line(job['prompt'])} · {age(job['finished_at'], now)}"
+        rows.append(("job " + clean(job["id"]), name, text))
+    if rows:
+        add_section(parts, "ENDED IN THE LAST DAY", grid(rows))
+        more = f"and {len(jobs) - len(rows)} more: retep jobs · " if len(jobs) > len(rows) else ""
+        parts.append(Text(f"  {more}Read one: retep jobs <id>", style="dim"))
 
 
 def add_personal(parts: list, view: dict, now: float) -> None:

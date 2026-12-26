@@ -298,6 +298,27 @@ def test_status_holds_the_finished_work_that_nobody_looked_after(store, jobs):
     json.dumps(to_dict(view))
 
 
+def test_status_holds_the_jobs_that_lately_ended_without_changes_to_review(store, jobs):
+    def ended(at, state, **changes):
+        made = submit(jobs, at)
+        jobs.move(made.id, ["queued"], state, finished_at=at)
+        if changes:
+            jobs.update_job(made.id, **changes)
+        return made.id
+
+    failed = ended(NOW - 3600, "failed")
+    answered = ended(NOW - 60, "succeeded")
+    ended(NOW - 2 * DAY, "failed")
+    ended(NOW - 60, "succeeded", changed_files=["a.py"], branch="retep/x")
+    ended(NOW - 60, "cancelled")
+    ended(NOW - 60, "failed", changed_files=["a.py"], landed_at=NOW)
+
+    view = build_status(store, Config(roots=[], exclude=[]), NOW, False, jobs)
+
+    assert [job.id for job in view.ended] == [answered, failed]
+    json.dumps(to_dict(view))
+
+
 def test_status_without_a_job_store_has_no_jobs(store):
     view = build(store)
 

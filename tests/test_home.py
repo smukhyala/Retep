@@ -78,10 +78,23 @@ def test_it_shows_what_comes_first_and_then_the_rest_of_the_list(store, jobs, to
     assert re.search(r"4 .*Essay \(MATH 1\) *\n +5 +\[red\]Call\S* +· new *\n +1 +Plan the trip", rest)
     assert "Long gone" not in text and "\x1b" not in text
     assert "Next: " in text and "Seminar" in text and "Dinner" not in text
-    assert "1 job at work: /status" in text
+    assert "1 job waits to start: /status" in text
 
     short = show(stored, 1)
     assert "and 2 more: /todo all" in short and "Plan the trip" not in short
+
+
+def test_jobs_are_counted_by_what_they_need(store, jobs, todos, tmp_path):
+    for number in range(4):
+        todos.add(f"Late {number}", "School", NOW, end(-1))
+    states = ("needs_approval", "interrupted", "running", "queued", "failed", "succeeded")
+    for number, state in enumerate(states):
+        made, _ = jobs.submit(JobRequest("app", f"Task {number}"), make_project(tmp_path / "app"), "codex", NOW)
+        ended = None if state in ("running", "queued") else NOW - 60
+        if state != "queued":
+            jobs.move(made.id, ["queued"], state, finished_at=ended)
+    text = " ".join(show(home.read(NOW)).split())
+    assert "2 jobs need you · 1 job at work · 1 job waits to start · 2 other jobs ended: /status" in text
 
 
 def test_an_empty_list_says_how_to_add(todos):

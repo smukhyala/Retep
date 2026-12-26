@@ -16,6 +16,7 @@ FUTURE_SECONDS = 300  # a time further ahead than this is wrong, and no evidence
 # The jobs status shows, in the order it shows them.
 JOB_STATES = ["needs_approval", "interrupted", "running", "queued"]
 REVIEW_DAYS = 7  # finished work older than this is only brought up by `review`
+ENDED_DAYS = 1  # so long other jobs that ended are shown
 
 
 @dataclass
@@ -53,6 +54,8 @@ class StatusView:
     jobs: list[Job] = field(default_factory=list)
     job_attempts: dict[str, dict] = field(default_factory=dict)
     to_review: list[Job] = field(default_factory=list)  # newest first
+    # Those that lately failed, or ended with an answer and no changes. Newest first.
+    ended: list[Job] = field(default_factory=list)
     assignments: list[dict] = field(default_factory=list)  # as canvas.open_assignments has them
     events: list[dict] = field(default_factory=list)  # these two as collectors.google has them
     mail: list[dict] = field(default_factory=list)
@@ -151,6 +154,7 @@ def build_status(
         jobs=jobs,
         job_attempts=_job_attempts(job_store, jobs),
         to_review=_to_review(job_store, now),
+        ended=_ended(job_store, now),
         assignments=assignments,
         events=events,
         mail=mail,
@@ -177,6 +181,19 @@ def _to_review(job_store: JobStore | None, now: float) -> list[Job]:
     for job in job_store.jobs_in(["succeeded"]):
         waits = job.changed_files and job.branch and not job.pull_request and not job.has_landed()
         if waits and (job.finished_at or 0) > now - REVIEW_DAYS * SECONDS_PER_DAY:
+            found.append(job)
+    found.sort(key=attrgetter("finished_at"), reverse=True)
+    return found
+
+
+def _ended(job_store: JobStore | None, now: float) -> list[Job]:
+    """Return the jobs that lately failed or gave an answer, which no other list has."""
+    if job_store is None:
+        return []
+    found = []
+    for job in job_store.jobs_in(["succeeded", "failed"]):
+        has_news = job.state == "failed" or not job.changed_files
+        if has_news and not job.has_landed() and (job.finished_at or 0) > now - ENDED_DAYS * SECONDS_PER_DAY:
             found.append(job)
     found.sort(key=attrgetter("finished_at"), reverse=True)
     return found
@@ -236,6 +253,6 @@ def _last_active(project: Project, facts: list[Fact], now: float) -> float:
 def to_dict(view: StatusView) -> dict:
     """Return the view as plain values, ready for JSON. Field names are the keys."""
     result = asdict(view)
-    for job in [*result["jobs"], *result["to_review"]]:
+    for job in [*result["jobs"], *result["to_review"], *result["ended"]]:
         waiting.add_to(paths_to_text(job))
     return result

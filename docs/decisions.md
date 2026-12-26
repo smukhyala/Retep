@@ -230,7 +230,7 @@ Claude made these without asking Sanjay, on 21 and 22 December 2026. Each line s
 - **I42** Canvas work that Retep finished by itself opens again if Canvas shows it again. What the person finished or reopened stays so.
   - Why: A wrong "done" goes unnoticed. For a day, `todo` also says what left by itself.
   - If wrong: `todo complete` takes it off for good.
-- **I43** Finished jobs with changes are listed as READY TO REVIEW for a week, apart from NEEDS YOU.
+- **I43** Finished jobs with changes are listed as READY TO REVIEW for a week, apart from NEEDS YOU. Those that failed, or ended with only an answer, are listed for a day.
   - Why: They wait for a look, but nothing stands still because of them, and the bar counts only what does.
   - If wrong: change `REVIEW_DAYS` in `status.py`.
 - **I44** Sessions that the person opens get their notes by asking `retep context`, which a few lines in the agents' own instruction files tell them to do.

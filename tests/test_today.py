@@ -189,6 +189,17 @@ def test_finished_work_waits_for_a_review_under_its_own_name():
     assert "and 2 more: retep review" in show(today.render_today(chosen, {}, NOW))
 
 
+def test_jobs_that_ended_overnight_are_shown_but_not_put_first():
+    job = {"id": "a1b2c3", "project_name": "app", "state": "succeeded", "prompt": "Compare the libraries", "finished_at": NOW - 3600}
+    ended = [job, {**job, "id": "d4e5f6", "state": "failed", "used_up": {"agent": "codex", "resets_at": None}}]
+    ended += [{**job, "id": f"a{number}", "state": "failed"} for number in range(4)]
+    chosen = today.pick({"jobs": [], "projects": {"active": [], "to_review": [], "ended": ended}}, NOW)
+    assert today.first_things(chosen, NOW) == []
+    text = show(today.render_today(chosen, {}, NOW))
+    assert "ENDED IN THE LAST DAY" in text and "a1b2c3" in text and "Compare the libraries · 1 hour ago" in text
+    assert "plan used up" in text and "and 2 more: retep jobs · Read one: retep jobs <id>" in text
+
+
 def test_a_project_without_activity_has_no_age():
     kept = {"name": "app", "last_active": 0, "facts": []}
     chosen = today.pick({"jobs": [], "projects": {"active": [kept]}}, NOW)

@@ -17,7 +17,7 @@ from retep import client, context, github, jobcommands, paths, sessionscommand, 
 from retep.jobstore import JobStore
 from retep.models import Fact, Job, Project
 from retep.redact import redact
-from retep.render import STALE_SECONDS, add_section, age, ago, clean, first_line, grid, job_state, last_activity
+from retep.render import DAY, STALE_SECONDS, add_section, age, ago, clean, first_line, grid, job_state, last_activity
 from retep.store import Store
 from retep.todocommands import order, rows_of
 
@@ -92,20 +92,25 @@ def _jobs(jobs: list[Job], now: float) -> list[dict]:
     for job in jobs:
         waits = job.state in ("needs_approval", "interrupted")
         if len(found) < MAX_SHOWN or waits:
-            state = job_state(waiting.add_to({"id": job.id, "state": job.state}), now).replace("succeeded", "done")
+            told = waiting.add_to({"id": job.id, "state": job.state})
+            state = job_state(told, now).replace("succeeded", "done")
             if job.has_landed():
                 state = "merged"
             found.append(
                 {
                     "id": job.id, "task": _task(job), "agent": job.agent, "state": state,
-                    "at": job.finished_at or job.created_at, "command": _command_for(job),
+                    "at": job.finished_at or job.created_at, "command": _command_for(job, told["used_up"] is not None, now),
                 }
             )
     return found
 
 
-def _command_for(job: Job) -> str | None:
-    """Return the command by which the person answers a job that waits for them."""
+def _command_for(job: Job, used_up: bool, now: float) -> str | None:
+    """Return the command by which the person answers a job that waits for them, or lately failed."""
+    if used_up:
+        return f"retep resume {job.id} --after-reset"
+    if job.state == "failed" and (job.finished_at or 0) > now - DAY and not job.has_landed():
+        return f"retep jobs {job.id}"
     if job.state == "needs_approval":
         return f"retep approve {job.id}"
     if job.state == "interrupted":
@@ -215,8 +220,12 @@ def _next(page: dict) -> list[tuple[str, str]]:
     rows = []
     for job in page["jobs"]:
         if job["command"] is not None and len(rows) < 3:
-            meaning = {"review": "look at what it changed", "approve": "answer what it asks for", "resume": "go on with it"}
-            rows.append((job["command"], meaning[job["command"].split()[1]]))
+            meaning = {
+                "review": "look at what it changed", "approve": "answer what it asks for", "resume": "go on with it",
+                "jobs": "see why it failed", "--after-reset": "go on with it once its plan has reset",
+            }
+            words = job["command"].split()
+            rows.append((job["command"], meaning.get(words[-1]) or meaning[words[1]]))
     if page["session"] is not None:
         rows.append((f"retep sessions {clean(page['session']['id'])}", "go on with your last session"))
     if page["missing"]:

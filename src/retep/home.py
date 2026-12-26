@@ -137,13 +137,20 @@ def _other_lines(stored: dict, now: float) -> list[Text]:
             when, what = event_rows([event], now, with_day=True)[0]
             lines.append(Text(f"Next: {when}  {what}"))
     view = stored["view"]
+    needs_you = 0
     running = 0
+    queued = 0
     for job in view["jobs"]:
-        running += job["state"] in ("running", "queued")
+        needs_you += job["state"] in ("needs_approval", "interrupted")
+        running += job["state"] == "running"
+        queued += job["state"] == "queued"
     counts = []
     for number, words in (
+        (needs_you, "job needs you|jobs need you"),
         (running, "job at work|jobs at work"),
+        (queued, "job waits to start|jobs wait to start"),
         (len(view["to_review"]), "job to review|jobs to review"),
+        (len(view["ended"]), "other job ended|other jobs ended"),
         (len(primary(view["mail"])), "unread mail|unread mails"),
         (len(view["active"]), "active project|active projects"),
         (len(view["errors"]), "problem|problems"),

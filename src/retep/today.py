@@ -12,7 +12,7 @@ from rich.text import Text
 from retep import canvascommands, client, commands, docommand, github, googlecommands, todocommands
 from retep.collectors.google import confirmation
 from retep.render import (
-    DAY, add_due, add_section, add_waiting_jobs, ago, clean, due_items, due_words, event_rows, first_line, grid,
+    DAY, add_due, add_ended_jobs, add_section, add_waiting_jobs, ago, clean, due_items, due_words, event_rows, first_line, grid,
     last_activity, mail_rows, next_day, primary,
 )
 
@@ -112,6 +112,7 @@ def pick(found: dict, now: float) -> dict:
         "due_this_week": due_items(todos, assignments, now),
         "mail": mail,
         "jobs": jobs,
+        "ended": found.get("projects", {}).get("ended", []),
         "pulls": work.get("pulls", []),
         "reviews": work.get("reviews", []),
         "issues": work.get("issues", []),
@@ -245,6 +246,7 @@ def render_today(chosen: dict, problems: dict, now: float) -> Group:
     _add_sections(parts, before)
     add_due(parts, chosen["due_this_week"])
     add_waiting_jobs(parts, chosen["jobs"], {}, now)
+    add_ended_jobs(parts, chosen["ended"], {}, now)
     _add_sections(parts, after)
     for name, problem in problems.items():
         parts.append(Text(f"\nProblem with {clean(name)}: {clean(problem)}", style="yellow"))

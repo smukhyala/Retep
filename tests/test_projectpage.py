@@ -161,6 +161,16 @@ def test_a_job_that_waits_for_its_plan_says_so(desk, capsys):
     assert "waits until" in page(capsys, "engine")
 
 
+def test_a_job_that_lately_failed_has_a_next_step(desk, capsys):
+    for job_id, ended in (("ffff02", desk.now - 60), ("ffff03", desk.now - 120), ("ffff04", desk.now - 2 * DAY)):
+        desk.job(job_id, prompt="Try it", state="failed", finished_at=ended)
+    paths.job_folder("ffff02").mkdir(parents=True, exist_ok=True)
+    waiting.settle("ffff02", "codex", UsedUp(desk.now + 3600))
+    said = page(capsys, "engine")
+    assert "retep resume ffff02 --after-reset" in said and "once its plan has reset" in said
+    assert "retep jobs ffff03" in said and "see why it failed" in said and "retep jobs ffff04" not in said
+
+
 def test_old_facts_and_failed_looks_are_named(desk, capsys):
     desk.look()
     desk.store.replace_facts("git", desk.ids["engine"], [], error="git status timed out")
