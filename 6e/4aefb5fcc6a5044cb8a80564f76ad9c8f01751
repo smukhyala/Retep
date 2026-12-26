@@ -1,0 +1,21 @@
+src/retep/jobcommands.py
+  s_cc40409b0fa6e7::t_6fd22602875caf 243
+tests/test_jobcommands.py
+  s_cc40409b0fa6e7::t_303ee227493068 224
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "6e4aefb5fcc6a5044cb8a80564f76ad9c8f01751",
+  "prompts": {},
+  "sessions": {
+    "s_cc40409b0fa6e7": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "672c1a94-5895-4cfc-9d61-40e03d0aa4b5",
+        "model": "unknown"
+      },
+      "human_author": "smukhyala <smukhyala@gmail.com>"
+    }
+  }
+}
