@@ -13,10 +13,13 @@ Routes, all JSON. This is the contract between daemon, client and commands:
     POST /explain           {"statements": [{"text", "fact_ids"}], "facts": [Fact], "error": str | null}
                             where facts are the cited ones. A refresh can give their IDs to
                             other facts, so look them up here and not in an earlier status
+    POST /ask               body {"question", "personal": bool}; like /explain, with
+                            "project_names". Only personal lets what came from the person's
+                            accounts and courses go to the reasoner
 
 The routes for jobs are listed in jobroutes, those for phone access in phoneroutes, and
 those for the folders Retep looks in in folders, those for Canvas in canvasroutes,
-and those for Google in googleroutes.
+those for Google in googleroutes, and those for Granola and school in connectroutes.
 
 A request that cannot be done answers 400 with {"detail": "<one line to show>"}.
 """
@@ -28,7 +31,7 @@ import signal
 import socket
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import asynccontextmanager, contextmanager
 from dataclasses import asdict
 from pathlib import Path
@@ -37,7 +40,7 @@ import uvicorn
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from retep import collectors  # noqa: F401  (registers the built-in collectors)
 from retep import config as settings
@@ -46,12 +49,13 @@ from retep.awake import KeepAwake, is_on_power, start_caffeinate
 from retep.canvasroutes import add_canvas_routes
 from retep.channel.folder import FolderChannel
 from retep.config import Config
-from retep.explain import explain_input
+from retep.explain import ask_input, explain_input
+from retep.connectroutes import add_connect_routes
 from retep.googleroutes import add_google_routes
 from retep.inbox import Inbox
 from retep.jobroutes import add_routes
 from retep.jobstore import JobStore
-from retep.models import CollectorError
+from retep.models import CollectorError, Fact
 from retep.phoneroutes import add_phone_routes
 from retep.reasoner import base as reasoners
 from retep.redact import redact
@@ -83,6 +87,11 @@ class RelinkRequest(BaseModel):
 class MarkRequest(BaseModel):
     name: str
     active: bool | None
+
+
+class AskRequest(BaseModel):
+    question: str = Field(min_length=1, max_length=4000)
+    personal: bool = False
 
 
 class FolderRequest(BaseModel):
@@ -211,12 +220,29 @@ def create_app(
 
     @app.post("/explain")
     def explain() -> dict:
+        def about() -> tuple[list[Fact], dict[str, str]]:
+            return explain_input(current_view())
+
+        answer = reason(about, lambda reasoner, facts, names: reasoner.explain(facts, names))
+        del answer["project_names"]
+        return answer
+
+    @app.post("/ask")
+    def ask(body: AskRequest) -> dict:
+        def about() -> tuple[list[Fact], dict[str, str]]:
+            done = [] if jobs is None else jobs.jobs()
+            return ask_input(body.question, current_view(), store.facts(), done, body.personal)
+
+        return reason(about, lambda reasoner, facts, names: reasoner.ask(body.question, facts, names))
+
+    def reason(about: Callable, put: Callable) -> dict:
+        """Give the reasoner what about returns, and return its answer with the cited facts."""
+        names = {}
         try:
-            facts, names = explain_input(current_view())
+            facts, names = about()
             statements = []
             if facts:
-                reasoner = reasoners.get_reasoner(REASONER)
-                statements = reasoner.explain(facts, names)
+                statements = put(reasoners.get_reasoner(REASONER), facts, names)
                 statements = reasoners.keep_cited(statements, facts)
             answer = []
             cited = set()
@@ -228,14 +254,15 @@ def create_app(
                 if fact.id in cited:
                     used.append(asdict(fact))
         except reasoners.ReasonerError as error:
-            return {"statements": [], "facts": [], "error": _one_line(error)}
+            return {"statements": [], "facts": [], "project_names": names, "error": _one_line(error)}
         except Exception as error:
-            log.exception("explain failed")
-            return {"statements": [], "facts": [], "error": _one_line(error)}
-        return {"statements": answer, "facts": used, "error": None}
+            log.exception("The reasoner failed")
+            return {"statements": [], "facts": [], "project_names": names, "error": _one_line(error)}
+        return {"statements": answer, "facts": used, "project_names": names, "error": None}
 
     add_canvas_routes(app, store, config)
     add_google_routes(app, store, config)
+    add_connect_routes(app, store, config)
     if runner is not None and jobs is not None:
         add_routes(app, runner, jobs, store)
     if inbox is not None and awake is not None:

@@ -2,11 +2,19 @@
 
 <img width="1720" height="854" alt="image" src="https://github.com/user-attachments/assets/0896f849-98cf-46e3-93aa-3d4be4e3d83c" />
 
-A local layer that discovers the state of my projects, helps me decide what to work on, and runs existing coding agents (Codex and Claude Code) from my terminal or phone.
+**One terminal for your projects, your day and your coding agents.**
 
-Retep connects agents rather than being one. Projects, job history and remote access stay with Retep when an agent or model is swapped out.
+I had an AI agent sitting forgotten in a project for four months. Retep shows everything that is going on across my laptop, says what to do first, and runs Codex or Claude Code on a project in the background.
 
-**Status:** `retep status` works on real projects: 29 repositories, one with about 295 worktrees, refresh in under 10 seconds. Background jobs with Codex or Claude Code work from the terminal. They are tested with the real agents on throwaway projects. Phone access is built and tested with a temporary folder in place of iCloud Drive, but nobody has used it from a real phone yet.
+- **`retep today`**: calendar, assignments, important mail and pull requests on one screen, with what to do first.
+- **`retep status`**: every project and what was last done in it, found by looking at the disk. There is nothing to keep up to date.
+- **`retep run <project> <task>`**: an agent works in its own copy of the repository. Nothing is merged or pushed.
+- **`retep agents`** and **`retep usage`**: which agents are open, and what is left of each plan.
+- **`retep ask <question>`**: an answer from those facts, with its sources.
+
+Retep connects agents rather than being one: projects, job history and settings stay when an agent or model is swapped out. It runs on your Mac, has no server and opens no network port. Sign-ins stay in the Keychain, and accounts are only read.
+
+**Status:** a personal project, for macOS, used daily from the terminal. The connections to mail, calendar and Canvas are read-only. Phone access is built, but nobody has used it from a real phone yet.
 
 ## Setup
 
@@ -42,21 +50,27 @@ Every command works in the shell, as `retep status`, and in the interface, as `/
 | `guide`, `guide <topic>` | Explain what Retep can do, with examples |
 | `init` | Approve the folders to look in |
 | `connect canvas`, `connect canvas off` | Connect Canvas for reading, after asking for a token, or disconnect it. `connect canvas <site>` is for a Canvas other than bCourses |
-| `assignments` | List what is not handed in on Canvas. `--refresh` asks Canvas now instead of every half hour |
+| `assignments` | List what is not handed in on Canvas. Canvas is slow, so an answer under two minutes old is shown again. `--refresh` asks in any case |
 | `connect google` | Connect Gmail and Google Calendar for reading, with a Google client of your own. It explains the steps. `connect google add` adds another account, such as a school one, which needs a client of its own. `connect google <address>` signs in again. With `--mail-only`, Retep asks for no access to that account's calendar |
 | `connect google off [<address>]` | Take the access back and remove the sign-in |
+| `today` | The day on one screen, and up to three things to do first, chosen by rules without a model |
+| `ask <question>` | Codex answers from facts about projects and jobs, and says which. Only with `--personal` do calendar, assignments, mail subjects, course file names and note titles go along, for that one question |
+| `connect school <folder>`, `connect school off` | Choose a folder with a folder per term in it, such as `Fall2026`. Nothing else in it is looked at |
+| `school` | List courses by term, and the documents changed last. Only names and dates are read |
+| `connect granola`, `connect granola off` | Connect Granola for reading, with a personal API key, which needs its Business plan |
+| `notes`, `notes <id>` | List the meeting notes of the last 30 days, or open one. Its text is not stored |
 | `github`, `github <project>` | Open pull requests, checks and what was last worked on, read through `gh` |
 | `usage` | What is left of the Codex and Claude plans, on which accounts, when each resets, and which to use first |
 | `skydive`, `skydive <task>` | Open the Skydive app, with the task on the clipboard to paste |
 | `agents` | Every agent at work on this Mac: Retep's jobs, and Claude and Codex sessions |
 | `agents stop <id>` | End a Claude or Codex session, after asking. A background Claude session keeps its conversation. `--force` ends one that does not react |
-| `calendar`, `calendar <id>` | Recap the next day and week, or show one event with its description and guests. `--refresh` asks Google now instead of every ten minutes |
+| `calendar`, `calendar <id>` | Recap the next day and week, or show one event with its description and guests. Google is asked each time |
 | `mail`, `mail <id>` | Sum up unread mail in Primary across all inboxes, and what Gradescope and Pensieve mailed, or open one message. It stays unread, and its text is not stored |
 | `banner <picture>`, `banner off` | Show your own picture and its reflection at the top of the interface, or the turtle again |
 | `folders` | Show the folders Retep looks in for projects, and those it skips |
 | `folders add <path>`, `skip <path>`, `remove <path>` | Look in another folder, leave out part of one, or take a folder off either list. Files stay as they are |
 | `status` | Show jobs that need you, running jobs and agents, active projects, quiet projects and problems |
-| `status --refresh` | Look again first, then show |
+| `status --refresh` | Look again now. Without it, that happens when the facts are over a minute old |
 | `status --explain` | Add a summary written by Codex, with the facts it rests on |
 | `status projects` | List which projects are active and which are not |
 | `status project <name> on`, `off`, `auto` | Keep a project active, keep it off the active list, or let its activity decide |

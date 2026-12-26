@@ -14,6 +14,7 @@ FREE_TEXT = {
     "run": {"--profile": True, "--from": True, "--agent": True, "--follow": False, "--json": False},
     "resume": {"--agent": True, "--json": False},
 }
+WHOLE_TEXT = {"ask": {"--personal": False, "--json": False}, "skydive": {"--json": False}}
 # An option's value at the end of a text: a plain word, or one quoted as a whole.
 VALUE = r"""(?:"[^"]*"|'[^']*'|[^\s"'\\]+)"""
 # The one option that must never be lost: without it a job may edit. Phones and macOS may
@@ -89,6 +90,18 @@ def split_line(line: str) -> list[str]:
     """
     line = re.sub(r"^\s*(uv run )?retep\s+", "", line).strip()
     command = re.match(r"\S*", line).group()
+    if command.removeprefix("/") in WHOLE_TEXT:
+        # All that follows is one text, which may hold an apostrophe.
+        options = WHOLE_TEXT[command.removeprefix("/")]
+        words = [command]
+        text, after = _split_end(_take_options(line[len(command) :].lstrip(), options, words), options)
+        _take_options(after, options, words)
+        quoted = re.fullmatch(r"""(["'])(.*)\1""", text, re.DOTALL)
+        if quoted and quoted.group(1) not in quoted.group(2):
+            text = quoted.group(2)
+        if text:
+            words.append(text)
+        return words
     options = FREE_TEXT.get(command.removeprefix("/"))
     if options is None:
         return shlex.split(line)

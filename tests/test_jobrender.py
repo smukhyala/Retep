@@ -16,7 +16,7 @@ def job(**changes):
     result = {
         "id": "7f3a01",
         "project_id": "p1",
-        "project_name": "legara",
+        "project_name": "ledger",
         "prompt": "Fix the tests\nThen tidy up.",
         "agent": "codex",
         "profile": "edit",
@@ -56,12 +56,12 @@ def report(outcome, profile=None, reason=None):
 
 
 def test_job_list_keeps_the_given_order():
-    jobs = [job(id="aaaaaa", state="needs_approval"), job(id="bbbbbb", project_name="Baleen")]
+    jobs = [job(id="aaaaaa", state="needs_approval"), job(id="bbbbbb", project_name="Harbor")]
 
     text = show(render_jobs(jobs, NOW))
 
     assert text.index("aaaaaa") < text.index("bbbbbb")
-    assert "needs approval" in text and "Baleen" in text and "10 min ago" in text
+    assert "needs approval" in text and "Harbor" in text and "10 min ago" in text
     assert "Fix the tests" in text and "Then tidy up" not in text
 
 
@@ -72,7 +72,7 @@ def test_no_jobs_says_how_to_start_one():
 def test_one_job_shows_report_branch_files_and_next_step():
     text = show(render_job(job(uncommitted=3, note="Started fresh."), NOW))
 
-    assert "job 7f3a01 · legara · succeeded" in text
+    assert "job 7f3a01 · ledger · succeeded" in text
     assert "Fix the tests" in text and "Then tidy up." in text
     assert "codex · edit · submitted 10 min ago · finished 2 min ago" in text
     assert "started from main at abc1234" in text

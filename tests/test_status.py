@@ -109,7 +109,7 @@ def test_the_person_decides_what_is_active(store, tmp_path):
     assert view.marks == {"Busy": False, "old": True, "never": True}
     text = shown(render_project_marks(to_dict(view), NOW))
     assert "ACTIVE (2)" in text and "INACTIVE (1)" in text and "no activity seen" in text
-    assert "you turned it off" in text and "you turned it on" in text
+    assert "last activity 1 hour ago" in text and "last activity 3 months ago · kept on" in text
     shown(render_status(to_dict(view), NOW))
     # The mark stays when the projects are looked for again.
     sync(store, found("Busy", NOW - HOUR), found("old", NOW - 90 * DAY), found("never"))

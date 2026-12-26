@@ -33,17 +33,14 @@ Retep has failed, even if everything runs, if:
 
 ## What exists today
 
-Observed on 2026-12-21:
+Observed on 2026-12-21, on the Mac this was designed for:
 
-- MacBook, Apple M4 Max, macOS 26.7.3. Sleeps after one minute idle.
-- Codex CLI 0.173.0, signed in with ChatGPT. Claude Code 2.1.354. `uv`, `gh` (signed in), Python 3.11 to 3.13, Node 22.
-- Not installed: Tailscale, tmux. SSH (Remote Login) is off.
-- Homebrew and `uv` are Intel builds. Pin an arm64 Python for Retep.
-- `meshcam` alone has 290 worktrees, and `cortex` has 13. Running `git status` on every one is slow.
-- `/Users/sanjay` is itself a git repository that pushes to GitHub (`PerfectDay1.1`). The Retep folder sits inside it and has no repository of its own.
+- Codex CLI and Claude Code, both signed in. `uv`, `gh`, Python 3.13.
+- No Tailscale or tmux. SSH (Remote Login) is off, and the Mac sleeps soon when idle.
+- One repository has hundreds of worktrees. Running `git status` on every one is slow.
+- A home folder can itself be a git repository, so a project's own repository must be told apart from it.
 - Codex's default sandbox blocks writes outside the project but allows reads anywhere. A strict permission profile blocked the outside read in a direct sandbox test while project reads and writes still worked.
 - Codex session logs contain the percentage of allowance used and its reset time. Claude session logs contain token counts.
-- iCloud Drive is active. Cortex runs as a local memory service over MCP.
 
 ## Constraints
 
@@ -100,7 +97,7 @@ A job record uses only Retep's vocabulary. The vendor's name and session ID are 
 
 Sanjay approves root folders once. Suggested: `~/projects` and `~/Claude/Projects`, excluding `~/projects/old`. **(call)** Retep finds the git repositories inside them and refreshes that list itself. New projects appear without being registered.
 
-- Checkouts sharing one underlying repository are one project, so `meshcam` and its worktrees appear as a single entry with a count.
+- Checkouts sharing one underlying repository are one project, so `orchard` and its worktrees appear as a single entry with a count.
 - Dependency folders such as `node_modules` and `.venv` are skipped.
 - A folder whose enclosing repository is the home directory is treated as having no repository.
 - A folder with no repository still counts as a project if it has a marker such as a README, a package file or `AGENTS.md`, or if an agent session ran in it. Folders that only hold other projects are treated as containers. **(call)**
@@ -132,17 +129,17 @@ Projects are ordered by most recent evidence of activity: commits, changed files
 Retep · 21 Dec 20:41 · facts from 2 min ago
 
 NEEDS YOU
-  job 7f3a  legara     wants network access to install a package
+  job 7f3a  ledger     wants network access to install a package
 
 RUNNING
-  job 81c0  Baleen     codex · 6 min · running tests
+  job 81c0  Harbor     codex · 6 min · running tests
 
 ACTIVE PROJECTS
-  meshcam    main · clean · last commit 2 days ago · many worktrees, 3 active
-  Baleen     main · clean · last commit 1 Dec
+  orchard    main · clean · last commit 2 days ago · many worktrees, 3 active
+  Harbor     main · clean · last commit 1 Dec
              next in TASKS.md: "..."
 
-QUIET (14)  cortex, frontier, mirn ...
+QUIET (14)  museum, notebook, mint ...
 ```
 
 All of that is produced without a model. `retep status --explain` adds a separate section headed **Inferred**, written by a model. **(call: opt-in, so plain status is instant and free)**

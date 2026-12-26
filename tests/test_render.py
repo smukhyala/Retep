@@ -41,7 +41,7 @@ def status_view(**changes):
         "moved": {},
         "running": [],
         "errors": [],
-        "project_names": {"p1": "meshcam", "p2": "Baleen"},
+        "project_names": {"p1": "orchard", "p2": "Harbor"},
     }
     view.update(changes)
     return view
@@ -79,21 +79,21 @@ def test_render_matches_expected_sections():
     running = [
         fact(
             "process.running",
-            {"name": "codex", "pid": 41, "started_at": NOW - 480, "folder": "/x/Baleen", "agent": "codex"},
+            {"name": "codex", "pid": 41, "started_at": NOW - 480, "folder": "/x/Harbor", "agent": "codex"},
             project_id="p2",
         )
     ]
-    view = status_view(active=[project("meshcam", facts)], quiet=["cortex", "mirn"], running=running)
+    view = status_view(active=[project("orchard", facts)], quiet=["museum", "mint"], running=running)
 
     text = show(render_status(view, NOW), width=150)
 
     assert "Retep · 21 Dec 20:41 · facts from 2 min ago" in text
     assert text.index("RUNNING") < text.index("ACTIVE PROJECTS") < text.index("QUIET (2)")
-    assert "Baleen" in text and "codex · 6 min" in text
+    assert "Harbor" in text and "codex · 6 min" in text
     assert "main · clean · last commit 2 days ago · 290 worktrees, 3 active, 1 with changes, 1 could not be checked" in text
     assert '"Fix seams"' in text and "Older" not in text
     assert 'next in TASKS.md: "Write the report"' in text
-    assert "cortex, mirn" in text
+    assert "museum, mint" in text
     assert "PROBLEMS" not in text
     assert "NEEDS YOU" not in text
     assert "MISSING" not in text
@@ -104,11 +104,11 @@ def test_problems_and_missing_appear_when_present():
         {"collector": "git", "project_id": "p1", "message": "timed out", "at": NOW - 120},
         {"collector": "processes", "project_id": None, "message": "denied", "at": NOW - 120},
     ]
-    text = show(render_status(status_view(errors=errors, missing=["legara"]), NOW))
+    text = show(render_status(status_view(errors=errors, missing=["ledger"]), NOW))
 
-    assert "MISSING (1)" in text and "legara" in text
+    assert "MISSING (1)" in text and "ledger" in text
     assert "PROBLEMS" in text
-    assert "meshcam: git: timed out" in text
+    assert "orchard: git: timed out" in text
     assert "machine: processes: denied" in text
 
 
@@ -131,7 +131,7 @@ def test_changes_folder_projects_and_old_dates():
         fact("files.output", {"path": "logs/run.log", "at": NOW - 7200, "size": 10}),
         fact("files.truncated", {"limit": 20000}),
     ]
-    view = status_view(active=[project("meshcam", git_facts), project("notes", folder_facts, kind="folder"), project("bare", [], kind="folder")])
+    view = status_view(active=[project("orchard", git_facts), project("notes", folder_facts, kind="folder"), project("bare", [], kind="folder")])
 
     text = show(render_status(view, NOW))
 
@@ -177,20 +177,20 @@ def test_render_escapes_markup_and_control_characters():
 
 def test_joined_characters_survive():
     family = "\U0001f468\u200d\U0001f469"
-    view = status_view(active=[project("meshcam", [fact("git.commit", {"subject": family, "at": NOW})])])
+    view = status_view(active=[project("orchard", [fact("git.commit", {"subject": family, "at": NOW})])])
     assert family in show(render_status(view, NOW))
 
 
 def test_citations_are_short_and_named():
-    view = status_view(active=[project("meshcam", [head()])])
+    view = status_view(active=[project("orchard", [head()])])
     ids = ["git.commit:p1:1", "git.commit:p1:2", "git.head:p1:1", "docs.task:p2:4"]
     result = {"statements": [{"text": "Busy.", "fact_ids": ids}], "error": None}
     text = show(render_explanation(result, view))
-    assert "based on: meshcam git.commit, meshcam git.head, Baleen docs.task\n" in text
+    assert "based on: orchard git.commit, orchard git.head, Harbor docs.task\n" in text
 
 
 def test_inferred_section_is_separate_and_labelled():
-    view = status_view(active=[project("meshcam", [head()])])
+    view = status_view(active=[project("orchard", [head()])])
     result = {
         "statements": [{"text": "The tree is clean.", "fact_ids": ["git.head:p1:1", "gone:p9:1"]}],
         "error": None,
@@ -201,7 +201,7 @@ def test_inferred_section_is_separate_and_labelled():
     assert text.splitlines()[0].strip() == ""
     assert text.splitlines()[1].strip() == "Inferred"
     assert "The tree is clean." in text
-    assert "meshcam git.head" in text and "gone:p9:1" in text
+    assert "orchard git.head" in text and "gone:p9:1" in text
     assert "ACTIVE PROJECTS" not in text
 
 
@@ -212,7 +212,7 @@ def test_empty_explanation():
 
 
 def test_missing_projects_come_with_an_offer_to_relink():
-    plain = show(render_status(status_view(missing=["legara"]), NOW), width=200)
+    plain = show(render_status(status_view(missing=["ledger"]), NOW), width=200)
     view = status_view(missing=["old app"], moved={"old app": "/x/new app"})
     matched = show(render_status(view, NOW), width=200)
 
@@ -227,12 +227,12 @@ def test_facts_that_were_not_renewed_show_their_age():
     task = fact("docs.task", {"text": "Write", "file": "TASKS.md", "line": 1})
     error = {"collector": "git", "project_id": "p1", "message": "timed out", "at": NOW}
 
-    by_time = show(render_status(status_view(active=[project("meshcam", [old, task])]), NOW))
+    by_time = show(render_status(status_view(active=[project("orchard", [old, task])]), NOW))
     recent = head(worktrees=0)
     recent["observed_at"] = NOW - 600
-    view = status_view(active=[project("meshcam", [recent, task])], errors=[error])
+    view = status_view(active=[project("orchard", [recent, task])], errors=[error])
     by_error = show(render_status(view, NOW))
-    fresh = show(render_status(status_view(active=[project("meshcam", [head(), task])]), NOW))
+    fresh = show(render_status(status_view(active=[project("orchard", [head(), task])]), NOW))
 
     assert "main · clean (as of 3 days ago)" in by_time
     assert "main · clean (as of 10 min ago)" in by_error
@@ -252,7 +252,7 @@ def test_running_time_ends_when_the_process_was_last_seen():
 
 def test_future_times_are_shown_as_dates():
     facts = [fact("git.commit", {"subject": "Later", "at": NOW + 400 * DAY})]
-    text = show(render_status(status_view(active=[project("meshcam", facts)]), NOW))
+    text = show(render_status(status_view(active=[project("orchard", facts)]), NOW))
     assert "last commit 25 Jan 2028" in text
 
 
@@ -278,10 +278,10 @@ def test_same_named_processes_of_a_project_share_a_row():
         if line.strip():
             rows.append(line.split())
     assert rows == [
-        ["meshcam", "node", "×2", "·", "3", "hours"],
-        ["meshcam", "codex", "·", "3", "min"],
-        ["Baleen", "node", "·", "18", "min"],
-        ["meshcam", "claude", "×2", "·", "7", "min"],
+        ["orchard", "node", "×2", "·", "3", "hours"],
+        ["orchard", "codex", "·", "3", "min"],
+        ["Harbor", "node", "·", "18", "min"],
+        ["orchard", "claude", "×2", "·", "7", "min"],
     ]
 
 
@@ -289,7 +289,7 @@ def waiting_job(job_id, state, **changes):
     result = {
         "id": job_id,
         "project_id": "p2",
-        "project_name": "Baleen",
+        "project_name": "Harbor",
         "prompt": "Fix the seams\nand more",
         "agent": "codex",
         "state": state,
@@ -315,7 +315,7 @@ def test_status_shows_needs_you_and_running_jobs():
         jobs=jobs,
         job_attempts={"81c004": {"agent": "claude", "started_at": NOW - 360}},
         running=[fact("process.running", value)],
-        active=[project("meshcam", [head()])],
+        active=[project("orchard", [head()])],
     )
 
     text = show(render_status(view, NOW), width=150)
@@ -324,7 +324,7 @@ def test_status_shows_needs_you_and_running_jobs():
     needs, running = text.split("RUNNING")
     running = running.split("ACTIVE PROJECTS")[0]
     assert needs.index("7f3a01") < needs.index("22bb02") < needs.index("33cc03")
-    assert "job 7f3a01  meshcam" in needs and "old name" not in text
+    assert "job 7f3a01  orchard" in needs and "old name" not in text
     assert "wants network access: to install a package" in needs
     assert "needs you: push the branch" in needs
     assert "retep jobs <id>" in needs

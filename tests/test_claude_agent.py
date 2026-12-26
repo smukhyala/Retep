@@ -149,7 +149,7 @@ def test_what_it_cannot_do_safely_is_refused(program, agent, request_for, monkey
 
 def test_usual_home_folder_is_short_enough():
     assert len("/Users/twelve-chars/.retep/tmp/1aff2a") > adapter.LONGEST_TEMPORARY
-    assert len("/Users/sanjay/.retep/tmp/1aff2a") <= adapter.LONGEST_TEMPORARY
+    assert len("/Users/person/.retep/tmp/1aff2a") <= adapter.LONGEST_TEMPORARY
 
 
 def test_resume_names_the_session(program, agent, request_for):

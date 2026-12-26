@@ -21,6 +21,7 @@ from retep import (
     client,
     codex_cli,
     config,
+    connectcommands,
     github,
     googlecommands,
     guide,
@@ -36,6 +37,8 @@ from retep import (
 
 # Adding or relinking a project waits for a refresh, like status --refresh.
 REFRESH_TIMEOUT = 600
+FRESH_SECONDS = 60
+FRESH_TIMEOUT = 45  # then what is known shows, with its age
 OTHER_CODE = "it runs another version of Retep; run: retep daemon restart"
 STATUS_USAGE = (
     "status [--refresh] [--explain] | status projects [all]"
@@ -120,7 +123,7 @@ def run_status(args: list[str], as_json: bool) -> int:
     if "--refresh" in args:
         view = daemon_client.post("/refresh", timeout=REFRESH_TIMEOUT)
     else:
-        view = daemon_client.get("/status")
+        view = fresh_status(daemon_client)
     explain = "--explain" in args
     if not as_json:
         Console().print(render.render_status(view, time.time()))
@@ -141,6 +144,31 @@ def run_status(args: list[str], as_json: bool) -> int:
     return 0
 
 
+def fresh_status(daemon_client) -> dict:
+    """Return what GET /status does, after looking again if that is more than a minute old."""
+    view = daemon_client.get("/status")
+    refreshed_at = view.get("refreshed_at")
+    # Before the first look has ended, the view says so itself.
+    if refreshed_at is None or time.time() - refreshed_at < FRESH_SECONDS:
+        return view
+    try:
+        return daemon_client.post("/refresh", timeout=FRESH_TIMEOUT)
+    except (client.DaemonUnavailable, client.RequestFailed):
+        return view  # It shows its age.
+
+
+def _run_today(args: list[str], as_json: bool) -> int:
+    from retep import today  # It imports this module.
+
+    return today.run_today(args, as_json)
+
+
+def _run_ask(args: list[str], as_json: bool) -> int:
+    from retep import askcommand  # It imports this module.
+
+    return askcommand.run_ask(args, as_json)
+
+
 def _status_projects(args: list[str], as_json: bool) -> int:
     """List every project as active or inactive, or mark one: <name> on, off or auto."""
     daemon_client = client.Client()
@@ -155,7 +183,7 @@ def _status_projects(args: list[str], as_json: bool) -> int:
         else:
             print(one_line(f"{answer['name']} {MARKED[args[-1]]}"))
         return 0
-    view = daemon_client.get("/status")
+    view = fresh_status(daemon_client)
     if as_json:
         active = []
         for project in view["active"]:
@@ -553,8 +581,28 @@ COMMANDS: dict[str, Command] = {
     ),
     "connect": Command(
         "connect",
-        "Show what is connected. Also: canvas, google, canvas off, google off.",
+        "Show what is connected. Also: canvas, google, granola, school <folder>, and off for each.",
         canvascommands.run_connect,
+    ),
+    "today": Command(
+        "today",
+        "Show your day on one screen, and what to do first.",
+        _run_today,
+    ),
+    "ask": Command(
+        "ask",
+        "Ask a question about your projects and jobs. --personal adds mail, calendar and courses.",
+        _run_ask,
+    ),
+    "school": Command(
+        "school",
+        "List your courses and the documents changed last, from your school folder.",
+        connectcommands.run_school,
+    ),
+    "notes": Command(
+        "notes",
+        "List your meeting notes in Granola, or open one: notes <id>.",
+        connectcommands.run_notes,
     ),
     "assignments": Command(
         "assignments",

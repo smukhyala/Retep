@@ -11,28 +11,40 @@ import time
 from rich.console import Console, Group
 from rich.text import Text
 
-from retep import canvas, client, googlecommands
+from retep import canvas, client, connectcommands, googlecommands
 from retep.collectors.google import confirmation
 from retep.render import add_section, age, clean, due_rows, grid
 
 DEFAULT_SITE = "bcourses.berkeley.edu"
 # Every course is asked, one after another.
 CANVAS_TIMEOUT = 300
-CONNECT_USAGE = "connect [canvas [site | off] | google [...]] [--json]"
+CONNECT_USAGE = (
+    "connect [canvas [site | off] | google [...] | granola [off] | school <folder>] [--json]"
+)
 MAX_ROWS = 25
+FRESH_SECONDS = 120  # Canvas takes many seconds to answer, so what is newer is shown as it is
 
 
 def run_connect(args: list[str], as_json: bool) -> int:
     """connect [canvas [site | off] | google [...]]: show, make or end a connection."""
     if args and args[0] == "google":
         return googlecommands.run_connect_google(args[1:], as_json)
+    if args and args[0] == "granola":
+        return connectcommands.run_connect_granola(args[1:], as_json)
+    if args and args[0] == "school":
+        return connectcommands.run_connect_school(args[1:], as_json)
     if len(args) > 2 or (args and args[0] != "canvas"):
         raise _commands().UsageError(CONNECT_USAGE)
     if not args:
         answer = client.Client().get("/canvas")
         google_answer = client.Client().get("/google")
+        granola_answer = client.Client().get("/granola")
+        school_answer = client.Client().get("/school")
         if as_json:
-            answer = {"canvas": answer, "google": google_answer}
+            answer = {
+                "canvas": answer, "google": google_answer,
+                "granola": granola_answer, "school": school_answer,
+            }
     elif args[1:] == ["off"]:
         answer = client.Client().post("/canvas/off", timeout=CANVAS_TIMEOUT)
     else:
@@ -62,6 +74,8 @@ def run_connect(args: list[str], as_json: bool) -> int:
             print(f"{len(answer['assignments'])} open assignments. See them: retep assignments")
     if not args:
         googlecommands.print_accounts(google_answer)
+        connectcommands.print_granola(granola_answer)
+        connectcommands.print_school(school_answer)
         print("Gradescope and Pensieve: no way in for students. See: retep guide connect")
     return 0
 
@@ -89,10 +103,7 @@ def run_assignments(args: list[str], as_json: bool) -> int:
     """assignments [--refresh]: list what is not handed in."""
     if args not in ([], ["--refresh"]):
         raise _commands().UsageError("assignments [--refresh] [--json]")
-    if args:
-        answer = client.Client().post("/canvas/refresh", timeout=CANVAS_TIMEOUT)
-    else:
-        answer = client.Client().get("/canvas")
+    answer = fresh_assignments(now=bool(args))
     if as_json:
         _commands()._print_json(answer)
         return 0
@@ -108,6 +119,19 @@ def run_assignments(args: list[str], as_json: bool) -> int:
             assignment["name"] += f" · mail says submitted {when}, check that it is this course"
     Console().print(render_assignments(answer, time.time()))
     return 0
+
+
+def fresh_assignments(now: bool = False) -> dict:
+    """Return what GET /canvas does, after asking Canvas if that is old, or in any case with now."""
+    daemon = client.Client()
+    if not now:
+        answer = daemon.get("/canvas")
+        checked_at = answer["checked_at"]
+        if answer["site"] is None:
+            return answer
+        if checked_at is not None and time.time() - checked_at < FRESH_SECONDS:
+            return answer
+    return daemon.post("/canvas/refresh", timeout=CANVAS_TIMEOUT)
 
 
 def render_assignments(answer: dict, now: float) -> Group:

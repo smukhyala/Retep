@@ -27,6 +27,10 @@ class Reasoner(ABC):
     def explain(self, facts: list[Fact], project_names: dict[str, str]) -> list[Statement]:
         """Return cited statements, or raise ReasonerError. project_names maps ID to name."""
 
+    def ask(self, question: str, facts: list[Fact], project_names: dict[str, str]) -> list[Statement]:
+        """Answer a question from the facts alone, as explain does."""
+        raise ReasonerError(f"{self.name} cannot answer questions.")
+
     def stop(self) -> None:
         """End any work in progress, because Retep is stopping."""
 

@@ -1,0 +1,275 @@
+import json
+import time
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+from rich.console import Console
+
+from retep import askcommand, client, commands, connectcommands, daemon, github, granola, keychain, repl, today
+from retep.collectors import granola as notes_collector
+from retep.collectors.base import Context
+from retep.collectors.school import SchoolCollector
+from retep.config import Config
+from retep.explain import ask_input
+from retep.models import Fact, Job, Report
+from retep.reasoner import base as reasoners
+from retep.status import StatusView
+from retep.store import Store
+
+NOW = 1_780_000_000.0
+KEY = "grn_SECRET-KEY"
+
+
+def show(renderable):
+    console = Console(width=140, color_system=None, record=True)
+    console.print(renderable)
+    return console.export_text()
+
+
+def event(title, start, hours=1.0, all_day=False):
+    return {"ref": "aaaaaa", "title": title, "start": start, "end": start + hours * 3600, "all_day": all_day, "place": ""}
+
+
+def assignment(name, due_at, missing=False):
+    return {"name": name, "course": "MATH 1", "due_at": due_at, "missing": missing, "elsewhere": False}
+
+
+def pull(number, **changes):
+    return {
+        "repository": "me/app", "number": number, "title": "A change", "draft": False, "updated_at": NOW - 60,
+        "review": None, "branch": "x", "author": "me", "checks": None, **changes,
+    }
+
+
+def test_today_puts_what_presses_most_first():
+    hour = 3600
+    found = {
+        "jobs": [{"id": "7f3a01", "project_name": "app", "state": "needs_approval"}, {"id": "b", "project_name": "app", "state": "running"}],
+        "google": {
+            "events": [event("Interview", NOW + 1800), event("Yesterday", NOW - 30 * hour), event("Next week", NOW + 90 * hour)],
+            "mail": [
+                {"ref": "1", "account": "a", "from": "Ann <ann@example.com>", "subject": "Lunch", "at": NOW, "important": True, "group": "primary"},
+                {"ref": "2", "account": "a", "from": "Shop", "subject": "Sale", "at": NOW, "important": True, "group": "promotions"},
+                {"ref": "3", "account": "a", "from": "Bob", "subject": "Hello", "at": NOW, "important": False, "group": "primary"},
+            ],
+        },
+        "canvas": {"assignments": [
+            assignment("Essay", NOW + 50 * hour), assignment("Problem set", NOW + 5 * hour),
+            assignment("Old quiz", NOW - 24 * hour, missing=True), assignment("Handed in late", NOW - 24 * hour),
+            assignment("Far away", NOW + 500 * hour), assignment("Undated", None),
+        ]},
+        "github": [pull(4, checks="FAILURE"), pull(5)],
+        "projects": {"active": [{"name": "app", "last_active": NOW - 60}]},
+    }
+    chosen = today.pick(found, NOW)
+    things = today.first_things(chosen, NOW)
+    assert len(things) == 3
+    assert "Interview, in 30 min" in things[0] and "Problem set" in things[1] and "7f3a01" in things[2]
+    text = show(today.render_today(chosen, {"github": "GitHub did not answer."}, NOW))
+    for there in ("DO FIRST", "Interview", "Essay", "Old quiz", "Lunch", "#4", "checks failing", "Problem with github"):
+        assert there in text
+    for absent in ("Yesterday", "Next week", "Sale", "Hello", "Handed in late", "Far away", "Undated"):
+        assert absent not in text
+    quiet = today.pick({"jobs": [], "projects": found["projects"]}, NOW)
+    assert today.first_things(quiet, NOW) == ["Go on with app, where you worked last"]
+    assert today.first_things(today.pick({"jobs": []}, NOW), NOW) == []
+
+
+def test_today_shows_the_rest_when_a_source_fails(monkeypatch, capsys):
+    class Daemon:
+        def get(self, path):
+            return {"jobs": {"jobs": []}, "status": {"active": [], "refreshed_at": None}}[path.strip("/")]
+
+        def post(self, path, body=None, timeout=0):
+            raise client.NoAnswer("It did not answer.")
+
+    monkeypatch.setattr(client, "Client", Daemon)
+    monkeypatch.setattr(today.canvascommands, "fresh_assignments", lambda: {"assignments": [], "error": "no token"})
+    monkeypatch.setattr(github, "my_pulls", lambda: [pull(9)])
+    assert today.run_today([], True) == 0
+    answer = json.loads(capsys.readouterr().out)
+    assert answer["problems"] == {"google": "It did not answer.", "canvas": "no token"}
+    assert answer["pulls"][0]["number"] == 9
+
+
+def test_facts_older_than_a_minute_are_looked_up_again():
+    class Daemon:
+        def __init__(self, at, fails=False):
+            self.at, self.fails, self.posts = at, fails, 0
+
+        def get(self, path):
+            return {"refreshed_at": self.at, "from": "store"}
+
+        def post(self, path, body=None, timeout=0):
+            self.posts += 1
+            if self.fails:
+                raise client.NoAnswer()
+            return {"from": "refresh"}
+
+    assert commands.fresh_status(Daemon(time.time()))["from"] == "store"
+    assert commands.fresh_status(Daemon(None))["from"] == "store"
+    assert commands.fresh_status(Daemon(time.time() - 300))["from"] == "refresh"
+    failing = Daemon(time.time() - 300, fails=True)
+    assert commands.fresh_status(failing)["from"] == "store" and failing.posts == 1
+
+
+def fact(kind, project_id=None, number=0, **value):
+    return Fact(f"{kind}:{project_id or 'machine'}:{number}", project_id, "x", kind, value, "x", 1.0)
+
+
+def test_a_question_takes_personal_facts_along_only_when_told():
+    view = StatusView(active=[], quiet=["app", "ap"], missing=[], running=[], errors=[], generated_at=1.0, refreshed_at=1.0, refreshing=False, moved={}, project_names={"p1": "app", "p2": "ap"})
+    stored = [
+        fact("git.commit", "p1", subject="work"), fact("git.commit", "p2", subject="other"),
+        fact("google.mail", subject="Lunch"), fact("canvas.assignment", name="Essay"), fact("google.account", account="a@example.com"),
+    ]
+    job = Job("7f3a01", "p2", "ap", "Fix it", "codex", "edit", "cli", "local", "succeeded", 5.0, report=Report("done", "Fixed.", None, None))
+    facts, names = ask_input("What about App?", view, stored, [job], False)
+    kinds = [found.kind for found in facts]
+    assert kinds == ["git.commit", "retep.job"] and names == {"p1": "app"}
+    assert facts[1].value["report"] == "Fixed."
+    facts, _ = ask_input("What about App?", view, stored, [job], True)
+    assert [found.kind for found in facts] == ["git.commit", "google.mail", "canvas.assignment", "retep.job"]
+
+
+@pytest.fixture
+def store(tmp_path):
+    opened = Store(tmp_path / "retep.db")
+    yield opened
+    opened.close()
+
+
+def test_ask_route_answers_with_sources_and_fails_in_one_line(store, monkeypatch):
+    class Asked(reasoners.Reasoner):
+        name = "codex"
+
+        def explain(self, facts, project_names):
+            return []
+
+        def ask(self, question, facts, project_names):
+            self.got = (question, [found.id for found in facts])
+            return [reasoners.Statement("Go.", ["google.mail:machine:0", "invented"]), reasoners.Statement("No source.", [])]
+
+    asked = Asked()
+    monkeypatch.setitem(reasoners._reasoners, "codex", asked)
+    monkeypatch.setattr(store, "facts", lambda: [fact("google.mail", subject="Lunch")])
+    server = TestClient(daemon.create_app(store, Config(roots=[], exclude=[])))
+    assert server.post("/ask", json={"question": "What now?"}).json()["statements"] == []
+    assert not hasattr(asked, "got")
+    answer = server.post("/ask", json={"question": "What now?", "personal": True}).json()
+    assert answer["statements"] == [{"text": "Go.", "fact_ids": ["google.mail:machine:0"]}]
+    text = show(askcommand.render_answer(answer, True))
+    assert "Go." in text and "based on: google.mail" in text
+    monkeypatch.setattr(asked, "ask", lambda *given: reasoners.Reasoner.ask(asked, *given))
+    failed = server.post("/ask", json={"question": "What now?", "personal": True}).json()
+    assert failed["error"] == "codex cannot answer questions."
+
+
+def test_a_question_is_kept_whole():
+    assert repl.split_line("/ask what's left? --personal") == ["/ask", "--personal", "what's left?"]
+    assert repl.split_line('ask "what is left?"') == ["ask", "what is left?"]
+    assert repl.split_line("/skydive don't stop") == ["/skydive", "don't stop"]
+    assert repl.split_line("/ask") == ["/ask"]
+    with pytest.raises(commands.UsageError):
+        askcommand.run_ask(["--personal"], False)
+
+
+def test_school_reads_only_terms(tmp_path):
+    for path in ("Fall2026/CS1/hw/one.pdf", "Spring2026/ART2/essay.docx", "Fall2025/loose.pdf", "Fall2026/CS1/node_modules/x.py",
+                 "Registration/health.pdf", "Fall2026/CS1/.git/a.txt", "Fall2026/CS1/movie.mov"):
+        (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / path).write_text("PRIVATE TEXT")
+    (tmp_path / "Fall2026/CS1/link.pdf").symlink_to(tmp_path / "Registration/health.pdf")
+    config = Config(roots=[], exclude=[])
+    context = Context(config=config, projects=[], now=NOW)
+    assert SchoolCollector().collect(context) == []
+    config.school = tmp_path
+    facts = SchoolCollector().collect(context)
+    courses = [(found.value["term"], found.value["course"], found.value["files"]) for found in facts if found.kind == "school.course"]
+    assert courses == [("Fall2026", "CS1", 1), ("Spring2026", "ART2", 1), ("Fall2025", "", 1)]
+    files = sorted(found.value["path"] for found in facts if found.kind == "school.file")
+    assert files == ["Fall2026/CS1/hw/one.pdf", "Spring2026/ART2/essay.docx"]
+    assert "health" not in str(facts) and "PRIVATE" not in str(facts)
+
+
+def test_school_folder_is_chosen_and_forgotten(store, tmp_path):
+    (tmp_path / "school/Fall2026/CS1").mkdir(parents=True)
+    (tmp_path / "school/Fall2026/CS1/a.pdf").write_text("x")
+    config = Config(roots=[], exclude=[])
+    from retep import config as settings
+
+    settings.save(config)
+    server = TestClient(daemon.create_app(store, config))
+    assert server.post("/school", json={"path": str(tmp_path)}).status_code == 400
+    answer = server.post("/school", json={"path": str(tmp_path / "school")}).json()
+    assert answer["courses"][0]["course"] == "CS1" and settings.load().school is not None
+    assert "CS1" in show(connectcommands.render_school(answer, time.time()))
+    assert server.post("/school", json={"path": None}).json() == {"folder": None, "error": None, "courses": [], "files": []}
+    assert settings.load().school is None
+
+
+@pytest.fixture
+def notes_api(monkeypatch):
+    """Stands in for Granola, with two pages of made-up notes."""
+    seen = []
+
+    def answer(request):
+        seen.append(request)
+        if request.headers["Authorization"] != f"Bearer {KEY}":
+            return httpx.Response(401)
+        if request.url.path.endswith("/notes"):
+            second = "cursor" in request.url.params
+            note = {"id": "not_2" if second else "not_1", "title": None if second else "Planning", "created_at": "2026-12-20T15:30:00Z"}
+            return httpx.Response(200, json={"notes": [note], "hasMore": not second, "cursor": None if second else "next"})
+        return httpx.Response(200, json={
+            "id": "not_1", "title": "Planning", "created_at": "2026-12-20T15:30:00Z", "summary_markdown": "We **agreed**.",
+            "attendees": [{"name": "Ann", "email": "ann@example.com"}],
+        })
+
+    original = httpx.Client
+    monkeypatch.setattr(granola.httpx, "Client", lambda **given: original(transport=httpx.MockTransport(answer), **given))
+    notes_collector.COLLECTOR.forget()
+    return seen
+
+
+def test_granola_is_connected_read_and_forgotten(store, notes_api):
+    config = Config(roots=[], exclude=[])
+    from retep import config as settings
+
+    settings.save(config)
+    server = TestClient(daemon.create_app(store, config))
+    refused = server.post("/granola", json={"key": "wrong"})
+    assert refused.status_code == 400 and "does not accept" in refused.text and not config.granola
+    texts = []
+    connected = server.post("/granola", json={"key": KEY})
+    texts.append(connected.text)
+    answer = connected.json()
+    assert [note["title"] for note in answer["notes"]] == ["Planning", "(no title)"]
+    opened = server.get(f"/granola/note/{answer['notes'][0]['ref']}")
+    texts.append(opened.text)
+    assert "agreed" in opened.json()["text"] and opened.json()["people"] == ["Ann"]
+    assert "agreed" in show(connectcommands.render_note(opened.json()))
+    assert server.get("/granola/note/nope").status_code == 400
+    assert "agreed" not in str(store.facts())
+    for request in notes_api:
+        assert request.method == "GET" and "transcript" not in str(request.url)
+    for text in [*texts, str(store.facts())]:
+        assert KEY not in text
+    assert server.post("/granola/off").json() == {"connected": False, "error": None, "notes": []}
+    assert keychain.load("granola") is None and not settings.load().granola
+
+
+def test_a_listed_session_without_a_process_says_so(monkeypatch):
+    from retep import agentsview
+
+    class Done:
+        returncode = 1
+        stdout = ""
+        stderr = "couldn't confirm"
+
+    monkeypatch.setattr(agentsview.subprocess, "run", lambda *args, **given: Done())
+    listed = json.dumps([{"id": "bf", "kind": "background", "state": "blocked", "cwd": "/p/mint", "startedAt": 1}])
+    Done.returncode, Done.stdout = 0, listed
+    sessions = agentsview.claude_sessions()
+    assert "not running" in str(sessions)
