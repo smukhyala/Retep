@@ -170,10 +170,10 @@ Claude made these without asking Sanjay, on 21 and 22 December 2026. Each line s
 - **I22** Commands about accounts ask them each time. `status` looks again when its facts are over a minute old, and Canvas after two.
   - Why: Something added a moment ago must show. Canvas takes about 15 seconds.
   - If wrong: these commands take a few seconds. If a source does not answer, what is known shows with its age.
-- **I23** `today` chooses what to do first by fixed rules: what starts within the hour, is due within a day, waits for the person, then what is due later.
+- **I23** `today` chooses what to do first by fixed rules: what starts within the hour, is due within a day, waits for the person, then what is due later. To-dos over a week late, and pull requests untouched for a month, come last. Canvas work that is off the to-do list is still shown, but not put first.
   - Why: It is quick, costs nothing and can be checked, and mail and calendar go to no model.
-  - If wrong: change `first_things` in `today.py`.
-- **I24** `ask` sends the reasoner facts about projects and jobs. What comes from accounts and courses goes along only with `--personal`, for one question.
+  - If wrong: change `first_items` in `today.py`.
+- **I24** `ask` sends the reasoner facts about projects and jobs. To-dos and what comes from accounts and courses go along only with `--personal`, for one question.
   - Why: The person was told such data goes to no model, so it is their choice each time. No message text, event description or file content is ever sent.
   - If wrong: `PERSONAL` in `explain.py` lists what may go.
 - **I25** `school` looks only in folders named after a term, and reads names and dates.

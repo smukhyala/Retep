@@ -190,6 +190,7 @@ def test_schema_allows_no_extra_properties(fake):
 def test_prompt_is_not_in_process_arguments(fake):
     explain([fact(0, value={"subject": "Unmistakable subject", "at": 1.0})])
     seen = fake.seen()
+    assert "It is now" in seen["stdin"], "or the times in the facts mean nothing"
     assert "Unmistakable subject" in seen["stdin"]
     for argument in seen["argv"]:
         assert "Unmistakable subject" not in argument

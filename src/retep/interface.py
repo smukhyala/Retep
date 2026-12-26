@@ -109,6 +109,7 @@ class Interface:
             view = daemon_client.get("/status")
             jobs = daemon_client.get("/jobs")["jobs"]
             code = daemon_client.get("/health").get("code")
+            todos = _todos(daemon_client)
         except launcher.NotSetUp:
             print("Welcome to Retep. First choose where it may look for projects: /init")
             return
@@ -121,13 +122,13 @@ class Interface:
             print(commands.one_line(str(error)), file=sys.stderr)
             print("To see what is wrong: /doctor", file=sys.stderr)
             return
-        console.print(home.render_home(view, jobs, time.time()))
+        console.print(home.render_home(view, jobs, time.time(), todos))
         if code != launcher.code_version():
             console.print(
                 Text("\nThe background service runs another version of Retep. /daemon restart"),
                 style="yellow",
             )
-        console.print(Text("\n/guide shows what you can do, with examples · /help lists commands", style="dim"))
+        console.print(Text("\n/today says what to do first · /guide explains the rest · /help lists commands", style="dim"))
 
     def _clear_and_show_home(self) -> None:
         Console().clear()
@@ -177,6 +178,13 @@ class _History(FileHistory):
             return
         if re.match(r"\s*(retep\s+)?/?connect\s+\S+\s+\S", string) is None:
             super().store_string(string)
+
+
+def _todos(daemon_client) -> list[dict]:
+    try:
+        return daemon_client.get("/todos")["items"]
+    except client.RequestFailed:
+        return []  # A daemon with older code has none. The rest still shows.
 
 
 def _history_file():
