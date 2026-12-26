@@ -153,7 +153,6 @@ MIGRATIONS = [
             title TEXT NOT NULL,
             category TEXT NOT NULL,
             due REAL,
-            found_due REAL,
             state TEXT NOT NULL,
             source TEXT NOT NULL,
             source_key TEXT,
@@ -168,6 +167,13 @@ MIGRATIONS = [
         """,
         # Mails and notes that were looked through for to-dos. Only their IDs are kept.
         "CREATE TABLE harvested (source_key TEXT PRIMARY KEY, at REAL NOT NULL)",
+    ],
+    [
+        # The day that the source of a to-do gave last. If due differs, the person chose it.
+        "ALTER TABLE todos ADD COLUMN found_due REAL",
+        "UPDATE todos SET found_due = due",
+        # Who finished, deleted or reopened it last: "you" or "canvas".
+        "ALTER TABLE todos ADD COLUMN moved_by TEXT",
     ],
 ]
 

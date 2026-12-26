@@ -200,6 +200,9 @@ def run_todo(args: list[str], as_json: bool) -> int:
             jobcommands._print_json(answer)
             return 0
         Console().print(render_todos(answer["items"], time.time(), verb == "all"))
+        for item in answer["left"]:
+            title = first_line(item["title"], todo.MAX_TITLE)
+            print(f"Off by itself, because Canvas no longer lists it: {title}. Not done? retep todo reopen {item['id']}")
         if answer["error"]:
             print("Problem: " + clean(answer["error"]), file=sys.stderr)
         if verb == "all":

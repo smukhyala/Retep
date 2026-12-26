@@ -10,6 +10,7 @@ from retep.discovery import discover
 from retep.jobstore import JobStore
 from retep.models import JobRequest
 from retep.store import Store
+from retep.todostore import TodoStore
 
 
 def make_version_1() -> None:
@@ -101,6 +102,24 @@ def test_failed_migration_changes_nothing(retep_home, monkeypatch):
     with pytest.raises(sqlite3.OperationalError):
         schema.connect(paths.db_path())
     assert tables() == before
+
+
+def test_a_to_do_list_of_an_earlier_checkout_gets_the_new_columns(retep_home):
+    connection = sqlite3.connect(paths.db_path())
+    for statements in schema.MIGRATIONS[:6]:
+        for statement in statements:
+            connection.execute(statement)
+    connection.execute(
+        "INSERT INTO todos (title, category, due, state, source, about, is_new, can_research, created_at)"
+        " VALUES ('HW 5', 'School', 9.0, 'open', 'canvas', '', 0, 0, 1.0)"
+    )
+    connection.execute("PRAGMA user_version = 6")
+    connection.commit()
+    connection.close()
+    todos = TodoStore(paths.db_path())
+    assert (todos.items()[0]["found_due"], todos.items()[0]["moved_by"]) == (9.0, None)
+    assert todos.add("Call Sam", "Personal", 2.0) is not None
+    todos.close()
 
 
 def test_new_and_migrated_databases_are_equal(retep_home, tmp_path):

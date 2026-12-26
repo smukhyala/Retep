@@ -166,6 +166,27 @@ def test_the_last_canvas_work_leaves_too_but_not_that_of_a_closed_course(world, 
     assert todos.items() == []
 
 
+def test_canvas_work_that_left_by_itself_says_so_and_comes_back(shell, world, todos, capsys):
+    world.config.canvas = "canvas.example.com"
+    work = {"name": "HW 5", "course": "MATH 1", "url": "https://c/5", "due_at": time.time() + 3600, "missing": False, "elsewhere": False}
+    quiz = {**work, "name": "Quiz", "url": "https://c/6"}
+    facts(world.store, "canvas.closed", {"courses": [], "addresses": []})
+    facts(world.store, "canvas.assignment", work, quiz)
+    assert shell("todo", []) == 0 and "by itself" not in capsys.readouterr().out
+    facts(world.store, "canvas.assignment", quiz)
+    assert shell("todo", []) == 0
+    assert "no longer lists it: HW 5 (MATH 1). Not done? retep todo reopen 1" in capsys.readouterr().out
+    facts(world.store, "canvas.assignment", work, quiz)
+    assert shell("todo", []) == 0
+    assert "by itself" not in capsys.readouterr().out and len(todos.items()) == 2
+    # What the person decides outlives what Canvas says, both ways.
+    facts(world.store, "canvas.assignment", quiz)
+    shell("todo", [])
+    assert shell("todo", ["reopen", "1"]) == 0 and shell("todo", ["complete", "quiz"]) == 0
+    assert shell("todo", []) == 0
+    assert [item["title"] for item in todos.items()] == ["HW 5 (MATH 1)"]
+
+
 def test_status_says_which_canvas_work_was_ticked_off_here(shell, web, world, todos, capsys):
     world.config.canvas = "canvas.example.com"
     work = {"name": "HW 5", "course": "MATH 1", "url": "https://c/5", "due_at": time.time() + 3600, "missing": False, "elsewhere": False}

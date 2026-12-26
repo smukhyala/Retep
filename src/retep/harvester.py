@@ -86,7 +86,10 @@ class Harvester:
                 log.exception("looking for to-dos failed")
 
     def follow_canvas(self, now: float) -> None:
-        """Add what is open on Canvas, and finish what no longer is."""
+        """Add what is open on Canvas, and finish what no longer is.
+
+        What was finished this way opens again if Canvas shows it again. What the person decided stays.
+        """
         if self._config.canvas is None:
             return
         for problem in self._store.errors():
@@ -102,8 +105,12 @@ class Harvester:
                 answered = True
                 closed = tuple(fact.value["addresses"])
         known = {}
-        for item in self.todos.items():
-            if item["source"] == "canvas":
+        for item in self.todos.items(None):
+            if item["source"] != "canvas":
+                continue
+            if item["state"] == "done" and item["moved_by"] == "canvas" and item["source_key"] in open_now:
+                item = self.todos.move(item["id"], "open", now, "canvas")
+            if item["state"] == "open":
                 known[item["source_key"]] = item
         for url, work in open_now.items():
             title = todo.tidy_title(f"{work['name']} ({work['course']})")
@@ -119,8 +126,8 @@ class Harvester:
             return  # Such as in the first moments after connecting.
         for url, item in known.items():
             # A course that Canvas does not show says nothing about its work.
-            if url not in open_now and not url.startswith(closed):
-                self.todos.move(item["id"], "done", now)
+            if url not in open_now and not url.startswith(closed) and item["moved_by"] != "you":
+                self.todos.move(item["id"], "done", now, "canvas")
 
     def read_new(self, now: float) -> list[dict]:
         """Look through mail and notes that were not looked through before."""

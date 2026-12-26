@@ -15,9 +15,10 @@ class TodoStore:
     """Every query about to-dos. Safe to share between threads.
 
     A to-do is {"id", "title", "category", "due", "found_due", "state", "source", "source_key", "about",
-    "is_new", "project", "can_research", "job_id", "created_at", "finished_at"}. source is
+    "is_new", "project", "can_research", "job_id", "created_at", "finished_at", "moved_by"}. source is
     "you", "paste", "mail", "granola" or "canvas", and about says which one, for the person.
-    found_due is the day the source gave last. If due differs, the person chose it.
+    found_due is the day the source gave last. If due differs, the person chose it. moved_by is
+    "you" or "canvas", whoever changed its state last, or None.
     """
 
     def __init__(self, path: Path):
@@ -97,14 +98,14 @@ class TodoStore:
                 self._connection.execute(f"UPDATE todos SET {name} = ? WHERE id = ?", (value, todo_id))
             return self._one(todo_id)
 
-    def move(self, todo_id: int, state: str, now: float) -> dict:
-        """Finish, delete or reopen a to-do and return it."""
+    def move(self, todo_id: int, state: str, now: float, by: str = "you") -> dict:
+        """Finish, delete or reopen a to-do and return it. by is who does it: "you" or "canvas"."""
         if state not in STATES:
             raise ValueError(f"{state} is not a state.")
         with self._writing():
             self._connection.execute(
-                "UPDATE todos SET state = ?, finished_at = ?, is_new = 0 WHERE id = ?",
-                (state, None if state == "open" else now, todo_id),
+                "UPDATE todos SET state = ?, finished_at = ?, moved_by = ?, is_new = 0 WHERE id = ?",
+                (state, None if state == "open" else now, by, todo_id),
             )
             return self._one(todo_id)
 
