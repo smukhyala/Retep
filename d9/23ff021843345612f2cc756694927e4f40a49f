@@ -1,0 +1,35 @@
+README.md
+  s_cc40409b0fa6e7::t_dcdfe15d2ad73d 67
+docs/decisions.md
+  s_cc40409b0fa6e7::t_1d45b324e75575 248-250
+src/retep/commands.py
+  s_cc40409b0fa6e7::t_ad09154e0db0b9 732
+src/retep/docommand.py
+  s_cc40409b0fa6e7::t_84d3984eddea3d 108-110
+src/retep/github.py
+  s_cc40409b0fa6e7::t_2e19dcc660fb65 18,24-33,75-88,90-98,206-212,284-321,349,356-357,361-362,368,394,410-411,415-421,427-429,431,434,439
+src/retep/guide.py
+  s_cc40409b0fa6e7::t_bfb6438bcb6597 28,76
+src/retep/today.py
+  s_cc40409b0fa6e7::t_55bc88336ad856 37,102,110-112,184,192-195,227,235-236
+tests/test_today.py
+  s_cc40409b0fa6e7::t_377d1d3a0e022d 46-53,74,105,112-137,235,240,255
+tests/test_usage.py
+  s_cc40409b0fa6e7::t_5fd50a18f01779 303-314,316-317,319-324,333,338-380,387
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "d923ff021843345612f2cc756694927e4f40a49f",
+  "prompts": {},
+  "sessions": {
+    "s_cc40409b0fa6e7": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "672c1a94-5895-4cfc-9d61-40e03d0aa4b5",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "smukhyala <smukhyala@gmail.com>"
+    }
+  }
+}
