@@ -1,0 +1,23 @@
+src/retep/daemon.py
+  s_cc40409b0fa6e7::t_4b1b0a3a78ad64 48,359-375,382
+src/retep/processes.py
+  s_cc40409b0fa6e7::t_3986d0548327fa 8,35-37,433-445
+tests/test_daemon.py
+  s_cc40409b0fa6e7::t_cc5af770986694 3,484-503
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "e0c4d7145c01476bc6c4ee88e0cd50718bc3c2e6",
+  "prompts": {},
+  "sessions": {
+    "s_cc40409b0fa6e7": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "672c1a94-5895-4cfc-9d61-40e03d0aa4b5",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "smukhyala <smukhyala@gmail.com>"
+    }
+  }
+}
