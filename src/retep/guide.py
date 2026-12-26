@@ -111,6 +111,7 @@ TOPICS: dict[str, Topic] = {
                 "/run PuzzleEngine Fix the slow page --agent claude",
                 "Use Claude Code. Without this, jobs use Codex.",
             ),
+            ("/run PuzzleEngine Rename the helpers --agent claude --model haiku", "Choose the model too, by the name its agent uses."),
             (
                 "/run PuzzleEngine Write tests for the parser --async",
                 "You are leaving: the agent decides small things itself and lists them. Keep the lid open.",
@@ -129,6 +130,8 @@ TOPICS: dict[str, Topic] = {
         "Every job has a short ID, such as e8a40d. Tab completes it.",
         [
             ("/jobs", "All jobs, newest first."),
+            ("/jobs PuzzleEngine", "Only those of one project."),
+            ("/jobs copies", "What finished jobs left on your disk, with sizes. Clears what is merged, and asks first."),
             ("/jobs e8a40d", "One job's report, branch and next step."),
             ("/review e8a40d", "See what changed, run the tests, then open a pull request, ask for a fix or drop it."),
             ("/notify on", "A notification when a job ends or an agent needs you. Off until you turn it on."),

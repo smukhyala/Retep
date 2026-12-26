@@ -6,7 +6,7 @@ import pytest
 from rich.text import Text
 from typer.testing import CliRunner
 
-from retep import cli, client, gitio, jobcommands, jobrender, repl
+from retep import cli, client, gitio, jobcommands, jobrender, repl, runner
 
 HOSTILE = "[red]Fix\x1b[2J\nseams"
 
@@ -177,10 +177,18 @@ def test_run_sends_the_request_and_prints_where_it_starts(fake):
         "profile": "read",
         "agent": "codex",
         "from_ref": "dev",
+        "model": None,
         "origin": "cli",
         "submission_id": "s1",
     }
     assert fake.posts() == [("/jobs", body)]
+
+
+def test_run_takes_a_model_and_says_so(fake):
+    fake.answers["/jobs"] = {"job": job(model="opus"), "created": True}
+    output = shell("run", "app", "look", "--model", "opus").output
+    assert fake.posts()[0][1]["model"] == "opus"
+    assert "Runs: codex (opus), with the profile edit" in output
 
 
 def test_run_without_uncommitted_changes_or_repository_says_nothing_of_them(fake):
@@ -211,6 +219,37 @@ def test_jobs_lists_and_shows_one(fake):
     assert shell("jobs", "7f").output.strip() == "ONE 7f3a01"
 
 
+def test_jobs_can_be_narrowed_to_a_project(fake):
+    fake.answers["/jobs?project=My%20App%26x"] = {"jobs": [job()], "project": "My App&x"}
+    fake.answers["/jobs?project=notes"] = {"jobs": [], "project": "notes"}
+    assert "TABLE" in shell("jobs", "My App&x").output
+    assert "TABLE" in shell("jobs", "My", "App&x").output
+    assert shell("jobs", "notes").output == "No jobs in notes yet. Start one: retep run notes <task>\n"
+    # A project's name can look like the start of an ID.
+    fake.answers["/jobs/cafe"] = client.RequestFailed("There is no job cafe.")
+    fake.answers["/jobs?project=cafe"] = {"jobs": [job()], "project": "cafe"}
+    assert "TABLE" in shell("jobs", "cafe").output
+    fake.answers["/jobs?project=cafe"] = client.RequestFailed("There is no job or project cafe.")
+    result = shell("jobs", "cafe")
+    assert result.exit_code == 1 and "There is no job cafe." in result.output
+
+
+def test_a_cleared_job_is_not_offered_to_resume(fake, monkeypatch):
+    shown = []
+    monkeypatch.setattr(jobrender, "render_jobs", lambda jobs, now: shown.append([one["id"] for one in jobs]) or "")
+    cleared = job(id="a1", state="succeeded", worktree=None, branch="retep/a1")
+    folder = job(id="b2", state="succeeded", worktree=None, branch=None)
+    cancelled = job(id="c3", state="cancelled", worktree="/w", branch="retep/c3")
+    fake.answers["/jobs"] = {"jobs": [cleared, folder, cancelled]}
+    shell("resume")
+    shell("logs")
+    assert shown == [["b2"], ["a1", "b2", "c3"]]
+
+
+def test_resume_is_offered_for_what_the_runner_resumes():
+    assert sorted(jobcommands.STATES_FOR["resume"]) == sorted(runner.RESUMABLE)
+
+
 def test_a_command_without_an_id_lists_what_it_can_be_used_on(fake, monkeypatch):
     shown = []
     monkeypatch.setattr(jobrender, "render_jobs", lambda jobs, now: shown.append([one["id"] for one in jobs]) or "")
@@ -226,7 +265,7 @@ def test_a_command_without_an_id_lists_what_it_can_be_used_on(fake, monkeypatch)
 
 @pytest.mark.parametrize("job_id", ["..", "a/diff", "a?x=1", ""])
 def test_an_id_cannot_name_another_route(fake, job_id):
-    for command in ["jobs", "stop", "logs", "approve", "resume"]:
+    for command in ["stop", "logs", "approve", "resume"]:
         result = shell(command, job_id)
         assert result.exit_code == 1 and "There is no job" in result.output
     assert fake.requests == []
@@ -429,7 +468,7 @@ def test_job_text_is_escaped_in_the_terminal(fake, terminal):
         ["run", "app", "x", "--bogus"],
         ["run", "app", "x", "--profile", "--follow"],
         ["projects", "allow", "app", "--setup", "--no-setup"],
-        ["jobs", "a", "b"],
+        ["jobs", "--bogus"],
         ["logs", "--json"],
         ["logs", "a", "--follow=1"],
         ["stop", "--json"],

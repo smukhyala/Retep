@@ -247,12 +247,12 @@ def run_init(args: list[str], as_json: bool) -> int:
     # With --json, stdout carries only the JSON answer.
     out = sys.stderr if as_json else sys.stdout
     target = config.file()
-    print("Retep will look for projects in:", file=out)
-    found = False
+    if current.roots:
+        print("Retep will look for projects in:", file=out)
+    else:
+        print("Retep has no folder to look in yet. You choose it in the next step.", file=out)
     for root in current.roots:
-        there = root.is_dir()
-        found = found or there
-        print(f"  {one_line(str(root))}{'' if there else '  (it is not there)'}", file=out)
+        print(f"  {one_line(str(root))}{'' if root.is_dir() else '  (it is not there)'}", file=out)
     if exclude:
         print("and will skip:", file=out)
     for folder in exclude:
@@ -260,13 +260,13 @@ def run_init(args: list[str], as_json: bool) -> int:
     written = False
     if existing:
         print("These are already set. To change them: retep folders", file=out)
-    elif _confirm(f"Write these to {target}?", out):
+    elif _confirm(f"Write these settings to {target}?", out):
         config.save(current)
         written = True
-        if found:
+        if current.roots:
             print("Saved. Next: retep status", file=out)
         else:
-            print("Saved. None of them is there, so choose your own: retep folders add <path>", file=out)
+            print("Saved. Now choose a folder: retep folders add <path>", file=out)
     else:
         print("Nothing was written.", file=out)
     if as_json:
@@ -751,10 +751,14 @@ COMMANDS: dict[str, Command] = {
     ),
     "run": Command(
         "run",
-        "Start a job: run <project> <task>. Options: --profile, --from, --agent, --follow, --async.",
+        "Start a job: run <project> <task>. Options: --profile, --from, --agent, --model, --follow, --async.",
         jobcommands.run_run,
     ),
-    "jobs": Command("jobs", "List jobs, or show one: jobs <id>.", jobcommands.run_jobs),
+    "jobs": Command(
+        "jobs",
+        "List jobs, those of one project, or show one: jobs [<project> or <id>]. Free disk space: jobs copies.",
+        jobcommands.run_jobs,
+    ),
     "review": Command(
         "review",
         "Look at a job's work, test it, then open a pull request, ask for more or drop it: review <id>.",

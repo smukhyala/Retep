@@ -13,9 +13,11 @@ Routes, all JSON. This is the contract between daemon and commands:
                                   {"name", "path", "allowed": false, "setup_command": null}
     POST /jobs                    body {"project", "prompt", "profile" = "edit",
                                         "agent" = null, "from_ref" = null, "origin" = "cli",
-                                        "submission_id" = null}, as models.JobRequest
+                                        "submission_id" = null, "model" = null}, as
+                                        models.JobRequest
                                   {"job": Job, "created": bool}
-    GET  /jobs                    {"jobs": [Job]}, newest first, at most 50
+    GET  /jobs?project=           {"jobs": [Job], "project": str | null}, newest first, at most
+                                  50. Without a project, those of all
     GET  /jobs/{id}               {"job": Job, "attempts": [Attempt], "folder": str}
                                   folder is the job's folder, for reading raw output in
                                   attempts/<number>: setup.log, output.jsonl, errors.log
@@ -36,7 +38,7 @@ Routes, all JSON. This is the contract between daemon and commands:
     Job       {"id", "project_id", "project_name", "prompt", "agent", "profile", "origin",
                "machine", "state", "created_at": float, "finished_at": float | null,
                "base_ref", "base_commit", "branch", "worktree", "error", "note",
-               "from_ref": each str | null,
+               "from_ref", "model": each str | null,
                "report": {"outcome", "summary", "requested_profile": str | null,
                           "reason": str | null} | null,
                "uncommitted": int, "changed_files": [str]}
@@ -89,6 +91,7 @@ class SubmitRequest(BaseModel):
     from_ref: str | None = None
     origin: str = "cli"
     submission_id: str | None = None
+    model: str | None = None
 
 
 class ResumeRequest(BaseModel):
@@ -146,12 +149,20 @@ def add_routes(app: FastAPI, runner: Runner, jobs: JobStore, store: Store) -> No
         return _answer(work)
 
     @app.get("/jobs")
-    def list_jobs():
+    def list_jobs(project: str | None = None):
         def work() -> dict:
+            project_id = None
+            name = None
+            if project is not None:
+                found = project_named(store.projects(), project)
+                if found is None:
+                    raise ValueError(f"There is no job or project {project}. See: retep projects")
+                project_id = found.id
+                name = found.name
             listed = []
-            for job in jobs.jobs():
+            for job in jobs.jobs(project_id=project_id):
                 listed.append(_job(job))
-            return {"jobs": listed}
+            return {"jobs": listed, "project": name}
 
         return _answer(work)
 

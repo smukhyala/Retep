@@ -9,6 +9,7 @@ from retep.agents.base import (
     LaunchRequest,
     ParsedEvent,
     base_environment,
+    check_model,
     register,
 )
 from retep.agents.output import (
@@ -46,6 +47,7 @@ class CodexAgent(Agent):
             raise ValueError(NOT_INSTALLED)
         if request.profile not in PROFILES:
             raise ValueError(f"There is no profile named {request.profile}.")
+        check_model(request.model)
         if request.profile == "read":
             access = "read"
         else:
@@ -71,6 +73,7 @@ class CodexAgent(Agent):
             readable=readable,
             writable=[temporary],
             denied=denied,
+            model=request.model,
         )
         environment = base_environment()
         # The person's git and tool settings are unreadable in the sandbox, and git fails

@@ -179,6 +179,10 @@ MIGRATIONS = [
         # When the job's work was seen on a branch of the person's own, or its pull request merged.
         "ALTER TABLE jobs ADD COLUMN landed_at REAL",
     ],
+    [
+        # The model that the person asked for, for the job's agent.
+        "ALTER TABLE jobs ADD COLUMN model TEXT",
+    ],
 ]
 
 

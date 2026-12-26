@@ -123,6 +123,7 @@ class JobStore:
                 state="queued",
                 created_at=now,
                 from_ref=request.from_ref,
+                model=request.model,
             )
             values = _to_columns(asdict(job))
             values["submission_id"] = request.submission_id
@@ -205,11 +206,13 @@ class JobStore:
             raise ValueError(f"{len(rows)} jobs start with {id_or_prefix}. Give more of the ID.")
         return _to_job(rows[0])
 
-    def jobs(self, limit: int = 50) -> list[Job]:
-        """Return the latest jobs, newest first."""
+    def jobs(self, limit: int = 50, project_id: str | None = None) -> list[Job]:
+        """Return the latest jobs, of one project or of all, newest first."""
         with self._lock:
             rows = self._connection.execute(
-                "SELECT * FROM jobs ORDER BY created_at DESC, rowid DESC LIMIT ?", (limit,)
+                "SELECT * FROM jobs WHERE ? IS NULL OR project_id = ?"
+                " ORDER BY created_at DESC, rowid DESC LIMIT ?",
+                (project_id, project_id, limit),
             ).fetchall()
         return _to_jobs(rows)
 
@@ -431,6 +434,9 @@ def _content_hash(request: JobRequest) -> str:
         request.agent,
         request.from_ref,
     ]
+    if request.model is not None:
+        # Only then, so that requests from before there was a choice keep their hash.
+        content.append(request.model)
     return hashlib.sha256(json.dumps(content).encode("utf-8")).hexdigest()
 
 

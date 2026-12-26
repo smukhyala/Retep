@@ -13,7 +13,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 
 import retep.agents  # noqa: F401  (registers the built-in agents)
-from retep import attemptfiles, isolation, jobinput, jobwork, paths, processes
+from retep import attemptfiles, copies, isolation, jobinput, jobwork, paths, processes
 from retep.agents import base
 from retep.config import Config
 from retep.inboxfile import ORIGIN as PHONE
@@ -107,6 +107,7 @@ class Runner:
         project = self._project_named(request.project)
         self._check_allowed(project, request.profile)
         agent = _usable_agent(request.agent or self._config.default_agent)
+        base.check_model(request.model)
         if project.kind == "folder":
             if request.from_ref is not None:
                 raise JobError(f"{project.name} has no repository to start another version from.")
@@ -218,6 +219,14 @@ class Runner:
                 note=jobwork.add_note(job.note, "Its work was discarded. A copy of the changes is in diff.patch."),
             )
             return self._jobs.job(job_id)
+
+    def clear_copy(self, job_id: str) -> Job:
+        """Remove the worktree of a finished job whose work is merged. All else stays."""
+        with self._lock_of(job_id):
+            job = self._jobs.job(job_id)
+            copies.remove(job, self._project_of(job))
+            note = jobwork.add_note(job.note, "Its copy of the project was cleared, because its work is merged.")
+            return self._jobs.update_job(job_id, worktree=None, note=note)
 
     def events(self, job_id: str, after: int = 0) -> list[JobEvent]:
         """Return a job's events with a number above after, in order."""
@@ -382,11 +391,16 @@ class Runner:
                 f"There was no {agent.name} session to continue, so a new one starts from the"
                 " task, the last report and the changes."
             )
+        model = job.model
+        if model is not None and agent.name != job.agent:
+            note = jobwork.add_note(note, f"The model {model} was for {job.agent}, so {agent.name} uses its default.")
+            model = None
         self._jobs.move(
             job.id,
             from_states,
             "queued",
             agent=agent.name,
+            model=model,
             error=None,
             note=note,
             finished_at=None,
@@ -517,12 +531,14 @@ class Runner:
                     session_id=session,
                     denied=denied,
                     mark=mark,
+                    model=job.model,
                 )
             )
             contents = {"setup": setup, "agent": asdict(launch), "folder": str(folder)}
             (attempt_folder / "prompt.txt").write_text(prompt, encoding="utf-8")
             (attempt_folder / "launch.json").write_text(json.dumps(contents), encoding="utf-8")
-            started = f"Attempt {attempt.number} with {agent.name}, profile {profile}"
+            chosen = f" ({job.model})" if job.model is not None else ""
+            started = f"Attempt {attempt.number} with {agent.name}{chosen}, profile {profile}"
             begun = [(_event("started", started, {}), 0)]
             if setup is not None:
                 begun.append((_event("setup_started", redact(setup["command"][-1]), {}), 0))
@@ -775,6 +791,11 @@ def _usable_agent(name: str) -> base.Agent:
 
 
 def _check_worktree(job: Job) -> None:
+    if job.is_cleared():
+        raise JobError(
+            f"The copy of job {job.id} was cleared, because its work is merged. To go on,"
+            f" start a new one: retep run {shlex.quote(job.project_name)} <task>"
+        )
     if job.worktree is None:
         return
     if not job.worktree.is_dir():
