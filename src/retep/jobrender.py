@@ -222,7 +222,7 @@ def _next_steps(job: dict, now: float) -> list[tuple[str, str]]:
     steps = []
     if job.get("waits_until"):
         steps.append(("Start it now instead:", f"retep resume {job_id}"))
-        steps.append(("Stop it:", f"retep stop {job_id}"))
+        steps.append(("Stop it for good, so that it cannot be resumed:", f"retep stop {job_id}"))
         return steps
     if state in ("queued", "running"):
         steps.append(("Watch it:", f"retep logs {job_id} --follow"))

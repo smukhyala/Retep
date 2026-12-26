@@ -273,7 +273,7 @@ Claude made these without asking Sanjay, on 21 and 22 December 2026. Each line s
 
 - **W1** A job that stopped because its plan is used up goes on by itself only after `resume --after-reset`, and only once. If the plan is used up again, the person is asked again.
   - Why: Going on uses the allowance that the person may want for something else.
-  - If wrong: `stop <id>` ends the wait, and `resume <id>` starts the job at once.
+  - If wrong: `resume <id>` starts the job at once. `stop <id>` ends the job itself, as it does for every queued job, and it cannot be resumed then.
 - **W2** Such a job is `queued`, and a file in its folder, `plan.json`, says when it may start.
   - Why: The queue already survives restarts, starts nothing twice and can be stopped. A new state would have to be known everywhere.
   - If wrong: without the file, the job starts at once.

@@ -475,7 +475,7 @@ def _print_waits(job: dict) -> None:
     if job.get("note"):
         print(render.clean(job["note"]))
     print(f"Start it now instead: retep resume {job_id}")
-    print(f"Stop it: retep stop {job_id}")
+    print(f"Stop it for good, so that it cannot be resumed: retep stop {job_id}")
 
 
 def _print_events(events: list[dict]) -> None:
