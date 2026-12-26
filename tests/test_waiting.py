@@ -147,6 +147,48 @@ def test_a_waiting_job_can_start_at_once_and_keeps_its_message(world, stopped):
     assert "Mind the tests" in world.jobs.attempts(stopped.id)[1].prompt
 
 
+def test_what_was_asked_last_is_kept_when_the_plan_is_used_up(world):
+    world.agent.empty = False
+    job = world.wait(world.submit("fake:edit", agent="limited").id)
+    world.agent.empty = True
+    world.runner.resume(job.id, "Use a loop instead")
+    assert world.wait(job.id).state == "failed"
+    # Also when the plan is used up a second time, and after a restart.
+    world.runner.resume(job.id, "Mind the tests")
+    assert world.wait(job.id).state == "failed"
+    world.restart()
+    world.runner.resume(job.id, None, "fake")
+    assert world.wait(job.id).state == "succeeded"
+    prompt = world.jobs.attempts(job.id)[3].prompt
+    assert "Use a loop instead\n\nMind the tests" in prompt
+    # An attempt that worked has answered it.
+    world.runner.resume(job.id, "Shorter names")
+    assert world.wait(job.id).state == "succeeded"
+    assert "Use a loop" not in world.jobs.attempts(job.id)[4].prompt
+
+
+def test_what_was_asked_last_is_kept_until_after_the_reset(world, stopped):
+    world.runner.resume(stopped.id, "Use a loop instead")
+    assert world.wait(stopped.id).state == "failed"
+    world.runner.resume(stopped.id, None, None, after_reset=True)
+    pass_reset(world, stopped.id)
+    assert world.wait(stopped.id).state == "succeeded"
+    assert "Use a loop instead" in world.jobs.attempts(stopped.id)[2].prompt
+
+
+def test_it_is_said_that_an_approval_does_not_last_until_after_the_reset(world):
+    world.agent.empty = False
+    job = world.wait(world.submit("fake:network", agent="limited").id)
+    world.agent.empty = True
+    world.runner.approve(job.id)
+    assert world.wait(job.id).state == "failed"
+    note = world.runner.resume(job.id, None, None, after_reset=True).note
+    assert "You had approved edit+network for the last run only" in note
+    pass_reset(world, job.id)
+    assert world.wait(job.id).state == "succeeded"
+    assert world.jobs.attempts(job.id)[2].profile == "edit"
+
+
 def test_a_plan_that_is_empty_again_stops_the_job_again(world, stopped):
     world.runner.resume(stopped.id, None, None, after_reset=True)
     pass_reset(world, stopped.id)

@@ -1,9 +1,10 @@
 """Jobs whose agent's plan is used up: what is known of the reset, and which jobs wait for it.
 
 plan.json in the job's folder holds {"agent": str, "resets_at": float | null,
-"continue_at": float | null}. It is written when an attempt ends because the plan is used up,
+"continue_at": float | null, "message": str | null}. It is written when an attempt ends because the plan is used up,
 and removed when a later one ends in another way. continue_at is set only when the person asks
-for that. The job is then queued like any other, but the runner leaves it alone until that time.
+for that. message is what the person asked of the attempt that found the plan used up, so that
+the next one gets it too. The job is then queued like any other, but the runner leaves it alone until that time.
 So stopping it, a restart, and never running it twice work as for every queued job.
 """
 
@@ -33,6 +34,7 @@ def _read(job_id: str) -> dict | None:
             "agent": found["agent"],
             "resets_at": found["resets_at"],
             "continue_at": found["continue_at"],
+            "message": found.get("message"),
         }
     except FileNotFoundError:
         return None
@@ -49,12 +51,27 @@ def _write(job_id: str, known: dict) -> None:
     os.replace(new, file)
 
 
-def settle(job_id: str, agent: str, used_up: UsedUp | None) -> None:
-    """Keep how an attempt ended: with a used-up plan, or with None in any other way."""
+def settle(job_id: str, agent: str, used_up: UsedUp | None, message: str | None = None) -> None:
+    """Keep how an attempt ended: with a used-up plan, or with None in any other way.
+
+    message is what the person had asked of that attempt.
+    """
     if used_up is None:
         _file(job_id).unlink(missing_ok=True)
     else:
-        _write(job_id, {"agent": agent, "resets_at": used_up.resets_at, "continue_at": None})
+        known = {"agent": agent, "resets_at": used_up.resets_at, "continue_at": None, "message": message}
+        _write(job_id, known)
+
+
+def ended_so(job_id: str) -> bool:
+    """Say whether a job's last attempt ended because the plan was used up."""
+    return _read(job_id) is not None
+
+
+def unanswered(job_id: str) -> str | None:
+    """Return what the person asked of an attempt that ended because the plan was used up."""
+    known = _read(job_id)
+    return None if known is None else known["message"]
 
 
 def set_start(job_id: str, continue_at: float | None) -> None:

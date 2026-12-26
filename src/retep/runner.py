@@ -184,8 +184,8 @@ class Runner:
             if after_reset and (job.state, job.finished_at) != (asked.state, asked.finished_at):
                 raise JobError(f"Job {job_id} has changed meanwhile. Look at it: retep jobs {job_id}")
             if job.state == "queued" and waiting.waits_until(job_id) is not None:
-                kept = message or job.next_message
-                return self._queue_again(job, ["queued"], kept, agent, None, start_at)
+                asked_for = _both(job.next_message, message)
+                return self._queue_again(job, ["queued"], asked_for, agent, None, start_at)
             if job.state not in RESUMABLE:
                 hint = ""
                 if job.state == "cancelled" and job.changed_files and job.branch is not None:
@@ -194,7 +194,9 @@ class Runner:
                         f" retep run {shlex.quote(job.project_name)} <task> --from {job.branch}"
                     )
                 raise JobError(f"Job {job_id} is {job.state}, so it cannot be resumed.{hint}")
-            return self._queue_again(job, RESUMABLE, message, agent, None, start_at)
+            # Nobody has worked on what was asked last if the plan was used up then.
+            asked_for = _both(waiting.unanswered(job_id), message)
+            return self._queue_again(job, RESUMABLE, asked_for, agent, None, start_at)
 
     def approve(self, job_id: str) -> Job:
         """Grant the profile a job asked for to one more attempt, and queue it."""
@@ -417,12 +419,18 @@ class Runner:
         job = self._find_copy(job)
         note = None
         attempts = self._jobs.attempts(job.id)
+        if profile is None and waiting.ended_so(job.id) and attempts[-1].profile != job.profile:
+            note = (
+                f"You had approved {attempts[-1].profile} for the last run only. This one has the"
+                f" profile {job.profile} again, so it may stop and ask."
+            )
         for attempt in attempts:
             _end_earlier(job, attempt)
         if attempts and jobinput.session_to_continue(attempts, agent.name) is None:
-            note = (
+            note = jobwork.add_note(
+                note,
                 f"There was no {agent.name} session to continue, so a new one starts from the"
-                " task, the last report and the changes."
+                " task, the last report and the changes.",
             )
         model = job.model
         if model is not None and agent.name != job.agent:
@@ -569,7 +577,9 @@ class Runner:
                     model=job.model,
                 )
             )
-            contents = {"setup": setup, "agent": asdict(launch), "folder": str(folder)}
+            contents = {
+                "setup": setup, "agent": asdict(launch), "folder": str(folder), "message": job.next_message,
+            }
             (attempt_folder / "prompt.txt").write_text(prompt, encoding="utf-8")
             (attempt_folder / "launch.json").write_text(json.dumps(contents), encoding="utf-8")
             chosen = f" ({job.model})" if job.model is not None else ""
@@ -790,7 +800,11 @@ class Runner:
             except OSError:
                 # Only a copy: the database gets the report too.
                 log.exception("the report of job %s could not be copied", job.id)
-        waiting.settle(job.id, following.attempt.agent, used_up)
+        message = None
+        if used_up is not None:
+            launch = attemptfiles.read_json(paths.attempt_folder(job.id, following.attempt.number) / "launch.json")
+            message = None if launch is None else launch.get("message")
+        waiting.settle(job.id, following.attempt.agent, used_up, message)
         self._note_finish(following, state, error)
         now = time.time()
         self._jobs.update_attempt(
@@ -821,6 +835,13 @@ class Runner:
 def _nothing_next() -> dict:
     """Return the changes that clear what a next attempt was to use."""
     return {"next_message": None, "next_agent": None, "next_profile": None}
+
+
+def _both(earlier: str | None, message: str | None) -> str | None:
+    """Join what the person asked before, which no attempt has worked on, and what they ask now."""
+    if earlier is None or message is None:
+        return message or earlier
+    return f"{earlier}\n\n{message}"
 
 
 def _event(kind: str, text: str, data: dict) -> base.ParsedEvent:
