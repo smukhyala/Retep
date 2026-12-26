@@ -19,6 +19,19 @@ class JobError(ValueError):
     """A request about a job cannot be done. The message is one line, fit to show."""
 
 
+def project_named(projects: list[Project], name: str) -> Project | None:
+    """Return the project with this name. Upper and lower case count only if two differ in it."""
+    close = []
+    for project in projects:
+        if project.name == name:
+            return project
+        if project.name.casefold() == name.casefold():
+            close.append(project)
+    if len(close) == 1:
+        return close[0]
+    return None
+
+
 def session_to_continue(attempts: list[Attempt], agent: str) -> str | None:
     """Return the last session, if it is this agent's and could still be opened."""
     for attempt in reversed(attempts):

@@ -30,6 +30,8 @@ ACTIVE_STATES = ("queued", "running")
 # Longer than the daemon needs to make the largest worktree: gitio.WRITE_SECONDS for each of a
 # few commands.
 SUBMIT_TIMEOUT = 1200
+# How long to go on watching while the daemon does not answer, as when it is restarted.
+RESTART_SECONDS = 30
 # How much of an agent's own words the approval shows. More could hide what is asked for.
 REQUEST_LENGTH = 500
 
@@ -242,10 +244,14 @@ def run_stop(args: list[str], as_json: bool) -> int:
     if len(args) != 1:
         raise _usage("stop <id> [--json]")
     answer = client.Client().post(_job_path(args[0]) + "/stop")
+    job = answer["job"]
     if as_json:
         _print_json(answer)
+    elif job["state"] == "cancelled":
+        _print_state(job)
     else:
-        _print_state(answer["job"])
+        print(f"Job {render.clean(job['id'])} has ended already: {render.state_name(job['state'])}.")
+        print(render.clean(jobrender.step_after(job["id"], job["state"])))
     return 0
 
 
@@ -263,7 +269,7 @@ def run_resume(args: list[str], as_json: bool) -> int:
     if as_json:
         _print_json(answer)
     else:
-        _print_state(answer["job"])
+        _print_queued_again(answer["job"])
     return 0
 
 
@@ -314,6 +320,8 @@ def run_approve(args: list[str], as_json: bool) -> int:
     result = daemon_client.post(path + "/" + action)
     if as_json:
         _print_json(result)
+    elif action == "approve":
+        _print_queued_again(result["job"])
     else:
         _print_state(result["job"])
     return 0
@@ -378,6 +386,13 @@ def _print_state(job: dict) -> None:
     print(render.clean(f"Job {job['id']}: {render.state_name(job['state'])}"))
 
 
+def _print_queued_again(job: dict) -> None:
+    _print_state(job)
+    if job.get("note"):
+        print(render.clean(job["note"]))
+    print(f"Watch it: retep logs {render.clean(job['id'])} --follow")
+
+
 def _print_events(events: list[dict]) -> None:
     console = Console()
     for event in events:
@@ -391,10 +406,17 @@ def _follow(daemon_client, job_id: str, as_json: bool) -> str | None:
     """
     path = _job_path(job_id)
     after = 0
+    answer = None
+    queued_looks = 0
     try:
         while True:
-            answer = daemon_client.get(f"{path}/events?after={after}")
+            answer = _look_again(daemon_client, f"{path}/events?after={after}", answer)
             events = answer["events"]
+            if answer["state"] == "queued":
+                queued_looks += 1
+                # A free place is taken at once, so by the second look there was none.
+                if queued_looks == 2 and not as_json:
+                    print("It is waiting for its turn. See all jobs: retep jobs", flush=True)
             if events:
                 after = events[-1]["number"]
                 if as_json:
@@ -417,6 +439,21 @@ def _follow(daemon_client, job_id: str, as_json: bool) -> str | None:
     return state
 
 
+def _look_again(daemon_client, path: str, last: dict | None) -> dict:
+    """Ask the daemon while watching. Once it has answered, wait out a restart of it."""
+    end = time.monotonic() + RESTART_SECONDS
+    while True:
+        try:
+            return daemon_client.get(path)
+        except client.DaemonUnavailable:
+            if last is None:
+                raise
+            if time.monotonic() >= end:
+                print("The job goes on without Retep's daemon.", file=sys.stderr)
+                raise
+        time.sleep(POLL_SECONDS)
+
+
 def _raw(daemon_client, job_id: str, follow: bool) -> int:
     """Print the output of the setup command and the agent, from the files of every attempt.
 
@@ -426,10 +463,11 @@ def _raw(daemon_client, job_id: str, follow: bool) -> int:
     # How far each file has been printed.
     offsets = {}
     unreadable = set()
+    answer = None
     try:
         while True:
             # Asked before reading, so an ended job's files are complete when read.
-            answer = daemon_client.get(path)
+            answer = _look_again(daemon_client, path, answer)
             active = follow and answer["job"]["state"] in ACTIVE_STATES
             for attempt in answer["attempts"]:
                 folder = Path(answer["folder"]) / "attempts" / str(attempt["number"])

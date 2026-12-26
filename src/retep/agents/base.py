@@ -107,6 +107,10 @@ class Agent(ABC):
     def report(self, output: Path) -> Report | None:
         """Return the final report in a whole output file, or None without a valid one."""
 
+    def failure(self, output: Path) -> str | None:
+        """Return why the agent gave up, in the vendor's words, or None if it did not say."""
+        return None
+
 
 def build_prompt(task: str, project: Project, documents: list[str]) -> str:
     """Return the task with the rules for working alone. documents are names of files."""

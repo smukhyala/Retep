@@ -218,7 +218,9 @@ def _next_steps(job: dict) -> list[tuple[str, str]]:
     elif state in ("failed", "succeeded"):
         if state == "failed":
             steps.append(("See all output, with setup:", f"retep logs {job_id} --raw"))
-        steps.append(("Ask for more:", f'retep resume {job_id} "<message>"'))
+            steps.append(("Try again, with a message if you like:", f"retep resume {job_id}"))
+        else:
+            steps.append(("Ask for more:", f'retep resume {job_id} "<message>"'))
     return steps
 
 

@@ -70,6 +70,9 @@ Claude made these without asking Sanjay, on 21 and 22 December 2026. Each line s
 - **J10** `stop` on an interrupted job cancels it for good, and `run --follow` exits 1 unless the job succeeds.
   - Why: Needed a way to dismiss one.
   - If wrong: small command change.
+- **J11** After `projects relink`, a job's worktree is connected to the moved repository the next time the job is resumed, saved or discarded.
+  - Why: Git keeps full paths, so work done before the move could otherwise not be saved or removed. Only git's own `.git` file in the job's copy is rewritten, never one that an agent replaced.
+  - If wrong: `git worktree repair` does the same by hand.
 
 ## Phone (plan 3)
 
