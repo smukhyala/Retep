@@ -14,7 +14,7 @@ import json
 import sys
 import time
 import uuid
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from urllib.parse import quote
 
@@ -118,9 +118,10 @@ def run_disallow(args: list[str], as_json: bool) -> int:
     return 0
 
 
-def run_run(args: list[str], as_json: bool) -> int:
+def run_run(args: list[str], as_json: bool, started: Callable[[str], None] | None = None) -> int:
     """run <project> <task> [--profile P] [--from REF] [--agent A] [--follow]: start a job.
 
+    started, if given, is called with the job's ID.
     With --follow, the exit code is 0 only if the job succeeds or Ctrl-C ends the watching.
     """
     usage = "run <project> <task> [--profile P] [--from REF] [--agent A] [--follow | --async] [--json]"
@@ -163,6 +164,8 @@ def run_run(args: list[str], as_json: bool) -> int:
             _print_json(answer)
     else:
         _print_started(job)
+    if started is not None:
+        started(job["id"])
     if follow:
         state = _follow(daemon_client, job["id"], as_json)
         return 0 if state in (None, "succeeded") else 1

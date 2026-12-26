@@ -519,6 +519,36 @@ def test_pasted_tasks_are_shown_as_worded_by_others(shell, todos, capsys, monkey
     assert "from pasted text, so somebody else" in capsys.readouterr().out
 
 
+def test_an_item_without_a_project_can_start_a_job_which_it_then_knows(shell, world, todos, capsys, monkeypatch):
+    from retep import jobcommands
+
+    todos.add("Tidy the docs", "Projects", NOW)
+    assert shell("todo", ["run", "1"]) == 1 and "retep run <project>" in capsys.readouterr().out
+    monkeypatch.setattr(jobcommands, "_has_terminal", lambda: True)
+    answers = ["", "app", "start", "app", ""]
+    monkeypatch.setattr("builtins.input", lambda question="": answers.pop(0))
+    assert shell("todo", ["run", "1"]) == 0 and world.jobs.jobs() == []
+    assert shell("todo", ["run", "1"]) == 0
+    job = world.jobs.jobs()[0]
+    assert job.prompt == "Tidy the docs" and todos.items()[0]["job_id"] == job.id
+    capsys.readouterr()
+    assert shell("todo", ["run", "1"]) == 0
+    assert f"Job {job.id} was started for this already" in capsys.readouterr().out
+    assert len(world.jobs.jobs()) == 1
+
+
+def test_the_look_back_has_projects_and_jobs_too(shell, world, todos, capsys):
+    todos.add("HW 5", "School", NOW, None, "canvas", "https://c/5")
+    todos.move(1, "done", time.time(), "canvas")
+    job = world.submit("Fix the parser")
+    world.wait(job.id)
+    assert shell("todo", ["week"]) == 0
+    text = capsys.readouterr().out
+    assert "HW 5  · Canvas no longer lists it" in text
+    assert "PROJECTS WORKED ON (2)" in text and "succeeded · Fix the parser" in text
+    assert shell("todo", ["done"]) == 0 and "PROJECTS" not in capsys.readouterr().out
+
+
 def test_apostrophes_in_names_are_kept():
     assert split_line("/todo complete Pat's page") == ["/todo", "complete", "Pat's", "page"]
     assert split_line("/todo add ask Pat's and Sam's boss")[2:] == ["ask", "Pat's", "and", "Sam's", "boss"]

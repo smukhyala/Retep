@@ -9,6 +9,7 @@ import os
 import re
 import sys
 import time
+from collections.abc import Callable
 
 from retep import client, github, googlecommands, jobcommands, paths, review
 from retep.redact import redact
@@ -166,8 +167,10 @@ def _pull(pull: dict) -> int:
     return _start(project["name"], redact(task), ["--from", f"origin/{branch}"])
 
 
-def _start(project: str, task: str | None, options: list[str]) -> int:
-    """Ask, then start a job."""
+def _start(
+    project: str, task: str | None, options: list[str], started: Callable[[str], None] | None = None
+) -> int:
+    """Ask, then start a job. started is told its ID."""
     print(f"\nProject: {clean(project)}")
     if task is not None:
         print("Task:")
@@ -189,4 +192,4 @@ def _start(project: str, task: str | None, options: list[str]) -> int:
         return 0
     if task is None or answer.lower() not in ("start", "y", "yes"):
         task = answer
-    return jobcommands.run_run([*options, "--", project, task], False)
+    return jobcommands.run_run([*options, "--", project, task], False, started)

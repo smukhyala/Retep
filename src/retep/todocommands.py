@@ -11,7 +11,7 @@ from rich.console import Console, Group
 from rich.text import Text
 
 from retep import client, jobcommands, todo
-from retep.render import DAY, DUE_DAYS, add_section, ago, clean, due_when, due_words, first_line, grid
+from retep.render import DAY, DUE_DAYS, add_section, ago, clean, due_when, due_words, first_line, grid, last_activity, state_name
 
 WORK_USAGE = "work <what you need to do, in your own words> [--json]"
 TODO_USAGE = (
@@ -28,6 +28,7 @@ MAX_LENGTH = 60_000  # characters of a text that the daemon takes
 READ_TIMEOUT = 600
 MAX_SHORT = 15
 MAX_DONE = 40
+MAX_WORKED_ON = 8
 FROM = {"mail": "mail", "granola": "Granola", "canvas": "Canvas", "paste": "pasted text"}
 AUTO = {
     "mail": "The text of Primary mail goes to Codex (OpenAI) to find to-dos",
@@ -327,15 +328,33 @@ def _run(item: dict) -> int:
     if item["source"] == "canvas" or item["category"] == "School":
         print("Retep starts no agent on coursework. See the assignment: retep assignments")
         return 1
-    if item["project"] is None:
-        print("It belongs to no project. Start it yourself: retep run <project> " + shlex.quote(clean(item["title"])))
-        return 1
+    project = item["project"]
+    if project is None:
+        if not jobcommands._has_terminal():
+            print("It belongs to no project. Start it yourself: retep run <project> " + shlex.quote(clean(item["title"])))
+            return 1
+        try:
+            project = input(f"{clean(item['title'])}\nIn which project? Enter leaves it: ").strip()
+        except (EOFError, KeyboardInterrupt):
+            print()
+            project = ""
+        if not project:
+            print("Nothing was started.")
+            return 0
+    if item["job_id"] and item["job_id"] != "refused":
+        job_id = clean(item["job_id"])
+        print(f"Job {job_id} was started for this already. See it: retep jobs {job_id}")
     if item["source"] != "you":
         print(f"This came from {FROM[item['source']]}, so somebody else may have worded it. Read it before you start.")
-    return docommand._start(item["project"], item["title"], [])
+
+    def started(job_id: str) -> None:
+        client.Client().post(f"/todos/{item['id']}/change", {"job_id": job_id})
+
+    return docommand._start(project, item["title"], [], started)
 
 
 def _finished(daemon, week: bool, as_json: bool) -> int:
+    """todo done, or todo week: what was finished, and with week also what slipped and was worked on."""
 
     def finished(item: dict) -> float:
         return item["finished_at"]
@@ -353,13 +372,18 @@ def _finished(daemon, week: bool, as_json: bool) -> int:
         elif item["due"] is None and item["created_at"] < now - 14 * 86400:
             stale.append(item)
     done.sort(key=finished, reverse=True)
+    jobs, projects = _worked_on(daemon, now) if week else ([], [])
     if as_json:
-        jobcommands._print_json({"done": done, "slipped": slipped, "stale": stale} if week else {"done": done})
+        both = {"done": done, "slipped": slipped, "stale": stale, "jobs": jobs, "projects": projects}
+        jobcommands._print_json(both if week else {"done": done})
         return 0
     parts = []
     rows = []
     for item in done[:MAX_DONE]:
-        rows.append((str(item["id"]), ago(item["finished_at"], now), first_line(item["title"], todo.MAX_TITLE)))
+        text = first_line(item["title"], todo.MAX_TITLE)
+        if item["moved_by"] == "canvas":
+            text += "  · Canvas no longer lists it"
+        rows.append((str(item["id"]), ago(item["finished_at"], now), text))
     add_section(parts, "DONE THIS WEEK" if week else "DONE", grid(rows) if rows else Text("  Nothing yet."))
     if len(done) > MAX_DONE:
         parts.append(Text(f"  and {len(done) - MAX_DONE} more: retep todo done --json", style="dim"))
@@ -367,8 +391,32 @@ def _finished(daemon, week: bool, as_json: bool) -> int:
         add_section(parts, "SLIPPED", grid(rows_of(slipped, now)))
     if week and stale:
         add_section(parts, "OPEN FOR OVER TWO WEEKS, WITHOUT A DATE", grid(rows_of(stale, now)))
+    if projects:
+        rows = []
+        for project in projects[:MAX_WORKED_ON]:
+            rows.append((clean(project["name"]), last_activity(project["last_active"], now)))
+        add_section(parts, f"PROJECTS WORKED ON ({len(projects)})", grid(rows))
+    if jobs:
+        rows = []
+        for job in jobs[:MAX_WORKED_ON]:
+            rows.append(("job " + clean(job["id"]), clean(job["project_name"]), f"{state_name(job['state'])} · {first_line(job['prompt'])}"))
+        add_section(parts, f"JOBS THAT ENDED ({len(jobs)})", grid(rows))
+        parts.append(Text("  Changes that wait for you: retep review", style="dim"))
     Console().print(Group(*parts))
     return 0
+
+
+def _worked_on(daemon, now: float) -> tuple[list[dict], list[dict]]:
+    """Return the jobs that ended in the last week, and the projects with work in it, newest first."""
+    jobs = []
+    for job in daemon.get("/jobs")["jobs"]:
+        if job["state"] in ("succeeded", "failed") and job["finished_at"] > now - 7 * DAY:
+            jobs.append(job)
+    projects = []
+    for project in daemon.get("/status")["active"]:
+        if project["last_active"] > now - 7 * DAY:
+            projects.append({"name": project["name"], "last_active": project["last_active"]})
+    return jobs, projects
 
 
 def _auto(daemon, rest: list[str], as_json: bool) -> int:
