@@ -1,0 +1,41 @@
+README.md
+  s_cc40409b0fa6e7::t_510bfabd53b9f6 61
+docs/decisions.md
+  s_cc40409b0fa6e7::t_b18f61f709defc 218-226
+src/retep/collectors/canvas.py
+  s_cc40409b0fa6e7::t_6f9494f49ebbc3 36-40,65
+src/retep/completion.py
+  s_cc40409b0fa6e7::t_2dd75d8392f773 38
+src/retep/guide.py
+  s_cc40409b0fa6e7::t_0c410364ff8002 45-47
+src/retep/harvester.py
+  s_cc40409b0fa6e7::t_9c44e6528d6d92 13,31-32,97,101-102,109,111-116,118-121,123-124,166-169,196-210,219-222,225-226,228
+src/retep/schema.py
+  s_cc40409b0fa6e7::t_bc5885f47b6063 156
+src/retep/todo.py
+  s_cc40409b0fa6e7::t_b56c44fd5982e5 3,7,17-18,20-25,92,124-152,154,159-161,178,182,184-187,197,201-202,210-213,233,238,242-313,320-323,325-331,333-335,337
+src/retep/todocommands.py
+  s_cc40409b0fa6e7::t_1f4c2bbfbecc2c 3-4,14,18,23-27,30,32-33,58-65,75,96,100-102,105-110,115-116,142,154-156,158-165,204-206,226-231,241-242,261-265,269-300,305-314,324,346,348,354-357,370,376-377,379-380,413
+src/retep/todoroutes.py
+  s_cc40409b0fa6e7::t_9480373f821031 4-5,7,84-101,108,118,130-133,148-151,154-156
+src/retep/todostore.py
+  s_cc40409b0fa6e7::t_e632989fba4eb4 11,17,20,44-54,73-75
+tests/test_todo.py
+  s_cc40409b0fa6e7::t_91fd050d9202b8 3,5,11,270-492
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "34588836ef28ae9e4a5333d93631a06264111302",
+  "prompts": {},
+  "sessions": {
+    "s_cc40409b0fa6e7": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "672c1a94-5895-4cfc-9d61-40e03d0aa4b5",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "smukhyala <smukhyala@gmail.com>"
+    }
+  }
+}
