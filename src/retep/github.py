@@ -40,6 +40,10 @@ class GitHubError(Exception):
     """GitHub cannot be read. The message is one line."""
 
 
+class NoGitHub(GitHubError):
+    """GitHub's program is not installed."""
+
+
 def repository_of(remote: str | None) -> tuple[str, str] | None:
     """Return the owner and name in a GitHub remote, or None."""
     found = re.fullmatch(
@@ -77,7 +81,7 @@ def find_gh() -> str:
     """Return GitHub's program, or raise GitHubError."""
     gh = shutil.which("gh", path=None) or shutil.which("gh", path="/opt/homebrew/bin:/usr/local/bin")
     if gh is None:
-        raise GitHubError("This needs GitHub's program, gh: https://cli.github.com")
+        raise NoGitHub("This needs GitHub's program, gh: https://cli.github.com")
     return gh
 
 

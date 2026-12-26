@@ -3,7 +3,6 @@
 Each source is asked at the same time. One that fails is named, and the rest still shows.
 """
 
-import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
 
@@ -46,6 +45,8 @@ def read() -> tuple[dict, dict]:
         for name, answer in waiting.items():
             try:
                 found[name] = answer.result()
+            except github.NoGitHub:
+                pass  # Somebody who does not use it need not read that every day.
             except (client.DaemonUnavailable, client.RequestFailed, github.GitHubError) as error:
                 problems[name] = str(error)
     try:
@@ -249,8 +250,7 @@ def run_today(args: list[str], as_json: bool) -> int:
     """today: show the day on one screen."""
     if args:
         raise commands.UsageError("today [--json]")
-    if sys.stderr.isatty():
-        print("Looking at your calendar, mail, courses and projects…", file=sys.stderr)
+    commands.tell_waiting("Looking at your calendar, mail, courses and projects…")
     found, problems = read()
     now = time.time()
     chosen = pick(found, now)

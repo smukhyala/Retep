@@ -400,6 +400,7 @@ def run_usage(args: list[str], as_json: bool) -> int:
 
     if args:
         raise commands.UsageError("usage [--json]")
+    commands.tell_waiting("Asking Codex and Claude…")
     plans = read_plans()
     if as_json:
         answer = []

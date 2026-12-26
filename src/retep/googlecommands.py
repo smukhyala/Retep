@@ -196,6 +196,7 @@ def _show(args: list[str], as_json: bool, usage: str, name: str, key: str, rende
     if args not in ([], ["--refresh"]):
         raise _commands().UsageError(usage)
     # Always asked anew: an event added a moment ago must show.
+    _commands().tell_waiting("Asking Google…")
     answer = fresh_google(GOOGLE_TIMEOUT)
     if as_json:
         _commands()._print_json({key: answer[key], "accounts": answer["accounts"]})
@@ -230,8 +231,10 @@ def _open(kind: str, ref: str, as_json: bool, render) -> int:
     answer = client.Client().get(path, timeout=client.OPEN_TIMEOUT)
     if as_json:
         _commands()._print_json(answer)
-    else:
-        Console().print(render(answer, time.time()))
+        return 0
+    Console().print(render(answer, time.time()))
+    if kind == "mail":
+        print(f"To-dos from it: retep harvest mail {clean(ref)}")
     return 0
 
 

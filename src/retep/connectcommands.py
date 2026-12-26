@@ -138,6 +138,7 @@ def run_notes(args: list[str], as_json: bool) -> int:
         return 0
     if args:
         Console().print(render_note(answer))
+        print(f"\nTo-dos from it: retep harvest note {clean(args[0])}")
         return 0
     if not answer["connected"]:
         print_granola(answer)

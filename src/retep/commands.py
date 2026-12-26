@@ -134,7 +134,7 @@ def run_status(args: list[str], as_json: bool) -> int:
     if "--refresh" in args:
         view = daemon_client.post("/refresh", timeout=REFRESH_TIMEOUT)
     else:
-        view = fresh_status(daemon_client)
+        view = fresh_status(daemon_client, say=True)
     explain = "--explain" in args
     if not as_json:
         Console().print(render.render_status(view, time.time()))
@@ -142,8 +142,7 @@ def run_status(args: list[str], as_json: bool) -> int:
             return 0
         sys.stdout.flush()
     if explain:
-        if sys.stderr.isatty():
-            print("\nAsking Codex to sum that up…", file=sys.stderr)
+        tell_waiting("\nAsking Codex to sum that up…")
         result = _explanation(daemon_client)
     if as_json:
         if explain:
@@ -157,13 +156,18 @@ def run_status(args: list[str], as_json: bool) -> int:
     return 0
 
 
-def fresh_status(daemon_client) -> dict:
-    """Return what GET /status does, after looking again if that is more than a minute old."""
+def fresh_status(daemon_client, say: bool = False) -> dict:
+    """Return what GET /status does, after looking again if that is more than a minute old.
+
+    With say, a terminal is told why that takes a while.
+    """
     view = daemon_client.get("/status")
     refreshed_at = view.get("refreshed_at")
     # Before the first look has ended, the view says so itself.
     if refreshed_at is None or time.time() - refreshed_at < FRESH_SECONDS:
         return view
+    if say:
+        tell_waiting("Looking at your projects again…")
     try:
         return daemon_client.post("/refresh", timeout=FRESH_TIMEOUT)
     except (client.DaemonUnavailable, client.RequestFailed):
@@ -202,7 +206,7 @@ def _status_projects(args: list[str], as_json: bool) -> int:
         else:
             print(one_line(f"{answer['name']} {MARKED[args[-1]]}"))
         return 0
-    view = fresh_status(daemon_client)
+    view = fresh_status(daemon_client, say=True)
     if as_json:
         active = []
         for project in view["active"]:
@@ -598,6 +602,12 @@ def one_line(text: str) -> str:
         else:
             characters.append(" ")
     return "".join(characters)
+
+
+def tell_waiting(what: str) -> None:
+    """Say what takes a while, to a person only."""
+    if sys.stderr.isatty():
+        print(what, file=sys.stderr)
 
 
 def _complain(message: str) -> None:

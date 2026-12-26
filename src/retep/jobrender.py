@@ -18,6 +18,13 @@ OUTPUT_LINES = 5
 # Below this width, as on a phone, a job takes two lines instead of a table row.
 TABLE_WIDTH = 80
 COMMIT_LENGTH = 12
+# What to do with a job, by the state it ended in, and the command for that.
+NEXT = {
+    "succeeded": ("Review it", "review"),
+    "failed": ("Show it", "jobs"),
+    "needs_approval": ("Decide", "approve"),
+    "interrupted": ("Continue it", "resume"),
+}
 
 
 def render_jobs(jobs: list[dict], now: float) -> RenderableType:
@@ -74,11 +81,8 @@ def _job_table(jobs: list[dict], now: float) -> Table:
 
 def step_after(job_id: str, state: str) -> str:
     """Return the one command to go on with once a job gets no more events."""
-    if state == "needs_approval":
-        return f"Decide: retep approve {job_id}"
-    if state == "interrupted":
-        return f"Continue it: retep resume {job_id}"
-    return f"Show it: retep jobs {job_id}"
+    words, command = NEXT.get(state, NEXT["failed"])
+    return f"{words}: retep {command} {job_id}"
 
 
 def render_job(job: dict, now: float) -> RenderableType:

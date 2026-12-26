@@ -11,7 +11,7 @@ from collections.abc import Iterable
 from prompt_toolkit.completion import CompleteEvent, Completer, Completion
 from prompt_toolkit.document import Document
 
-from retep import commands, guide
+from retep import commands, guide, jobcommands
 from retep.livestate import LiveState
 from retep.render import clean, first_line, state_name
 
@@ -76,15 +76,6 @@ OPTIONS = {
     "resume": {"--agent": ["codex", "claude"]},
     "projects": {"--setup": None, "--no-setup": []},
 }
-# The states a job can be in for each command that takes one. None means any.
-JOB_STATES = {
-    "jobs": None,
-    "logs": None,
-    "stop": ["queued", "running", "needs_approval", "interrupted"],
-    "resume": ["succeeded", "failed", "cancelled", "needs_approval", "interrupted"],
-    "approve": ["needs_approval"],
-    "review": ["succeeded", "failed", "cancelled", "needs_approval", "interrupted"],
-}
 NAMED_PROJECT = ("relink", "allow", "disallow")
 TAKES_FOLDER = {"folders": ("add", "skip", "remove"), "projects": ("add",), "connect": ("school",)}
 
@@ -121,8 +112,8 @@ class RetepCompleter(Completer):
             yield from _matching(typed, SUBCOMMANDS.get(command, []))
             if command in ("run", "github", "handoff", "remember"):
                 yield from self._projects(typed)
-            if command in JOB_STATES:
-                yield from self._jobs(typed, JOB_STATES[command])
+            if command in jobcommands.STATES_FOR:
+                yield from self._jobs(typed, jobcommands.STATES_FOR[command])
         elif (command, *before) in THEN:
             yield from _matching(typed, THEN[(command, *before)])
         elif command == "projects" and len(before) == 1 and before[0] in NAMED_PROJECT:

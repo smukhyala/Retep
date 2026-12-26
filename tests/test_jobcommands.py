@@ -206,9 +206,22 @@ def test_refusal_is_one_line(fake):
 def test_jobs_lists_and_shows_one(fake):
     fake.answers["/jobs"] = [{"jobs": [job()]}, {"jobs": []}]
     fake.answers["/jobs/7f"] = {"job": job(), "attempts": [], "folder": "/x"}
-    assert shell("jobs").output.strip() == "TABLE"
+    assert shell("jobs").output.split("\n\n") == ["TABLE", "Open one: retep jobs <id>\n"]
     assert "No jobs yet." in shell("jobs").output
     assert shell("jobs", "7f").output.strip() == "ONE 7f3a01"
+
+
+def test_a_command_without_an_id_lists_what_it_can_be_used_on(fake, monkeypatch):
+    shown = []
+    monkeypatch.setattr(jobrender, "render_jobs", lambda jobs, now: shown.append([one["id"] for one in jobs]) or "")
+    listed = [job(id="a1", state="running"), job(id="b2", state="needs_approval"), job(id="c3", state="succeeded")]
+    fake.answers["/jobs"] = {"jobs": listed}
+    for command in ("logs", "stop", "resume", "approve"):
+        result = shell(command)
+        assert result.exit_code == 2 and f"Which one? retep {command} <id>" in result.output
+    assert shown == [["a1", "b2", "c3"], ["a1", "b2"], ["b2", "c3"], ["b2"]]
+    fake.answers["/jobs"] = {"jobs": []}
+    assert "There is no job to use approve on" in shell("approve").output
 
 
 @pytest.mark.parametrize("job_id", ["..", "a/diff", "a?x=1", ""])
@@ -417,11 +430,11 @@ def test_job_text_is_escaped_in_the_terminal(fake, terminal):
         ["run", "app", "x", "--profile", "--follow"],
         ["projects", "allow", "app", "--setup", "--no-setup"],
         ["jobs", "a", "b"],
-        ["logs"],
+        ["logs", "--json"],
         ["logs", "a", "--follow=1"],
-        ["stop"],
-        ["resume"],
-        ["approve"],
+        ["stop", "--json"],
+        ["resume", "--json"],
+        ["approve", "--json"],
         ["projects", "allow"],
         ["projects", "allow", "app", "--setup", "x", "--no-setup"],
         ["projects", "allow", "app", "--setup", " "],

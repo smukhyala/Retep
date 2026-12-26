@@ -258,7 +258,7 @@ def test_news_tells_only_what_ended_since():
     ]
     assert news(before, after) == [
         "Job b2 needs you · engine · Fix the parser   /approve b2",
-        "Job a1 succeeded · engine · Fix the parser   /jobs a1",
+        "Job a1 succeeded · engine · Fix the parser   /review a1",
         "Job d4 failed · engine · Fix the parser   /jobs d4",
     ]
     assert news(after, after) == []

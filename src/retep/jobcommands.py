@@ -27,6 +27,16 @@ from retep import client, jobrender, render
 POLL_SECONDS = 1.0
 # A job in another state gets no more events until it is resumed.
 ACTIVE_STATES = ("queued", "running")
+# The states a job can be in for each command that takes one. None means any.
+STATES_FOR = {
+    "jobs": None,
+    "logs": None,
+    "stop": ["queued", "running", "needs_approval", "interrupted"],
+    "resume": ["succeeded", "failed", "cancelled", "needs_approval", "interrupted"],
+    "approve": ["needs_approval"],
+    "review": ["succeeded", "failed", "cancelled", "needs_approval", "interrupted"],
+}
+MAX_CHOICES = 8
 # Longer than the daemon needs to make the largest worktree: gitio.WRITE_SECONDS for each of a
 # few commands.
 SUBMIT_TIMEOUT = 1200
@@ -217,13 +227,32 @@ def run_jobs(args: list[str], as_json: bool) -> int:
         Console().print(jobrender.render_job(answer["job"], time.time()), crop=False)
     else:
         Console().print(jobrender.render_jobs(answer["jobs"], time.time()))
+        if answer["jobs"]:
+            print("\nOpen one: retep jobs <id>")
     return 0
+
+
+def _which(name: str) -> int:
+    """Without an ID, list the newest jobs that a command can be used on."""
+    states = STATES_FOR[name]
+    jobs = []
+    for job in client.Client().get("/jobs")["jobs"]:
+        if states is None or job["state"] in states:
+            jobs.append(job)
+    if not jobs:
+        print(f"There is no job to use {name} on. All jobs: retep jobs", file=sys.stderr)
+        return 2
+    Console().print(jobrender.render_jobs(jobs[:MAX_CHOICES], time.time()))
+    print(f"\nWhich one? retep {name} <id>")
+    return 2
 
 
 def run_logs(args: list[str], as_json: bool) -> int:
     """logs <id> [--follow] [--raw]: show what happened in a job."""
     usage = "logs <id> [--follow] [--raw] [--json]"
     words, options = _parse(args, [], ["--follow", "--raw"], usage)
+    if not words and not as_json:
+        return _which("logs")
     if len(words) != 1:
         raise _usage(usage)
     daemon_client = client.Client()
@@ -244,6 +273,8 @@ def run_logs(args: list[str], as_json: bool) -> int:
 
 def run_stop(args: list[str], as_json: bool) -> int:
     """stop <id>: stop a job."""
+    if not args and not as_json:
+        return _which("stop")
     if len(args) != 1:
         raise _usage("stop <id> [--json]")
     answer = client.Client().post(_job_path(args[0]) + "/stop")
@@ -262,6 +293,8 @@ def run_resume(args: list[str], as_json: bool) -> int:
     """resume <id> [message] [--agent A]: give a job another attempt."""
     usage = "resume <id> [message] [--agent A] [--json]"
     words, options = _parse(args, ["--agent"], [], usage)
+    if not words and not options and not as_json:
+        return _which("resume")
     if not words:
         raise _usage(usage)
     message = " ".join(words[1:])
@@ -278,6 +311,8 @@ def run_resume(args: list[str], as_json: bool) -> int:
 
 def run_approve(args: list[str], as_json: bool) -> int:
     """approve <id>: show what a job asks for, then approve or refuse it."""
+    if not args and not as_json:
+        return _which("approve")
     if len(args) != 1:
         raise _usage("approve <id> [--json]")
     daemon_client = client.Client()

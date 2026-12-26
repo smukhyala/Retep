@@ -104,6 +104,7 @@ def run_assignments(args: list[str], as_json: bool) -> int:
     """assignments [--refresh]: list what is not handed in."""
     if args not in ([], ["--refresh"]):
         raise _commands().UsageError("assignments [--refresh] [--json]")
+    _commands().tell_waiting("Asking Canvas, which takes a while…")
     answer = fresh_assignments(now=bool(args))
     if as_json:
         _commands()._print_json(answer)
@@ -119,6 +120,8 @@ def run_assignments(args: list[str], as_json: bool) -> int:
             when = age(found["at"], time.time())
             assignment["name"] += f" · mail says submitted {when}, check that it is this course"
     Console().print(render_assignments(answer, time.time()))
+    if answer["assignments"]:
+        print("With your other to-dos: retep todo")
     return 0
 
 

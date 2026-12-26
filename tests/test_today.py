@@ -205,6 +205,23 @@ def test_today_shows_the_rest_when_a_source_fails(monkeypatch, capsys):
     assert answer["pulls"][0]["number"] == 9
 
 
+def test_today_is_calm_without_githubs_program(monkeypatch, capsys):
+    class Daemon:
+        def get(self, path):
+            return {"jobs": [], "items": [], "active": [], "refreshed_at": None, "accounts": [], "site": None, "checked_at": None}
+
+        def post(self, path, body=None, timeout=0):
+            return self.get(path)
+
+    def missing():
+        raise github.NoGitHub("This needs GitHub's program.")
+
+    monkeypatch.setattr(client, "Client", Daemon)
+    monkeypatch.setattr(github, "my_pulls", missing)
+    assert today.run_today([], False) == 0
+    assert "Problem" not in capsys.readouterr().out
+
+
 def test_facts_older_than_a_minute_are_looked_up_again():
     class Daemon:
         def __init__(self, at, fails=False):
