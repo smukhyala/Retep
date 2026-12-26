@@ -20,6 +20,7 @@ from rich.text import Text
 from retep import banner, client, commands, config, home, launcher, paths, repl
 from retep.completion import RetepCompleter
 from retep.livestate import LiveState
+from retep.redact import redact
 
 STYLE = Style.from_dict(
     {
@@ -126,7 +127,7 @@ class Interface:
                 Text("\nThe background service runs another version of Retep. /daemon restart"),
                 style="yellow",
             )
-        console.print(Text("\n/guide shows what you can do, with examples · /help lists commands", style="dim"))
+        console.print(Text("\n/today says what to do first · /guide explains the rest · /help lists commands", style="dim"))
 
     def _clear_and_show_home(self) -> None:
         Console().clear()
@@ -169,9 +170,11 @@ class Interface:
 
 
 class _History(FileHistory):
-    """Keeps typed lines, except one that may hold a token given in the wrong place."""
+    """Keeps typed lines, except one that may hold a token or password."""
 
     def store_string(self, string: str) -> None:
+        if redact(string) != string:
+            return
         if re.match(r"\s*(retep\s+)?/?connect\s+\S+\s+\S", string) is None:
             super().store_string(string)
 

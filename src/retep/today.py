@@ -3,23 +3,24 @@
 Each source is asked at the same time. One that fails is named, and the rest still shows.
 """
 
-import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
 
 from rich.console import Console, Group
 from rich.text import Text
 
-from retep import canvascommands, client, commands, docommand, github
+from retep import canvascommands, client, commands, docommand, github, googlecommands, todocommands
+from retep.collectors.google import confirmation
 from retep.render import (
-    DAY, add_section, ago, clean, due_rows, event_rows, first_line, grid, mail_rows, primary,
-    state_name,
+    DAY, add_due, add_section, add_waiting_jobs, ago, clean, due_items, due_words, event_rows, first_line, grid,
+    last_activity, mail_rows, next_day, primary,
 )
 
 GOOGLE_TIMEOUT = 60
-DUE_DAYS = 3
+START_DAYS = 3  # what is due later is shown, but not put first
 MISSING_DAYS = 7
-REVIEW_DAYS = 7  # finished work older than this is no longer brought up
+LATE_DAYS = 7  # a to-do that is later than this no longer comes first
+PULL_DAYS = 30  # nor does a pull request that nobody touched for longer
 MAX_ROWS = 6
 MAX_FIRST = 3
 
@@ -31,7 +32,7 @@ def read() -> tuple[dict, dict]:
     jobs = daemon.get("/jobs")["jobs"]
     asked = {
         "projects": lambda: commands.fresh_status(client.Client()),
-        "google": lambda: client.Client().post("/google/refresh", timeout=GOOGLE_TIMEOUT),
+        "google": lambda: googlecommands.fresh_google(GOOGLE_TIMEOUT),
         "canvas": canvascommands.fresh_assignments,
         "github": github.my_pulls,
     }
@@ -44,8 +45,17 @@ def read() -> tuple[dict, dict]:
         for name, answer in waiting.items():
             try:
                 found[name] = answer.result()
+            except github.NoGitHub:
+                pass  # Somebody who does not use it need not read that every day.
             except (client.DaemonUnavailable, client.RequestFailed, github.GitHubError) as error:
                 problems[name] = str(error)
+    try:
+        # Last, because what Canvas has just said changes the list.
+        todos = daemon.get("/todos")
+        found["todos"] = todos["items"]
+        found["off_list"] = todos.get("off_list", [])
+    except (client.DaemonUnavailable, client.RequestFailed) as error:
+        problems["todos"] = str(error)
     if found.get("canvas", {}).get("error"):
         problems["canvas"] = found["canvas"]["error"]
     for account in found.get("google", {}).get("accounts", []):
@@ -56,43 +66,68 @@ def read() -> tuple[dict, dict]:
 
 def pick(found: dict, now: float) -> dict:
     """Choose what belongs on the screen, from what the sources say."""
-
-    def begin(event: dict) -> float:
-        return event["start"]
-
-    events = []
-    for event in sorted(found.get("google", {}).get("events", []), key=begin):
-        if event["end"] > now and event["start"] < now + DAY:
-            events.append(event)
+    course_mail = found.get("google", {}).get("course_mail", [])
+    todos = found.get("todos", [])
+    own_days = {}
+    for item in todos:
+        if item["source"] == "canvas" and item["due"] != item["found_due"]:
+            own_days[item["source_key"]] = item["due"]
+    assignments = []
     due = []
     for assignment in found.get("canvas", {}).get("assignments", []):
-        due_at = assignment["due_at"]
+        sent = confirmation(assignment["name"], course_mail) if assignment["elsewhere"] else None
+        url = assignment.get("url")
+        assignment = {
+            **assignment,
+            "submitted_at": None if sent is None else sent["at"],
+            "off_list": url in found.get("off_list", []),
+            "own_day": own_days.get(url),
+        }
+        assignments.append(assignment)
+        due_at = own_days.get(url, assignment["due_at"])
         if due_at is None:
             continue
-        late = assignment["missing"] and now - MISSING_DAYS * DAY < due_at < now
-        if late or now <= due_at < now + DUE_DAYS * DAY:
+        late = (assignment["missing"] or url in own_days) and now - MISSING_DAYS * DAY < due_at < now
+        if late or now <= due_at < now + START_DAYS * DAY:
             due.append(assignment)
     mail = []
     for message in primary(found.get("google", {}).get("mail", [])):
         if message["important"]:
             mail.append(message)
     jobs = []
-    finished = []
     for job in found["jobs"]:
         if job["state"] in ("needs_approval", "interrupted"):
             jobs.append(job)
-        elif job["state"] == "succeeded" and job.get("changed_files") and not job.get("pull_request"):
-            if job["finished_at"] > now - REVIEW_DAYS * DAY:
-                finished.append(job)
-    jobs += finished
+    jobs += found.get("projects", {}).get("to_review", [])
     return {
-        "events": events,
+        "events": next_day(found.get("google", {}).get("events", []), now),
+        "todos": pressing(todos, now),
         "due": due,
+        "due_this_week": due_items(todos, assignments, now),
         "mail": mail,
         "jobs": jobs,
         "pulls": found.get("github", []),
         "projects": found.get("projects", {}).get("active", []),
     }
+
+
+def pressing(items: list[dict], now: float) -> list[dict]:
+    """Return the to-dos due within days, by day, and then those that are long late."""
+    soon = []
+    late = []
+    for item in sorted(items, key=todocommands.order):
+        # Canvas says more about its own work.
+        if item["source"] == "canvas" or item["due"] is None or item["due"] >= now + START_DAYS * DAY:
+            continue
+        if _is_long_late(item, now):
+            late.insert(0, item)
+        else:
+            soon.append(item)
+    return soon + late
+
+
+def _is_long_late(item: dict, now: float) -> bool:
+    return item["due"] < now - LATE_DAYS * DAY
 
 
 def first_items(chosen: dict, now: float) -> list[dict]:
@@ -103,7 +138,7 @@ def first_items(chosen: dict, now: float) -> list[dict]:
     """
 
     def when(assignment: dict) -> float:
-        return assignment["due_at"]
+        return assignment["own_day"] or assignment["due_at"]
 
     things = []
 
@@ -115,32 +150,45 @@ def first_items(chosen: dict, now: float) -> list[dict]:
             minutes = max(1, round((event["start"] - now) / 60))
             add(things, f"Get ready for {first_line(event['title'], 60)}, in {minutes} min", "event", event)
     later = []
+    old = []
     for assignment in sorted(chosen["due"], key=when):
         text = f"{first_line(assignment['name'], 60)} for {clean(assignment['course'])}"
-        if assignment["due_at"] < now:
+        if assignment["off_list"]:
+            continue
+        if assignment["submitted_at"]:
+            add(later, f"Check that {text} is handed in, as a mail says", "assignment", assignment)
+        elif assignment["own_day"] is not None:
+            to = things if assignment["own_day"] < now + DAY else later
+            add(to, f"Do {text} (your day: {due_words(assignment['own_day'], now)})", "assignment", assignment)
+        elif assignment["due_at"] < now:
             add(later, f"See if you can still hand in {text}", "assignment", assignment)
         elif assignment["due_at"] < now + DAY:
             add(things, f"Finish {text}, due within a day", "assignment", assignment)
         else:
             add(later, f"Start {text}", "assignment", assignment)
+    for item in chosen["todos"]:
+        words = due_words(item["due"], now)
+        text = f"{first_line(item['title'], 70)} ({words})"
+        if _is_long_late(item, now):
+            add(old, text, "todo", item)
+        else:
+            add(things if item["due"] < now + DAY else later, text, "todo", item)
     for job in chosen["jobs"]:
-        job_id = clean(job["id"])
-        verb = "Answer"
-        command = "jobs"
-        if job["state"] == "succeeded":
-            verb = "Review"
-            command = "review"
-        add(things, f"{verb} job {job_id} in {clean(job['project_name'])}: retep {command} {job_id}", "job", job)
+        verb = {"needs_approval": "Answer", "interrupted": "Go on with"}.get(job["state"], "Review")
+        text = f"{verb} job {clean(job['id'])} in {clean(job['project_name'])}: {first_line(job['prompt'])}"
+        add(things, text, "job", job)
     for pull in chosen["pulls"]:
         name = f"{clean(pull['repository'])} #{pull['number']}"
+        to = old if pull["updated_at"] < now - PULL_DAYS * DAY else things
         if pull["checks"] in ("FAILURE", "ERROR"):
-            add(things, f"Fix the failing checks of {name}", "pull", pull)
+            add(to, f"Fix the failing checks of {name}", "pull", pull)
         elif pull["review"] == "CHANGES_REQUESTED":
-            add(things, f"Answer the review of {name}", "pull", pull)
+            add(to, f"Answer the review of {name}", "pull", pull)
         elif pull["review"] == "APPROVED":
-            add(things, f"Merge {name}, which is approved", "merge", pull)
-    things += later
-    if not things and chosen["projects"]:
+            add(to, f"Merge {name}, which is approved", "merge", pull)
+    things += later + old
+    # A project that was never worked in can still be kept active by hand.
+    if not things and chosen["projects"] and chosen["projects"][0]["last_active"] > 0:
         project = chosen["projects"][0]
         add(things, f"Go on with {clean(project['name'])}, where you worked last", "project", {"name": project["name"]})
     return things[:MAX_FIRST]
@@ -165,40 +213,44 @@ def render_today(chosen: dict, problems: dict, now: float) -> Group:
             rows.append((f"{number}.", thing))
         add_section(parts, "DO FIRST", grid(rows))
         parts.append(Text("  Act on one: retep do 1", style="dim"))
+    else:
+        parts.append(Text("\nNothing presses, as far as Retep can see."))
     pulls = []
     for pull in chosen["pulls"]:
         name = f"{clean(pull['repository'])} #{pull['number']}"
         pulls.append((name, github.state_of(pull), f"{first_line(pull['title'], 70)} · {ago(pull['updated_at'], now)}"))
-    jobs = []
-    for job in chosen["jobs"]:
-        jobs.append((clean(job["id"]), clean(job["project_name"]), state_name(job["state"])))
     projects = []
     for project in chosen["projects"]:
-        projects.append((clean(project["name"]), "last activity " + ago(project["last_active"], now)))
-    sections = (
-        ("NEXT 24 HOURS", event_rows(chosen["events"], now, with_day=True), "calendar"),
-        ("DUE SOON", due_rows(chosen["due"], now), "assignments"),
+        projects.append((clean(project["name"]), last_activity(project["last_active"], now)))
+    before = (("NEXT 24 HOURS", event_rows(chosen["events"], now, with_day=True), "calendar"),)
+    after = (
         ("IMPORTANT MAIL", mail_rows(chosen["mail"], now), "mail"),
-        ("JOBS THAT NEED YOU", jobs, "jobs"),
         ("YOUR OPEN PULL REQUESTS", pulls, "github"),
         ("ACTIVE PROJECTS", projects, "status"),
     )
+    _add_sections(parts, before)
+    add_due(parts, chosen["due_this_week"])
+    add_waiting_jobs(parts, chosen["jobs"], {}, now)
+    _add_sections(parts, after)
+    for name, problem in problems.items():
+        parts.append(Text(f"\nProblem with {clean(name)}: {clean(problem)}", style="yellow"))
+    return Group(*parts)
+
+
+def _add_sections(parts: list, sections: tuple) -> None:
+    """Add each (title, rows, command), and say which command shows what did not fit."""
     for title, rows, command in sections:
         if rows:
             add_section(parts, title, grid(rows[:MAX_ROWS]))
             if len(rows) > MAX_ROWS:
                 parts.append(Text(f"  and {len(rows) - MAX_ROWS} more: retep {command}", style="dim"))
-    for name, problem in problems.items():
-        parts.append(Text(f"\nProblem with {clean(name)}: {clean(problem)}", style="yellow"))
-    return Group(*parts)
 
 
 def run_today(args: list[str], as_json: bool) -> int:
     """today: show the day on one screen."""
     if args:
         raise commands.UsageError("today [--json]")
-    if sys.stderr.isatty():
-        print("Looking at your calendar, mail, courses and projects…", file=sys.stderr)
+    commands.tell_waiting("Looking at your calendar, mail, courses and projects…")
     found, problems = read()
     now = time.time()
     chosen = pick(found, now)

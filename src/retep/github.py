@@ -40,6 +40,10 @@ class GitHubError(Exception):
     """GitHub cannot be read. The message is one line."""
 
 
+class NoGitHub(GitHubError):
+    """GitHub's program is not installed."""
+
+
 def repository_of(remote: str | None) -> tuple[str, str] | None:
     """Return the owner and name in a GitHub remote, or None."""
     found = re.fullmatch(
@@ -77,7 +81,7 @@ def find_gh() -> str:
     """Return GitHub's program, or raise GitHubError."""
     gh = shutil.which("gh", path=None) or shutil.which("gh", path="/opt/homebrew/bin:/usr/local/bin")
     if gh is None:
-        raise GitHubError("This needs GitHub's program, gh: https://cli.github.com")
+        raise NoGitHub("This needs GitHub's program, gh: https://cli.github.com")
     return gh
 
 
@@ -109,6 +113,21 @@ def pull_details(repository: str, number: int) -> dict:
         raise _not_understood(done) from None
 
 
+def is_merged(url: str) -> bool:
+    """Say whether the pull request at an address was merged."""
+    command = [find_gh(), "pr", "view", url, "--json", "state"]
+    try:
+        done = subprocess.run(
+            command, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=SECONDS, check=False
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        raise GitHubError("GitHub did not answer.") from None
+    try:
+        return json.loads(done.stdout)["state"] == "MERGED"
+    except (KeyError, TypeError, ValueError):
+        raise _not_understood(done) from None
+
+
 def _gh(arguments: list[str]) -> subprocess.CompletedProcess:
     command = [find_gh(), "api", "graphql", *arguments]
     try:
@@ -122,6 +141,8 @@ def _gh(arguments: list[str]) -> subprocess.CompletedProcess:
 def _not_understood(done: subprocess.CompletedProcess) -> GitHubError:
     if done.returncode == 4 or "auth login" in done.stderr:
         return GitHubError("You are not signed in to GitHub. Run: gh auth login")
+    if "error connecting" in done.stderr:
+        return GitHubError("GitHub cannot be reached. Is this Mac online?")
     return GitHubError("GitHub did not give an answer that Retep understands.")
 
 

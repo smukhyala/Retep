@@ -44,9 +44,9 @@ class JobStore:
     raise ValueError with a message fit to show. Except for job(), methods take whole IDs.
     """
 
-    def __init__(self, path: Path):
+    def __init__(self, path: Path, read_only: bool = False):
         self._lock = threading.RLock()
-        self._connection = schema.connect(path)
+        self._connection = schema.connect_to_read(path) if read_only else schema.connect(path)
 
     def close(self) -> None:
         """Close the database."""

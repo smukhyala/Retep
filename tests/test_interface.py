@@ -91,6 +91,13 @@ def test_a_task_needs_no_quotation_marks(line, words):
         ("/resume 7f3a01 --agent claude", ["/resume", "7f3a01", "--agent", "claude"]),
         ("uv run retep jobs 7f3a01", ["jobs", "7f3a01"]),
         ("/projects add '/a b/c'", ["/projects", "add", "/a b/c"]),
+        ("/todo complete Sam's plots", ["/todo", "complete", "Sam's", "plots"]),
+        ("/todo delete Sam's and Al's plots", ["/todo", "delete", "Sam's", "and", "Al's", "plots"]),
+        ("/todo complete students' essays", ["/todo", "complete", "students'", "essays"]),
+        ("/status project \"Sam's app\" on", ["/status", "project", "Sam's app", "on"]),
+        (f"/github {shlex.quote("Sam's app")}", ["/github", "Sam's app"]),
+        ("/projects allow app --setup='npm ci'", ["/projects", "allow", "app", "--setup=npm ci"]),
+        ("/folders add /a/My\\ School", ["/folders", "add", "/a/My School"]),
         ("  ", []),
     ],
 )
@@ -187,6 +194,10 @@ def complete(text):
         ("/daemon re", ["restart"]),
         ("/guide fo", ["folders"]),
         ("/folders s", ["skip"]),
+        ("/connect google ", ["add", "off"]),
+        ("/todo auto ", ["mail", "granola", "jobs"]),
+        ("/todo auto mail o", ["on", "off"]),
+        ("/help fol", ["folders"]),
         ("plain words", []),
     ],
 )
@@ -202,6 +213,9 @@ def test_folders_are_completed_as_they_can_be_read_back(tmp_path):
     for typed in (f"{tmp_path}/My S", f"'{tmp_path}/My S", f"{tmp_path}/My\\ S"):
         found = complete(f"/folders add {typed}")
         assert repl.split_line(f"/folders add {found[0]}") == ["/folders", "add", f"{tmp_path}/My School"]
+    (tmp_path / "My School" / "Fall").mkdir()
+    assert complete(f"/folders add '{tmp_path}/My School'/") == [f"'{tmp_path}/My School/Fall'"]
+    assert complete(f"/connect school {tmp_path}/mu") == [f"{tmp_path}/music"]
     assert complete(f"projects add {tmp_path}/.h") == [f"{tmp_path}/.hidden"]
     assert complete("/folders add ~") == ["~/"]
     assert complete(f"/folders add {tmp_path}/none/x") == []
@@ -221,13 +235,18 @@ def test_every_option_offered_is_one_the_command_knows(monkeypatch, capsys):
 
     monkeypatch.setattr(client, "Client", Refusing)
     words = {"status": [], "ask": ["what?"], "assignments": [], "calendar": [], "mail": [], "run": ["app", "go"], "logs": ["7f"], "resume": ["7f"], "projects": ["allow", "app"], "agents": ["stop", "7f"], "connect": ["google", "me@example.com"]}
-    words |= {"review": ["7f"], "handoff": ["app"], "remember": ["note"]}
+    words |= {"review": ["7f"], "handoff": ["app"], "remember": ["note"], "skydive": ["task"], "sessions": ["find", "x"]}
     assert set(words) == set(OPTIONS)
     for command, options in OPTIONS.items():
         for option, values in options.items():
             given = [*words[command], option]
             if values != []:
                 given.append((values or ["x"])[0])
+            if command == "sessions":
+                # It reads files itself, and this machine has no conversations.
+                assert commands.dispatch(command, given) == 0, given
+                capsys.readouterr()
+                continue
             assert commands.dispatch(command, given) == 1, given
             # Signing in to Google looks for a terminal before it asks.
             assert capsys.readouterr().err.strip() in ("asked", "This needs a terminal, and a browser on this Mac.")
@@ -244,7 +263,7 @@ def test_news_tells_only_what_ended_since():
     ]
     assert news(before, after) == [
         "Job b2 needs you · engine · Fix the parser   /approve b2",
-        "Job a1 succeeded · engine · Fix the parser   /jobs a1",
+        "Job a1 succeeded · engine · Fix the parser   /review a1",
         "Job d4 failed · engine · Fix the parser   /jobs d4",
     ]
     assert news(after, after) == []
@@ -327,7 +346,20 @@ def test_home_shows_jobs_and_projects_briefly():
     assert "job 99dd05" in text and "99dd06" not in text and "99dd07" not in text
     assert "app5" in text and "app6" not in text
     assert "2 more active, 2 quiet: /status" in text
-    assert "\x1b" not in text
+    assert "\x1b" not in text and "DUE" not in text
+
+    todos = []
+    for number in range(7):
+        todos.append({"id": number, "title": f"Thing {number}", "due": NOW + 60, "source": "you", "job_id": None, "is_new": 0})
+    todos[1].update(source="canvas", title="Old essay", due=NOW - 20 * 86400)
+    view["todos"] = todos + [todos[0] | {"id": 8, "title": "Thing 8"}]
+    view["to_review"] = [jobs[0]]
+    output = io.StringIO()
+    Console(file=output, width=100, color_system=None).print(render_home(view, jobs, NOW))
+    text = output.getvalue()
+    assert text.index("NEEDS YOU") < text.index("READY TO REVIEW") < text.index("DUE THIS WEEK") < text.index("ACTIVE")
+    assert "Thing 0" in text and "Old essay" not in text and "and 1 more: retep todo" in text
+    assert text.count("job 99dd05") == 1 and "FINISHED" not in text
 
 
 @pytest.mark.parametrize(

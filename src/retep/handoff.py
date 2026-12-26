@@ -9,11 +9,16 @@ import json
 import subprocess
 import sys
 import time
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
+from urllib.parse import quote
+
+import psutil
 
 from retep import agentsview, claude_cli, client, codex_cli, gitio, jobcommands, memory
 from retep.collectors import sessions
+from retep.collectors.processes import agent_for
 from retep.paths import is_inside, true_path
 from retep.redact import redact
 from retep.render import ago, clean, first_line
@@ -36,63 +41,102 @@ class Session:
     agent: str
     folder: Path
     at: float
-    file: Path
+    asked: list[str]  # what the person wrote, in order
+    said: list[str]  # what the agent answered
 
 
 def find(where: str, now: float) -> tuple[Session, str | None]:
-    """Return the session meant by a project or an ID, and the name of the project it is in."""
+    """Return the session meant by a project or an ID, and the name of the project it is in.
+
+    For a project, a session is passed over if its folder is gone, as a merged worktree is, or
+    if nothing was asked in it yet.
+    """
     daemon = client.Client()
     projects = daemon.get("/projects")["projects"]
     folder = None
     agent = None
-    known = agentsview.claude_sessions() or []
     session_id = None
     for project in projects:
         if project["name"].casefold() == where.casefold():
             folder = Path(project["path"])
     if folder is None:
-        for given in known:
+        for given in agentsview.claude_sessions() or []:
             if where and where in (given["id"], given["session_id"]):
                 folder = Path(given["folder"])
                 agent = "claude"
                 session_id = given["session_id"]
     if folder is None:
-        raise ValueError(f"There is no project or Claude session {where}. See: retep agents")
+        # Codex keeps no list of open sessions, so agents shows its processes.
+        folder = _codex_folder(where)
+        agent = "codex"
+    if folder is None:
+        for job in daemon.get("/jobs")["jobs"]:
+            if job["id"] == where:
+                other = OTHER.get(job["agent"], "claude")
+                raise ValueError(f"That is a job of Retep's. Hand it over with: retep resume {where} --agent {other}")
+        raise ValueError(f"There is no project or session {where}. See: retep agents")
+    problem = f"No session of the last {DAYS} days was found for {where}."
     codex_home, claude_home = sessions.homes()
     for found in sessions._sessions(codex_home, claude_home, now - DAYS * 86400):
         if session_id is not None:
             matches = found.file.stem == session_id
         else:
             matches = is_inside(found.folder, true_path(folder)) and agent in (None, found.agent)
+        if matches and not found.folder.is_dir():
+            problem = f"The folder {found.folder} is gone."
+            matches = False
+        if matches:
+            asked, said = read_messages(found.agent, found.file)
+            if not asked:
+                problem = "Nothing that you asked for could be read in that session."
+                matches = False
         if matches:
             inside = agentsview.project_of(str(found.folder), projects)
             known_name = None
             for project in projects:
                 if project["name"] == inside:
                     known_name = inside
-            return Session(found.agent, found.folder, found.at, found.file), known_name
-    raise ValueError(f"No session of the last {DAYS} days was found for {where}.")
+            return Session(found.agent, found.folder, found.at, asked, said), known_name
+    raise ValueError(problem)
+
+
+def _codex_folder(where: str) -> Path | None:
+    """Return the folder of the open Codex session with this process number, or None."""
+    if not where.isdecimal():
+        return None
+    try:
+        process = psutil.Process(int(where))
+        if agent_for(process.name()) == "codex":
+            return Path(process.cwd())
+    except (psutil.Error, OSError, OverflowError):
+        pass
+    return None
 
 
 def read_messages(agent: str, file: Path) -> tuple[list[str], list[str]]:
     """Return what the person asked and what the agent said, each in order."""
     if file.stat().st_size > MAX_BYTES:
         raise ValueError("That session is too long to read.")
+    with file.open(encoding="utf-8", errors="replace") as lines:
+        return messages(agent, lines)
+
+
+def messages(agent: str, lines: Iterable[str]) -> tuple[list[str], list[str]]:
+    """Return the same as read_messages, from lines of a session's file."""
     asked = []
     said = []
-    with file.open(encoding="utf-8", errors="replace") as lines:
-        for line in lines:
-            try:
-                role, text = _message(agent, json.loads(line))
-            except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
-                continue
-            text = text.strip()
-            # The programs put their own notes among the person's messages, as <tags>.
-            if not text or (role == "user" and text.startswith(("<", "# AGENTS.md", "Caveat:"))):
-                continue
-            chosen = asked if role == "user" else said
-            if not chosen or chosen[-1] != text:
-                chosen.append(text)
+    for line in lines:
+        try:
+            role, text = _message(agent, json.loads(line))
+        except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
+            continue
+        text = text.strip()
+        # The programs put their own notes among the person's messages, as <tags>.
+        if not text or (role == "user" and text.startswith(("<", "# AGENTS.md", "Caveat:", "[Request interrupted"))):
+            continue
+        chosen = asked if role == "user" else said
+        if not chosen or chosen[-1] != text:
+            chosen.append(text)
     return asked, said
 
 
@@ -137,15 +181,18 @@ def changes_in(folder: Path) -> str:
         return "This folder has no repository with commits, so look at the files themselves."
     parts = [f"Branch: {branch}", "Changed and new files:\n" + (status[:4000] or "none")]
     if diff:
-        shown = diff[:DIFF_LENGTH]
+        # Masked before it is cut, which could leave half of a secret.
+        shown = redact(diff)[:DIFF_LENGTH]
         if len(diff) > DIFF_LENGTH:
             shown += "\n[the rest is left out: run git diff]"
         parts.append("Changes not committed yet:\n" + shown)
     return "\n\n".join(parts)
 
 
-def brief(session: Session, asked: list[str], said: list[str], changes: str, notes: list[dict]) -> str:
+def brief(session: Session, changes: str, notes: list[dict]) -> str:
     """Return what the other agent is told."""
+    asked = session.asked
+    said = session.said
     parts = [
         f"You are taking over work that another agent, {session.agent}, did in this folder."
         " Go on from where it stopped. First look at the files: they are right where this differs."
@@ -171,6 +218,7 @@ def brief(session: Session, asked: list[str], said: list[str], changes: str, not
 def _quote(messages: list[str]) -> str:
     result = []
     for text in messages:
+        text = redact(text)
         if len(text) > MESSAGE_LENGTH:
             text = text[:MESSAGE_LENGTH] + " [cut]"
         result.append("> " + text.replace("\n", "\n> "))
@@ -194,28 +242,20 @@ def run_handoff(args: list[str], as_json: bool) -> int:
         session, project = find(words[0], time.time())
         to = options.get("--to") or OTHER[session.agent]
         start = program(to)
-        if not session.folder.is_dir():
-            raise ValueError(f"The folder {session.folder} is gone.")
-        asked, said = read_messages(session.agent, session.file)
-        if not asked:
-            raise ValueError("Nothing that you asked for could be read in that session.")
-        notes = []
-        if project is not None:
-            notes = _notes(project)
-        text = brief(session, asked, said, changes_in(session.folder), notes)
+        text = brief(session, changes_in(session.folder), _notes(project))
     except (ValueError, OSError) as error:
         print(clean(error), file=sys.stderr)
         return 1
     about = {
         "from": session.agent, "to": to, "folder": str(session.folder), "last_active": session.at,
-        "first_request": first_line(asked[0], 120), "brief": text,
+        "first_request": first_line(session.asked[0], 120), "brief": text,
     }
     if as_json:
         jobcommands._print_json(about)
         return 0
     print(f"From:   {session.agent.capitalize()}, last active {ago(session.at, time.time())}")
     print(f"To:     {to.capitalize()}, in {clean(session.folder)}")
-    print(f"About:  {first_line(asked[0], 120)}")
+    print(f"About:  {first_line(session.asked[0], 120)}")
     if "--show" in options:
         print()
         for line in text.split("\n"):
@@ -234,7 +274,12 @@ def run_handoff(args: list[str], as_json: bool) -> int:
     return subprocess.run([start, text], cwd=session.folder, check=False).returncode
 
 
-def _notes(project: str) -> list[dict]:
-    from urllib.parse import quote
-
-    return client.Client().get("/memories?project=" + quote(project, safe=""))["memories"]
+def _notes(project: str | None) -> list[dict]:
+    """Return the notes for a project. Outside of any, those for every project."""
+    if project is not None:
+        return client.Client().get("/memories?project=" + quote(project, safe=""))["memories"]
+    found = []
+    for note in client.Client().get("/memories")["memories"]:
+        if note["everywhere"]:
+            found.append(note)
+    return found

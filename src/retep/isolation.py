@@ -1,10 +1,11 @@
 """Gives each job its own copy of a project, and collects what changed in it."""
 
 import os
+import shlex
 import shutil
 import threading
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from retep import paths
@@ -104,6 +105,43 @@ def discard_unused(project: Project, job_id: str) -> None:
         shutil.rmtree(path, ignore_errors=True)
     except (GitError, OSError, ValueError) as error:
         raise IsolationError(f"An unfinished copy could not be removed: {error}") from error
+
+
+def lost_git_data(workspace: Workspace, project_name: str) -> IsolationError:
+    """Return the error for a worktree whose repository is no longer where it was."""
+    return IsolationError(
+        f"The git data of this job is gone from {workspace.common_dir}. If the project was"
+        f" moved, run: retep projects relink {shlex.quote(project_name)} <new folder>"
+    )
+
+
+def follow_move(project: Project, workspace: Workspace) -> Workspace:
+    """Return the workspace with the git data at the place its project was moved to.
+
+    Git keeps full paths on both sides, so neither the job nor git finds the other any more.
+    """
+    lost = lost_git_data(workspace, project.name)
+    try:
+        common_dir = _common_dir(project)
+        git_dir = common_dir / "worktrees" / workspace.git_dir.name
+        # Git notes there whose data it is.
+        noted = (git_dir / "gitdir").read_text(encoding="utf-8").strip()
+    except (GitError, IsolationError, OSError, ValueError) as error:
+        raise lost from error
+    link = workspace.path / ".git"
+    if noted != str(link):
+        raise lost
+    # Only for the agent's own git, and only if it is still the file that git made.
+    old = f"gitdir: {workspace.git_dir}"
+    try:
+        if not link.is_symlink() and link.is_file() and link.read_text().strip() == old:
+            # Beside the copy, because the project may be on another disk.
+            new = workspace.path.with_name(workspace.path.name + ".link")
+            new.write_text(f"gitdir: {git_dir}\n", encoding="utf-8")
+            os.replace(new, link)
+    except (OSError, ValueError) as error:
+        raise IsolationError(f"The worktree could not be connected again: {error}") from error
+    return replace(workspace, common_dir=common_dir, git_dir=git_dir)
 
 
 def remove(workspace: Workspace, main: Path) -> None:

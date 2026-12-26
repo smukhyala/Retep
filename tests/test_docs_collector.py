@@ -240,3 +240,9 @@ def test_docs_exclusion_typed_in_another_letter_case_is_respected(tmp_path, type
     assert texts(collect(project), "docs.task") == ["private"]
 
     assert collect(project, exclude=[project.path / typed]) == []
+
+
+def test_every_bullet_that_markdown_has_makes_a_task(tmp_path):
+    project = make_project(tmp_path / "app")
+    (project.path / "TASKS.md").write_text("* [ ] star\n+ [ ] plus\n- [ ] dash\n* [x] done\n")
+    assert texts(collect(project), "docs.task") == ["star", "plus", "dash"]

@@ -89,7 +89,7 @@ def test_relink_keeps_id_and_removes_the_new_duplicate(store):
         ids[project.name] = project.id
     duplicate = project_at_new_place(store)
     store.replace_facts("git", duplicate.id, [make_fact(duplicate.id)], None)
-    assert names(store) == {"p/app", "q/app", "first", "last"}
+    assert names(store) == {"p/app", "app", "first", "last"}
     with pytest.raises(ValueError, match="No project has been found at /q/other"):
         store.relink("p/app", Path("/q/other"))
 
@@ -582,3 +582,28 @@ def test_renamed_bare_repository_keeps_its_id_beside_a_missing_project(store, tm
     for project in store.projects():
         result[project.id] = project.missing
     assert result == {ids["alpha"]: True, ids["beta"]: False}
+
+
+def test_a_project_that_is_not_there_does_not_lengthen_a_name(store, tmp_path):
+    def item(place):
+        folder = tmp_path / place
+        folder.mkdir(parents=True, exist_ok=True)
+        return FoundProject(str(folder), "folder", folder, None, [Checkout(folder, True, 1.0)])
+
+    def names():
+        result = {}
+        for project in store.projects():
+            result[str(project.path.relative_to(tmp_path))] = project.name
+        return result
+
+    store.sync_projects([item("work/engine"), item("old/engine")])
+    assert names() == {"work/engine": "work/engine", "old/engine": "old/engine"}
+    # Skipped, so hidden.
+    store.sync_projects([item("work/engine")])
+    assert names() == {"work/engine": "engine", "old/engine": "old/engine"}
+    # Deleted, so missing.
+    (tmp_path / "old" / "engine").rmdir()
+    store.sync_projects([item("work/engine")])
+    assert names() == {"work/engine": "engine", "old/engine": "old/engine"}
+    store.sync_projects([item("work/engine"), item("old/engine")])
+    assert names() == {"work/engine": "work/engine", "old/engine": "old/engine"}

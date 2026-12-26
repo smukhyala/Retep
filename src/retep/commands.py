@@ -1,5 +1,6 @@
 """The one table of commands, used by both the shell and the prompt."""
 
+import difflib
 import json
 import shutil
 import subprocess
@@ -22,6 +23,7 @@ from retep import (
     codex_cli,
     config,
     connectcommands,
+    context,
     github,
     googlecommands,
     guide,
@@ -34,13 +36,16 @@ from retep import (
     phonecommands,
     render,
     review,
+    sessionscommand,
     skydive,
+    todocommands,
     usage,
 )
 
 # Adding or relinking a project waits for a refresh, like status --refresh.
 REFRESH_TIMEOUT = 600
 FRESH_SECONDS = 60
+NARROW = 70  # columns
 FRESH_TIMEOUT = 45  # then what is known shows, with its age
 OTHER_CODE = "it runs another version of Retep; run: retep daemon restart"
 STATUS_USAGE = (
@@ -78,7 +83,9 @@ def dispatch(name: str, args: list[str]) -> int:
     """Run one command for the shell or the prompt and turn failures into one line."""
     command = COMMANDS.get(name)
     if command is None:
-        _complain(f"There is no command named {name}.")
+        close = difflib.get_close_matches(name, COMMANDS, n=1)
+        hint = f" Did you mean {close[0]}?" if close else ""
+        _complain(f"There is no command named {name}.{hint} All commands: retep help")
         return 2
     rest = []
     as_json = False
@@ -91,6 +98,9 @@ def dispatch(name: str, args: list[str]) -> int:
             as_json = True
         else:
             rest.append(arg)
+    if "--help" in args[: args.index("--") if "--" in args else None]:
+        rest = [name]
+        command = COMMANDS["help"]
     try:
         if command.needs_daemon:
             launcher.ensure_running()
@@ -126,7 +136,7 @@ def run_status(args: list[str], as_json: bool) -> int:
     if "--refresh" in args:
         view = daemon_client.post("/refresh", timeout=REFRESH_TIMEOUT)
     else:
-        view = fresh_status(daemon_client)
+        view = fresh_status(daemon_client, say=True)
     explain = "--explain" in args
     if not as_json:
         Console().print(render.render_status(view, time.time()))
@@ -134,6 +144,7 @@ def run_status(args: list[str], as_json: bool) -> int:
             return 0
         sys.stdout.flush()
     if explain:
+        tell_waiting("\nAsking Codex to sum that up…")
         result = _explanation(daemon_client)
     if as_json:
         if explain:
@@ -147,13 +158,18 @@ def run_status(args: list[str], as_json: bool) -> int:
     return 0
 
 
-def fresh_status(daemon_client) -> dict:
-    """Return what GET /status does, after looking again if that is more than a minute old."""
+def fresh_status(daemon_client, say: bool = False) -> dict:
+    """Return what GET /status does, after looking again if that is more than a minute old.
+
+    With say, a terminal is told why that takes a while.
+    """
     view = daemon_client.get("/status")
     refreshed_at = view.get("refreshed_at")
     # Before the first look has ended, the view says so itself.
     if refreshed_at is None or time.time() - refreshed_at < FRESH_SECONDS:
         return view
+    if say:
+        tell_waiting("Looking at your projects again…")
     try:
         return daemon_client.post("/refresh", timeout=FRESH_TIMEOUT)
     except (client.DaemonUnavailable, client.RequestFailed):
@@ -192,7 +208,7 @@ def _status_projects(args: list[str], as_json: bool) -> int:
         else:
             print(one_line(f"{answer['name']} {MARKED[args[-1]]}"))
         return 0
-    view = fresh_status(daemon_client)
+    view = fresh_status(daemon_client, say=True)
     if as_json:
         active = []
         for project in view["active"]:
@@ -232,18 +248,25 @@ def run_init(args: list[str], as_json: bool) -> int:
     out = sys.stderr if as_json else sys.stdout
     target = config.file()
     print("Retep will look for projects in:", file=out)
-    for root in roots:
-        print(f"  {one_line(root)}", file=out)
-    print("and will skip:", file=out)
+    found = False
+    for root in current.roots:
+        there = root.is_dir()
+        found = found or there
+        print(f"  {one_line(str(root))}{'' if there else '  (it is not there)'}", file=out)
+    if exclude:
+        print("and will skip:", file=out)
     for folder in exclude:
         print(f"  {one_line(folder)}", file=out)
     written = False
     if existing:
-        print(f"These are already set. To change them: retep folders", file=out)
+        print("These are already set. To change them: retep folders", file=out)
     elif _confirm(f"Write these to {target}?", out):
         config.save(current)
         written = True
-        print("Saved. Next: retep status --refresh", file=out)
+        if found:
+            print("Saved. Next: retep status", file=out)
+        else:
+            print("Saved. None of them is there, so choose your own: retep folders add <path>", file=out)
     else:
         print("Nothing was written.", file=out)
     if as_json:
@@ -259,8 +282,9 @@ def run_projects(args: list[str], as_json: bool) -> int:
         return jobcommands.run_disallow(args[1:], as_json)
     if not args:
         answer = client.Client().get("/projects")
-    elif args[0] == "add" and len(args) == 2:
-        body = {"path": _absolute(args[1])}
+    elif args[0] == "add" and len(args) > 1:
+        # A path with spaces may come unquoted.
+        body = {"path": _absolute(" ".join(args[1:]))}
         answer = client.Client().post("/projects", body, timeout=REFRESH_TIMEOUT)
     elif args[0] == "relink" and len(args) == 3:
         body = {"name": args[1], "path": _absolute(args[2])}
@@ -273,18 +297,25 @@ def run_projects(args: list[str], as_json: bool) -> int:
     if as_json:
         _print_json(answer)
         return 0
-    table = Table("Name", "Kind", "Checkouts", "Path", box=None)
+    console = Console()
+    # A narrow window has room for the names and the paths alone.
+    narrow = console.width < NARROW
+    if narrow:
+        table = Table("Name", "Path", box=None)
+    else:
+        table = Table("Name", "Kind", "Checkouts", "Path", box=None)
+    home = str(Path.home())
     for project in answer["projects"]:
         path = project["path"]
+        if path.startswith(home + "/"):
+            path = "~" + path[len(home) :]
         if project["missing"]:
             path = f"{path} (missing)"
-        table.add_row(
-            Text(one_line(project["name"])),
-            Text(one_line(project["kind"])),
-            Text(str(project["checkouts"])),
-            Text(one_line(path), overflow="fold"),
-        )
-    Console().print(table)
+        cells = [Text(one_line(project["name"]))]
+        if not narrow:
+            cells.extend([Text(one_line(project["kind"])), Text(str(project["checkouts"]))])
+        table.add_row(*cells, Text(one_line(path), overflow="fold"))
+    console.print(table)
     return 0
 
 
@@ -292,10 +323,10 @@ def run_folders(args: list[str], as_json: bool) -> int:
     """Show the folders Retep looks in, or change them."""
     if not args:
         answer = client.Client().get("/folders")
-    elif len(args) == 2 and args[0] in ("add", "skip", "remove") and args[1].strip():
+    elif args and args[0] in ("add", "skip", "remove") and " ".join(args[1:]).strip():
         if not as_json:
             print("Looking through your folders...", flush=True)
-        body = {"action": args[0], "path": _absolute(args[1])}
+        body = {"action": args[0], "path": _absolute(" ".join(args[1:]))}
         answer = client.Client().post("/folders", body, timeout=REFRESH_TIMEOUT)
     else:
         raise UsageError("folders [add <path> | skip <path> | remove <path>] [--json]")
@@ -313,6 +344,10 @@ def run_folders(args: list[str], as_json: bool) -> int:
     if answer["exclude"]:
         print("and skips:")
         for folder in answer["exclude"]:
+            print(f"  {one_line(folder)}")
+    if answer["extra"]:
+        print("Added as projects by themselves:")
+        for folder in answer["extra"]:
             print(f"  {one_line(folder)}")
     return 0
 
@@ -342,16 +377,35 @@ def run_banner(args: list[str], as_json: bool) -> int:
     return 0
 
 
+def run_help(args: list[str], as_json: bool) -> int:
+    """List the commands, or explain one with examples."""
+    about = {}
+    for command in COMMANDS.values():
+        about[command.name] = command.help
+    name = args[0].removeprefix("/") if args else None
+    if len(args) > 1 or (args and name not in about):
+        raise UsageError("help [<command>] [--json]")
+    if as_json:
+        _print_json({name: about[name]} if args else about)
+    elif args:
+        Console().print(guide.render_command_help(name, about[name]))
+    else:
+        Console().print(guide.render_help(about))
+    return 0
+
+
 def run_guide(args: list[str], as_json: bool) -> int:
     """Explain what Retep can do, with examples."""
-    if len(args) > 1 or (args and args[0] not in guide.TOPICS):
-        raise UsageError(f"guide [{' | '.join(guide.TOPICS)}] [--json]")
-    names = args or list(guide.TOPICS)
+    if len(args) > 1 or (args and args[0] not in (*guide.TOPICS, "all")):
+        raise UsageError(f"guide [{' | '.join(guide.TOPICS)} | all] [--json]")
+    names = list(guide.TOPICS) if args in ([], ["all"]) else args
     if as_json:
         topics = {}
         for name in names:
             topics[name] = asdict(guide.TOPICS[name])
         _print_json(topics)
+    elif not args:
+        Console().print(guide.render_contents())
     else:
         Console().print(guide.render_guide(names))
     return 0
@@ -372,7 +426,11 @@ def run_doctor(args: list[str], as_json: bool) -> int:
         if loaded is None:
             checks.append(_check("config", False, "not set up; run: retep init"))
         else:
-            checks.append(_check("config", True, f"{len(loaded.roots)} approved folders"))
+            detail = f"{len(loaded.roots)} approved folder{'' if len(loaded.roots) == 1 else 's'}"
+            for root in loaded.roots:
+                if not root.is_dir():
+                    detail += f"; {root} is not there"
+            checks.append(_check("config", True, detail))
 
     try:
         if not paths.location().is_dir():
@@ -550,6 +608,12 @@ def one_line(text: str) -> str:
     return "".join(characters)
 
 
+def tell_waiting(what: str) -> None:
+    """Say what takes a while, to a person only."""
+    if sys.stderr.isatty():
+        print(what, file=sys.stderr)
+
+
 def _complain(message: str) -> None:
     print(one_line(message), file=sys.stderr)
 
@@ -561,10 +625,11 @@ def _print_json(value: dict) -> None:
 COMMANDS: dict[str, Command] = {
     "guide": Command(
         "guide",
-        "What you can do here, with examples. Also: " + ", ".join(guide.TOPICS) + ".",
+        "What you can do here, with examples. Also: " + ", ".join(guide.TOPICS) + ", all.",
         run_guide,
         needs_daemon=False,
     ),
+    "help": Command("help", "List all commands, or explain one: help <command>.", run_help, needs_daemon=False),
     "init": Command("init", "Approve the folders Retep may look in.", run_init, needs_daemon=False),
     "status": Command(
         "status",
@@ -604,10 +669,37 @@ COMMANDS: dict[str, Command] = {
         _run_ask,
     ),
     "do": Command("do", "Act on one of the things that today put first: do <number>.", _run_do),
+    "work": Command(
+        "work",
+        "Say what you need to do, and it is sorted into your to-do list: work <in your own words>.",
+        todocommands.run_work,
+    ),
+    "todo": Command(
+        "todo",
+        "Your to-do list. Also: all, complete <item>, assign date <item> <date>, delete, move, run, week, auto.",
+        todocommands.run_todo,
+    ),
+    "harvest": Command(
+        "harvest",
+        "Find to-dos in notes you copied. Also: harvest mail <id>, harvest note <id>.",
+        todocommands.run_harvest,
+    ),
     "remember": Command(
         "remember",
         "Keep a note that every new agent job gets: remember <project> <note>. Option: --everywhere.",
         notecommands.run_remember,
+    ),
+    "context": Command(
+        "context",
+        "Print what an agent should know of a project. For the sessions you open: context setup.",
+        context.run_context,
+        needs_daemon=False,
+    ),
+    "sessions": Command(
+        "sessions",
+        "Your earlier Claude and Codex conversations: sessions [<project>], find <words>, or <id> to open one.",
+        sessionscommand.run_sessions,
+        needs_daemon=False,
     ),
     "forget": Command("forget", "Remove a note: forget <number>.", notecommands.run_forget),
     "school": Command(
@@ -653,13 +745,13 @@ COMMANDS: dict[str, Command] = {
     ),
     "skydive": Command(
         "skydive",
-        "Open the Skydive app, with a task to paste: skydive <task>.",
+        "Open the Skydive app, with a task to paste: skydive <task>. For later: --later, then skydive next.",
         skydive.run_skydive,
         needs_daemon=False,
     ),
     "run": Command(
         "run",
-        "Start a job: run <project> <task>. Options: --profile, --from, --agent, --follow.",
+        "Start a job: run <project> <task>. Options: --profile, --from, --agent, --follow, --async.",
         jobcommands.run_run,
     ),
     "jobs": Command("jobs", "List jobs, or show one: jobs <id>.", jobcommands.run_jobs),

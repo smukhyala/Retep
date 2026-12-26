@@ -44,7 +44,7 @@ def run_git(path: Path, args: list[str], timeout: float = 10) -> str:
     """Run a read-only git command in path and return its output unchanged."""
     deadline = time.monotonic() + timeout
     settings = {}
-    if args[0] == "status":
+    if args[0] in ("status", "diff"):
         settings = _variables(_filters_off(["-C", str(path)], timeout))
     remaining = max(0.01, deadline - time.monotonic())
     result = _run(["-C", str(path)], args, remaining, settings, "replace")
@@ -154,7 +154,7 @@ def ignored(path: Path, names: list[str], timeout: float = 10) -> set[str]:
 def _filters_off(where: list[str], timeout: float) -> list[tuple[str, str]]:
     """Return the settings that switch off every filter the repository can use.
 
-    To compare a changed file, git status runs the clean and process commands named in
+    To compare a changed file, git status and git diff run the clean and process commands named in
     the configuration, which a repository brings with it.
     """
     pairs = []

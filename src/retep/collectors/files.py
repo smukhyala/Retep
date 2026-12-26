@@ -32,20 +32,24 @@ class FilesCollector(ProjectCollector):
         """Return the project's files.* facts."""
         found, truncated = _walk(project.path, _closed_paths(project, context))
 
-        recent = []
+        changed = []
         outputs = []
         for relative, at, size in found:
             if at > context.now + FUTURE_SECONDS:
                 continue
-            if at >= context.now - RECENT_SECONDS:
-                recent.append((relative, at, size))
+            changed.append((relative, at, size))
             if _is_output(relative):
                 outputs.append((relative, at, size))
-        recent.sort(key=_newest_first)
+        changed.sort(key=_newest_first)
         outputs.sort(key=_newest_first)
+        # The newest counts at any age: it says when the project was last worked on.
+        recent = changed[:1]
+        for item in changed[1:MAX_RECENT]:
+            if item[1] >= context.now - RECENT_SECONDS:
+                recent.append(item)
 
         facts = []
-        for number, (relative, at, size) in enumerate(recent[:MAX_RECENT]):
+        for number, (relative, at, size) in enumerate(recent):
             value = {"path": redact(relative), "at": at}
             source = project.path / relative
             facts.append(self._fact(project, context, "files.recent", number, value, source))

@@ -110,6 +110,7 @@ def test_the_person_decides_what_is_active(store, tmp_path):
     text = shown(render_project_marks(to_dict(view), NOW))
     assert "ACTIVE (2)" in text and "INACTIVE (1)" in text and "no activity seen" in text
     assert "last activity 1 hour ago" in text and "last activity 3 months ago · kept on" in text
+    assert "last activity 1 hour ago · kept off" in text
     shown(render_status(to_dict(view), NOW))
     # The mark stays when the projects are looked for again.
     sync(store, found("Busy", NOW - HOUR), found("old", NOW - 90 * DAY), found("never"))
@@ -278,6 +279,25 @@ def test_status_holds_the_jobs_that_wait_or_run(store, jobs):
     assert view.job_attempts == {running.id: {"agent": "other", "started_at": NOW - 60}}
 
 
+def test_status_holds_the_finished_work_that_nobody_looked_after(store, jobs):
+    def finished(at, **changes):
+        made = submit(jobs, at)
+        jobs.move(made.id, ["queued"], "succeeded", finished_at=at)
+        jobs.update_job(made.id, **{"changed_files": ["a.py"], "branch": "retep/x", **changes})
+        return made.id
+
+    older = finished(NOW - 2 * DAY)
+    newer = finished(NOW - 60)
+    finished(NOW - 30 * DAY)
+    finished(NOW - 60, changed_files=[])
+    finished(NOW - 60, pull_request="https://x")
+
+    view = build_status(store, Config(roots=[], exclude=[]), NOW, False, jobs)
+
+    assert [job.id for job in view.to_review] == [newer, older] and view.jobs == []
+    json.dumps(to_dict(view))
+
+
 def test_status_without_a_job_store_has_no_jobs(store):
     view = build(store)
 
@@ -293,3 +313,18 @@ def test_jobs_are_json_ready(store):
     assert data["jobs"][0]["worktree"] == "/r/w"
     assert data["jobs"][0]["common_dir"] == "/r/c"
     assert data["jobs"][0]["git_dir"] is None
+
+
+def test_a_project_deleted_long_after_its_last_work_is_not_missed(store):
+    remote = "git@example.com:me/app.git"
+    moved = found("moved", last_active=NOW - 100 * DAY)
+    moved.remote_hint = remote
+    sync(store, found("finished", last_active=NOW - 100 * DAY), found("new", last_active=NOW), moved)
+    now_at = found("now-at", last_active=NOW)
+    now_at.remote_hint = remote
+    sync(store, now_at)
+
+    view = build(store)
+
+    # One whose new place is known can still be reconnected.
+    assert view.missing == ["moved", "new"]

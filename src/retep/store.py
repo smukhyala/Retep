@@ -23,9 +23,9 @@ HIDDEN = 2
 class Store:
     """All stored state, behind one connection and one lock. Safe to share between threads."""
 
-    def __init__(self, path: Path):
+    def __init__(self, path: Path, read_only: bool = False):
         self._lock = threading.RLock()
-        self._connection = schema.connect(path)
+        self._connection = schema.connect_to_read(path) if read_only else schema.connect(path)
 
     def close(self) -> None:
         """Close the database."""
@@ -377,28 +377,43 @@ class Store:
             )
 
     def _assign_names(self) -> None:
-        """Name each project by its folder, adding parent folders until names differ."""
-        waiting = {}
-        for row in self._connection.execute("SELECT id, path FROM projects"):
-            waiting[row["id"]] = Path(row["path"])
+        """Name each project by its folder, adding parent folders until names differ.
+
+        Those that are there choose first, so a deleted or skipped one lengthens no name.
+        """
+        taken = set()
+        for state in (PRESENT, MISSING, HIDDEN):
+            waiting = {}
+            rows = self._connection.execute(
+                "SELECT id, path FROM projects WHERE missing = ?", (state,)
+            )
+            for row in rows:
+                waiting[row["id"]] = Path(row["path"])
+            self._name(waiting, taken)
+
+    def _name(self, waiting: dict[str, Path], taken: set[str]) -> None:
+        """Give each waiting project a name that is not taken, and add it to those that are."""
         depth = 1
         while waiting:
             groups = {}
             for project_id, path in waiting.items():
                 name = "/".join(path.parts[-depth:])
                 groups.setdefault(name, []).append(project_id)
+            named = []
             for name, project_ids in groups.items():
                 for project_id in project_ids:
                     path = waiting[project_id]
                     unique_name = name
-                    if len(project_ids) > 1:
+                    if len(project_ids) > 1 or name in taken:
                         if depth < len(path.parts):
                             continue
                         unique_name = f"{path} ({project_id})"
                     self._connection.execute(
                         "UPDATE projects SET name = ? WHERE id = ?", (unique_name, project_id)
                     )
+                    named.append(unique_name)
                     del waiting[project_id]
+            taken.update(named)
             depth += 1
 
     def _drop_orphans(self) -> None:

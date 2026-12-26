@@ -22,6 +22,7 @@ CONNECT_USAGE = (
     "connect [canvas [site | off] | google [...] | granola [off] | school <folder>] [--json]"
 )
 MAX_ROWS = 25
+SLOW_SECONDS = 60  # after this, what is known is shown instead
 FRESH_SECONDS = 120  # Canvas takes many seconds to answer, so what is newer is shown as it is
 
 
@@ -103,6 +104,7 @@ def run_assignments(args: list[str], as_json: bool) -> int:
     """assignments [--refresh]: list what is not handed in."""
     if args not in ([], ["--refresh"]):
         raise _commands().UsageError("assignments [--refresh] [--json]")
+    _commands().tell_waiting("Asking Canvas, which takes a while…")
     answer = fresh_assignments(now=bool(args))
     if as_json:
         _commands()._print_json(answer)
@@ -118,20 +120,30 @@ def run_assignments(args: list[str], as_json: bool) -> int:
             when = age(found["at"], time.time())
             assignment["name"] += f" · mail says submitted {when}, check that it is this course"
     Console().print(render_assignments(answer, time.time()))
+    if answer["assignments"]:
+        print("With your other to-dos: retep todo")
     return 0
 
 
 def fresh_assignments(now: bool = False) -> dict:
-    """Return what GET /canvas does, after asking Canvas if that is old, or in any case with now."""
+    """Return what GET /canvas does, after asking Canvas if that is old, or in any case with now.
+
+    Without now, a slow Canvas is not waited for: the daemon goes on asking it.
+    """
     daemon = client.Client()
-    if not now:
-        answer = daemon.get("/canvas")
-        checked_at = answer["checked_at"]
-        if answer["site"] is None:
-            return answer
-        if checked_at is not None and time.time() - checked_at < FRESH_SECONDS:
-            return answer
-    return daemon.post("/canvas/refresh", timeout=CANVAS_TIMEOUT)
+    if now:
+        return daemon.post("/canvas/refresh", timeout=CANVAS_TIMEOUT)
+    answer = daemon.get("/canvas")
+    checked_at = answer["checked_at"]
+    if answer["site"] is None:
+        return answer
+    if checked_at is not None and time.time() - checked_at < FRESH_SECONDS:
+        return answer
+    try:
+        return daemon.post("/canvas/refresh", timeout=SLOW_SECONDS)
+    except client.NoAnswer:
+        answer["error"] = "Canvas is slow to answer. This is from earlier. Try again in a minute."
+        return answer
 
 
 def render_assignments(answer: dict, now: float) -> Group:

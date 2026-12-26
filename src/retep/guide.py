@@ -4,6 +4,7 @@ from dataclasses import dataclass
 
 from rich.console import Group, RenderableType
 from rich.padding import Padding
+from rich.table import Table
 from rich.text import Text
 
 COMMAND_STYLE = "bold #6b9e5b"
@@ -28,11 +29,38 @@ TOPICS: dict[str, Topic] = {
             ("/ask What did I leave unfinished last week?", "Codex answers from facts about your projects and jobs, and says which."),
             (
                 "/ask What should I finish before Friday? --personal",
-                "This once, your calendar, assignments, mail subjects, course files and note titles go along too.",
+                "This once, your to-dos, calendar, assignments, mail subjects, course files and note titles go along too.",
             ),
             ("/do 1", "Act on the first thing in that list: opens it, or suggests a job and asks first."),
+            ("/work email Sam the plots by Friday, finish hw5", "Put what is on your mind on the list."),
+            ("/review", "What agents finished, waiting for your look."),
         ],
-        ["Without --personal, nothing from your accounts or courses is sent to Codex."],
+        ["Without --personal, nothing from your to-dos, accounts or courses is sent to Codex."],
+    ),
+    "todo": Topic(
+        "YOUR TO-DO LIST",
+        "Say what you need to do, and Retep sorts it. Canvas work adds itself, and leaves when you hand it in.",
+        [
+            ("/work email Sam the plots by Friday, finish hw5, fix the login page", "Codex splits, sorts and dates it."),
+            ("/todo", "What is due this week, and what is new."),
+            ("/todo all", "Everything, by category."),
+            ("/todo 4", "One item: where it came from, its day and its project."),
+            ("/todo complete hw5", "Done. A part of the name will do, or numbers: /todo complete 3 5."),
+            ("/todo assign date login page Jan 3", "Also: today, friday, in 2 weeks, 2027-01-03, or none."),
+            ("/todo move login page Projects", "Another category."),
+            ("/todo delete 4", "Off the list. What came from mail does not come back."),
+            ("/todo run 3", "Suggest an agent job for an item. Asks first, also for a project if it has none."),
+            ("/todo week", "A look back: what you finished, what slipped, your projects, and what agents did."),
+            ("/harvest", "Find to-dos in notes you copied, such as from Granola. Shows them and asks first."),
+            ("/harvest mail 7b02de", "The same for one mail in /mail. With note, for one in /notes."),
+            ("/todo auto mail on", "From now on, look through new unread Primary mail by itself."),
+            ("/todo block newsletter@example.com", "Never send this sender's mail."),
+            ("/todo auto jobs on", "Let read-only jobs start by themselves for items you typed. At most 3 a day."),
+        ],
+        [
+            "With auto mail on, the text of Primary mail goes to Codex (OpenAI). Newsletters and sign-in codes do not.",
+            "What came from a mail or note never starts an agent by itself, because somebody else wrote it.",
+        ],
     ),
     "status": Topic(
         "SEE WHERE THINGS STAND",
@@ -53,11 +81,15 @@ TOPICS: dict[str, Topic] = {
                 "Go on with your last Claude session there in Codex, or the other way. Asks first.",
             ),
             ("/handoff PuzzleEngine --show", "Only read what the other agent would be told."),
+            ("/sessions", "Your last conversations with Claude and Codex, and what you asked."),
+            ("/sessions find login redirect", "Search what was said in them. It all stays on this Mac."),
+            ("/sessions 4f21ab", "What that one was about, and the command to go on with it."),
             ("/agents stop bfbb1a92", "End a Claude or Codex session. Shows which one, and asks first."),
             (
                 "/skydive Export my invoices as PDFs",
                 "Open Skydive with the task copied, to paste. It works on your real desktop: watch it.",
             ),
+            ("/skydive Export my invoices as PDFs --later", "Keep it for when you are at your Mac. Then: /skydive next"),
             ("/usage", "What is left of your Codex and Claude plans, on which accounts, and which to use first."),
         ],
         [],
@@ -79,9 +111,15 @@ TOPICS: dict[str, Topic] = {
                 "/run PuzzleEngine Fix the slow page --agent claude",
                 "Use Claude Code. Without this, jobs use Codex.",
             ),
+            (
+                "/run PuzzleEngine Write tests for the parser --async",
+                "You are leaving: the agent decides small things itself and lists them. Keep the lid open.",
+            ),
             ("/remember PuzzleEngine We chose SQLite, so add no other database", "Tell every agent from now on."),
             ("/remember --everywhere Use explicit loops", "The same for all projects."),
             ("/remember", "All your notes, with numbers."),
+            ("/context setup", "Let Claude and Codex sessions you open yourself ask for these too. Asks first."),
+            ("/context PuzzleEngine", "What such a session gets: notes, recent jobs and to-dos you typed."),
             ("/forget 3", "Remove a note."),
         ],
         ["Notes from /remember go to every new job, whichever agent does it.", "A task needs no quotation marks. Options go before or after it."],
@@ -94,6 +132,7 @@ TOPICS: dict[str, Topic] = {
             ("/jobs e8a40d", "One job's report, branch and next step."),
             ("/review e8a40d", "See what changed, run the tests, then open a pull request, ask for a fix or drop it."),
             ("/notify on", "A notification when a job ends or an agent needs you. Off until you turn it on."),
+            ("/notify evening 21", "Then also hear, from 21:00, what is due by tomorrow night. Usually from 19:00."),
             ("/logs e8a40d --follow", "Watch it live. Ctrl-C ends only the watching."),
             ("/resume e8a40d Show me the smallest fix", "Ask a follow-up, or continue a stopped job."),
             ("/resume e8a40d --agent claude", "Hand it over to Claude."),
@@ -109,7 +148,7 @@ TOPICS: dict[str, Topic] = {
             ("/folders", "The folders it looks in, and those it skips."),
             ("/folders add ~/Documents/school", "Look there too. Tab completes the path."),
             ("/folders skip ~/projects/archive", "Leave out a part of a chosen folder."),
-            ("/folders remove ~/Documents/school", "Take a folder off either list. Its files stay."),
+            ("/folders remove ~/Documents/school", "Take a folder off the lists. Its files stay."),
             ("/projects add ~/Desktop/essay", "Add one single folder as a project."),
         ],
         [
@@ -118,7 +157,7 @@ TOPICS: dict[str, Topic] = {
         ],
     ),
     "connect": Topic(
-        "CANVAS, GMAIL, CALENDAR, GRANOLA AND SCHOOL FILES",
+        "CONNECT CANVAS, GMAIL, CALENDAR, GRANOLA AND SCHOOL FILES",
         "Retep only reads them. What is coming up also shows in /status and on the opening screen.",
         [
             (
@@ -143,7 +182,7 @@ TOPICS: dict[str, Topic] = {
             ("/notes", "Your notes of the last 30 days. /notes and an ID opens the summary."),
         ],
         [
-            "Tokens and sign-ins stay in your Mac's Keychain. What is read goes to no model, except with /ask --personal.",
+            "Tokens and sign-ins stay in your Mac's Keychain. What is read goes to no model, except with /ask --personal, /harvest and /todo auto.",
             "Canvas cannot see work handed in elsewhere, such as on Gradescope. Retep marks it.",
             "To drop such an item from the list, tick it off in the to-do list on your Canvas dashboard.",
             "Berkeley may not allow connecting a school account. Google then says so, and nothing changes.",
@@ -168,7 +207,8 @@ TOPICS: dict[str, Topic] = {
         "Everything also works in the shell: retep status, retep jobs. There, quote the task.",
         [
             ("/", "See the commands while you type. Tab completes."),
-            ("/guide folders", "One part of this guide: " + "today, status, jobs, track, folders, connect, phone."),
+            ("/guide folders", "One part of this guide. /guide alone lists them, and /guide all shows everything."),
+            ("/help run", "What one command takes, with examples. /help alone lists all commands."),
             ("/home", "Clear the screen and show the overview."),
             ("/banner ~/Pictures/me.png", "Your own picture at the top. Only a small copy is kept, on this Mac."),
             ("/banner off", "The turtle again."),
@@ -178,6 +218,69 @@ TOPICS: dict[str, Topic] = {
         [],
     ),
 }
+
+START = "today"  # the topic to begin with
+# The others, as /guide lists them.
+MORE = {
+    "todo": "Keep a to-do list that sorts itself",
+    "status": "See your projects, pull requests, agents and plans",
+    "jobs": "Give an agent a job, and leave notes for agents",
+    "track": "Follow jobs, review what they did, answer them",
+    "folders": "Choose where Retep looks for projects",
+    "connect": "Canvas, Gmail, Calendar, Granola and school files",
+    "phone": "Send jobs from your phone",
+    "around": "Get around in the interface",
+}
+
+# Every command, by what it is for, as /help lists them.
+GROUPS: dict[str, list[str]] = {
+    "YOUR DAY": ["today", "do", "ask", "work", "todo", "harvest", "calendar", "mail", "assignments", "school", "notes"],
+    "YOUR PROJECTS": ["status", "projects", "github", "folders"],
+    "AGENTS AND JOBS": [
+        "run", "jobs", "review", "logs", "resume", "approve", "stop", "remember", "forget", "context",
+        "agents", "sessions", "handoff", "usage", "skydive",
+    ],
+    "SETTINGS": ["init", "connect", "notify", "inbox", "awake", "banner", "doctor", "daemon"],
+    "GETTING AROUND": ["guide", "help"],
+}  # fmt: skip
+
+
+def render_help(about: dict[str, str]) -> RenderableType:
+    """List every command below what it is for. about holds what each does."""
+    parts = []
+    width = max(len(name) for name in about) + 1
+    for title, names in GROUPS.items():
+        table = Table.grid(padding=(0, 2))
+        table.add_column(width=width, no_wrap=True)
+        table.add_column()
+        for name in names:
+            table.add_row(Text("/" + name, style=COMMAND_STYLE), Text(about[name]))
+        parts.extend([Text("\n" + title, style="bold"), Padding(table, (0, 0, 0, 2))])
+    parts.append(Text("\nIn the interface also: /home shows the overview again, and /quit leaves.", style="dim"))
+    parts.append(Text("One of them, with examples: /help run · In the shell: retep help run", style="dim"))
+    return Group(*parts)
+
+
+def render_command_help(name: str, about: str) -> RenderableType:
+    """Say what one command does, with the guide's examples of it."""
+    parts = [Text("/" + name, style=COMMAND_STYLE), Text(about)]
+    for topic in TOPICS.values():
+        for example, meaning in topic.examples:
+            if example.split()[0] == "/" + name:
+                parts.append(Padding(Text("\n" + example, style=COMMAND_STYLE), (0, 0, 0, 2)))
+                parts.append(Padding(Text(meaning), (0, 0, 0, 4)))
+    return Group(*parts)
+
+
+def render_contents() -> RenderableType:
+    """Lay out how to begin, and then what each other topic is about."""
+    table = Table.grid(padding=(0, 2))
+    table.add_column(no_wrap=True)
+    table.add_column()
+    for name, about in MORE.items():
+        table.add_row(Text("/guide " + name, style=COMMAND_STYLE), Text(about))
+    end = Text("Everything at once: /guide all · In the shell: retep guide todo", style="dim")
+    return Group(render_guide([START]), Text("\nMORE", style="bold"), Padding(table, (0, 0, 1, 2)), end)
 
 
 def render_guide(names: list[str]) -> RenderableType:

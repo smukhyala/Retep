@@ -1,5 +1,6 @@
 import fcntl
 import stat
+import subprocess
 import threading
 import time
 from dataclasses import asdict
@@ -478,6 +479,26 @@ def test_socket_is_private(short_home, monkeypatch):
         thread.join(10)
     assert not thread.is_alive()
     assert not paths.socket_path().exists()
+
+
+def test_a_sandboxed_agent_cannot_use_the_socket(short_home, monkeypatch):
+    """With network access its sandbox lets it connect, although it may not read the folder."""
+    settings.save(Config(roots=[], exclude=[]))
+    server, thread = start_serving(monkeypatch)
+    folder = short_home.resolve()
+    ask = ["/usr/bin/curl", "-s", "-m", "5", "--unix-socket", str(folder / "retep.sock")]
+    ask.append("http://retep/health")
+    closed = f'(version 1)(allow default)(deny file-read* (subpath "{folder}"))'
+    unrelated = '(version 1)(allow default)(deny file-read* (subpath "/nowhere"))'
+    try:
+        refused = subprocess.run(["/usr/bin/sandbox-exec", "-p", closed, *ask], capture_output=True)
+        assert (refused.returncode != 0, refused.stdout) == (True, b"")
+        answered = subprocess.run(["/usr/bin/sandbox-exec", "-p", unrelated, *ask], capture_output=True)
+        assert b'"ok":true' in answered.stdout
+        assert ask_health()["ok"] is True
+    finally:
+        server.should_exit = True
+        thread.join(10)
 
 
 def test_stale_socket_is_replaced_but_live_daemon_is_not(short_home, monkeypatch):

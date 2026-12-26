@@ -134,6 +134,11 @@ class Job:
     next_agent: str | None = None
     next_profile: str | None = None
     pull_request: str | None = None  # the address of the one made of its work
+    landed_at: float | None = None  # when its work was seen to be taken over
+
+    def has_landed(self) -> bool:
+        """Say whether all its work was taken over. What a later attempt did was not."""
+        return self.landed_at is not None and self.landed_at >= (self.finished_at or 0)
 
 
 @dataclass
