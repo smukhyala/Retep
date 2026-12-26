@@ -278,7 +278,7 @@ def test_news_tells_only_what_ended_since():
     ]
     assert news(before, after) == [
         "Job b2 needs you · engine · Fix the parser   /approve b2",
-        "Job a1 succeeded · engine · Fix the parser   /review a1",
+        "Job a1 done · engine · Fix the parser   /review a1",
         "Job d4 failed · engine · Fix the parser   /jobs d4",
     ]
     assert news(after, after) == []
@@ -313,7 +313,7 @@ def test_live_state_follows_a_daemon_that_goes_and_comes_back(monkeypatch):
     answers["/jobs"] = {"jobs": [job("a1", "succeeded", finished_at=NOW)]}
     up[0] = True
     state.look(with_projects=False)
-    assert len(lines) == 1 and "a1 succeeded" in lines[0]
+    assert len(lines) == 1 and "a1 done" in lines[0]
     assert len(changes) == 3
 
 
@@ -429,7 +429,7 @@ def test_a_session_in_a_terminal(machine):
         time.sleep(livestate.JOBS_SECONDS + 1)
         machine.let_agents_finish()
         # Told by itself, above the prompt.
-        terminal.wait_for("succeeded · engine · Write apples, it's quick")
+        terminal.wait_for("done · engine · Write apples, it's quick")
         terminal.type("jobs\r")
         terminal.wait_for("Write apples, it's quick")
         terminal.type("/daemon --json run\r")

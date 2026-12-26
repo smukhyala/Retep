@@ -11,7 +11,7 @@ from rich.console import Console, Group
 from rich.text import Text
 
 from retep import client, jobcommands, todo
-from retep.render import DAY, DUE_DAYS, add_section, ago, clean, due_when, due_words, first_line, grid, last_activity, state_name
+from retep.render import DAY, DUE_DAYS, add_section, ago, clean, due_when, due_words, first_line, grid, job_state, last_activity
 
 WORK_USAGE = "work <what you need to do, in your own words> [--json]"
 TODO_USAGE = (
@@ -405,7 +405,7 @@ def _finished(daemon, week: bool, as_json: bool) -> int:
     if jobs:
         rows = []
         for job in jobs[:MAX_WORKED_ON]:
-            rows.append(("job " + clean(job["id"]), clean(job["project_name"]), f"{state_name(job['state'])} · {first_line(job['prompt'])}"))
+            rows.append(("job " + clean(job["id"]), clean(job["project_name"]), f"{job_state(job, now)} · {first_line(job['prompt'])}"))
         add_section(parts, f"JOBS THAT ENDED ({len(jobs)})", grid(rows))
         parts.append(Text("  Changes that wait for you: retep review", style="dim"))
     Console().print(Group(*parts))

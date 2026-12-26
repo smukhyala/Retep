@@ -13,20 +13,19 @@ from datetime import datetime, timedelta
 from rich.console import Console, Group
 from rich.text import Text
 
-from retep import jobcommands, paths
+from retep import jobcommands, paths, waiting
 from retep.gitio import GitError, run_git
 from retep.jobstore import JobStore
 from retep.models import Project
 from retep.redact import redact
-from retep.render import add_section, clean, first_line, grid
+from retep.render import add_section, clean, first_line, grid, job_state
 from retep.store import Store
 from retep.todostore import TodoStore
 
 AT_ONCE = 8  # repositories asked at the same time
 MAX_NAMED = 2  # merged work, jobs and to-dos named in a line; the others are counted
 LENGTH = 60
-# The states of a job that ended, and how each is said.
-ENDED = {"succeeded": "done", "failed": "failed", "needs_approval": "needs you", "cancelled": "dropped"}
+ENDED = ["succeeded", "failed", "needs_approval", "cancelled"]
 
 
 def since(now: float) -> float:
@@ -39,7 +38,8 @@ def read(now: float) -> dict:
     """Return {"since", "projects", "problems"}, the project with the latest work first.
 
     A project is {"name", "at", "commits", "merged", "jobs", "todos"}: four lists, newest first, of
-    {"title", "at"}, and for jobs also "id" and "state". Its name is None for the to-dos of no project.
+    {"title", "at"}, and for jobs also "id", "state" and "used_up", as the daemon has them.
+    Its name is None for the to-dos of no project.
     """
     start = since(now)
     path = paths.location() / "retep.db"
@@ -60,7 +60,7 @@ def read(now: float) -> dict:
 
     jobs = JobStore(path, read_only=True)
     try:
-        every_job = jobs.jobs_in(list(ENDED))
+        every_job = jobs.jobs_in(ENDED)
     finally:
         jobs.close()
     for project in projects:
@@ -75,16 +75,17 @@ def read(now: float) -> dict:
             if job.pull_request is not None:
                 taken.add((job.project_id, "#" + job.pull_request.rpartition("/")[2]))
         if (job.finished_at or 0) >= start:
-            add(name, "jobs", task, job.finished_at, id=job.id, state=ENDED[job.state])
+            told = waiting.add_to({"id": job.id, "state": job.state})
+            add(name, "jobs", task, job.finished_at, id=job.id, state=job.state, used_up=told["used_up"])
     asked = []
     for project in projects:
         if project.kind == "git" and not project.missing and not project.hidden and (project.path / ".git").exists():
             asked.append(project)
     with ThreadPoolExecutor(max_workers=AT_ONCE) as pool:
-        waiting = []
+        answers = []
         for project in asked:
-            waiting.append((project, pool.submit(_commits, project, start)))
-        for project, answer in waiting:
+            answers.append((project, pool.submit(_commits, project, start)))
+        for project, answer in answers:
             try:
                 commits = answer.result()
             except GitError as error:
@@ -158,6 +159,7 @@ def render_yesterday(found: dict, now: float) -> Group:
     title = f"SINCE YESTERDAY, {day.strftime('%A').upper()} {day.day} {day.strftime('%B').upper()}"
     parts = []
     rows = []
+    has_jobs = False
     for project in found["projects"]:
         in_git = []
         commits = project["commits"]
@@ -167,13 +169,12 @@ def render_yesterday(found: dict, now: float) -> Group:
         if project["merged"]:
             in_git.append("merged " + _named(project["merged"]))
         others = []
-        for state in ENDED.values():
-            some = []
-            for job in project["jobs"]:
-                if job["state"] == state:
-                    some.append(job)
-            if some:
-                others.append(f"{'job' if len(some) == 1 else 'jobs'} {state}: {_named(some)}")
+        by_state = {}
+        for job in project["jobs"]:
+            by_state.setdefault(job_state(job, now), []).append(job)
+            has_jobs = True
+        for state, some in by_state.items():
+            others.append(f"{'job' if len(some) == 1 else 'jobs'} {state}: {_named(some)}")
         if project["todos"]:
             others.append(f"ticked off: {_named(project['todos'])}")
         lines = []
@@ -186,7 +187,8 @@ def render_yesterday(found: dict, now: float) -> Group:
     for problem in found["problems"]:
         parts.append(Text(f"\nProblem with {clean(problem)}", style="yellow"))
     if rows:
-        parts.append(Text("\nAll about one: retep projects <name> · Your week: retep todo week", style="dim"))
+        job_hint = "A job: retep jobs <id> · " if has_jobs else ""
+        parts.append(Text(f"\n{job_hint}All about one: retep projects <name> · Your week: retep todo week", style="dim"))
     return Group(*parts)
 
 
@@ -194,7 +196,8 @@ def _named(things: list[dict]) -> str:
     """Name the first few, and count the others."""
     shown = []
     for thing in things[:MAX_NAMED]:
-        shown.append(first_line(thing["title"], LENGTH))
+        about = f" ({clean(thing['id'])})" if "id" in thing else ""
+        shown.append(first_line(thing["title"], LENGTH) + about)
     text = ", ".join(shown)
     if len(things) > MAX_NAMED:
         text += f" and {len(things) - MAX_NAMED} more"

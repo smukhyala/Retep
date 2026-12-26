@@ -545,7 +545,7 @@ def test_the_look_back_has_projects_and_jobs_too(shell, world, todos, capsys):
     assert shell("todo", ["week"]) == 0
     text = capsys.readouterr().out
     assert "HW 5  · Canvas no longer lists it" in text
-    assert "PROJECTS WORKED ON (2)" in text and "succeeded · Fix the parser" in text
+    assert "PROJECTS WORKED ON (2)" in text and "done · Fix the parser" in text
     assert shell("todo", ["done"]) == 0 and "PROJECTS" not in capsys.readouterr().out
 
 

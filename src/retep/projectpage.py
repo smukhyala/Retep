@@ -93,7 +93,7 @@ def _jobs(jobs: list[Job], now: float) -> list[dict]:
         waits = job.state in ("needs_approval", "interrupted")
         if len(found) < MAX_SHOWN or waits:
             told = waiting.add_to({"id": job.id, "state": job.state})
-            state = job_state(told, now).replace("succeeded", "done")
+            state = job_state(told, now)
             if job.has_landed():
                 state = "merged"
             found.append(

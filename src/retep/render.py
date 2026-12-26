@@ -18,6 +18,7 @@ DAY = 86400
 FUTURE_SECONDS = 300  # clocks may differ a little; further ahead, a time is wrong
 # Facts this much older than expected are shown with their age.
 STALE_SECONDS = 900
+STATE_WORDS = {"succeeded": "done", "needs_approval": "needs you"}  # the others are said as they are
 # Invisible, but emoji and some scripts are written wrongly without them.
 JOINERS = "\u200c\u200d"
 # How much of a job's task or reason a one-line listing shows.
@@ -128,8 +129,8 @@ def first_line(value: str, length: int = TASK_LENGTH) -> str:
 
 
 def state_name(state: str) -> str:
-    """Spell a job state or report outcome for reading."""
-    return clean(state).replace("_", " ")
+    """Spell a job state or report outcome for reading. Every screen uses these words."""
+    return STATE_WORDS.get(state) or clean(state).replace("_", " ")
 
 
 def job_state(job: dict, now: float) -> str:
@@ -464,7 +465,7 @@ def _request(job: dict) -> str:
     """Say what a job that needs approval is asking for."""
     report = job["report"]
     if report is None:
-        return "needs approval"
+        return "needs your approval"
     reason = first_line(report["reason"] or report["summary"], REASON_LENGTH)
     profile = report["requested_profile"]
     if profile is None:

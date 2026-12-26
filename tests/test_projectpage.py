@@ -166,6 +166,9 @@ def test_a_job_that_lately_failed_has_a_next_step(desk, capsys):
         desk.job(job_id, prompt="Try it", state="failed", finished_at=ended)
     paths.job_folder("ffff02").mkdir(parents=True, exist_ok=True)
     waiting.settle("ffff02", "codex", UsedUp(desk.now + 3600))
+    assert commands.dispatch("status", ["yesterday"]) == 0
+    looked_back = " ".join(capsys.readouterr().out.split())
+    assert "job plan used up: Try it (ffff02)" in looked_back and "failed: Try it (ffff03" in looked_back
     said = page(capsys, "engine")
     assert "retep resume ffff02 --after-reset" in said and "once its plan has reset" in said
     assert "retep jobs ffff03" in said and "see why it failed" in said and "retep jobs ffff04" not in said
@@ -232,7 +235,7 @@ def test_what_happened_since_yesterday_by_project(desk, capsys):
     desk.todos.move(deleted["id"], "deleted", start + 5)
     assert commands.dispatch("status", ["yesterday"]) == 0
     said = capsys.readouterr().out
-    for there in ("engine", "5 commits", "#14 Faster parser", "Speed it up", "Sent on and 1 more", "Email Sam", "Buy milk"):
+    for there in ("engine", "5 commits", "#14 Faster parser", "job done: Speed it up (aaaa01)", "retep jobs <id>", "Sent on and 1 more", "Email Sam", "Buy milk"):
         assert there in said, there
     for hidden in ("Long ago", "other", "Old", "Still going", "Too old", "Dropped", "Of a job", "Before midnight", "retep/", "#15"):
         assert hidden not in said, hidden

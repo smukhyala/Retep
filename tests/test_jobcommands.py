@@ -283,7 +283,7 @@ def test_logs_follow_ends_when_the_job_ends(fake):
         "EVENT one",
         "EVENT two",
         "EVENT three",
-        "Job 7f: succeeded",
+        "Job 7f: done",
     ]
     assert len(fake.requests) == 3
 
@@ -639,7 +639,7 @@ def test_task_may_start_with_dashes_and_an_unknown_option_is_named(fake):
 def test_stop_of_an_ended_job_says_that_it_had_ended(fake):
     fake.answers["/jobs/7f/stop"] = {"job": asking()}
     output = shell("stop", "7f").output
-    assert "has ended already: needs approval" in output and "retep approve 7f3a01" in output
+    assert "has ended already: needs you" in output and "retep approve 7f3a01" in output
 
 
 def test_resume_and_approve_say_how_to_watch(fake, terminal):

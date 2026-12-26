@@ -130,8 +130,6 @@ def news(earlier: list[dict], jobs: list[dict]) -> list[str]:
 
 
 def _ending(state: str) -> str:
-    if state == "needs_approval":
-        return "needs you"
     if state == "interrupted":
         return "was interrupted"
     return state_name(state)
