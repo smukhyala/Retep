@@ -394,14 +394,16 @@ def run_help(args: list[str], as_json: bool) -> int:
 
 def run_guide(args: list[str], as_json: bool) -> int:
     """Explain what Retep can do, with examples."""
-    if len(args) > 1 or (args and args[0] not in guide.TOPICS):
-        raise UsageError(f"guide [{' | '.join(guide.TOPICS)}] [--json]")
-    names = args or list(guide.TOPICS)
+    if len(args) > 1 or (args and args[0] not in (*guide.TOPICS, "all")):
+        raise UsageError(f"guide [{' | '.join(guide.TOPICS)} | all] [--json]")
+    names = list(guide.TOPICS) if args in ([], ["all"]) else args
     if as_json:
         topics = {}
         for name in names:
             topics[name] = asdict(guide.TOPICS[name])
         _print_json(topics)
+    elif not args:
+        Console().print(guide.render_contents())
     else:
         Console().print(guide.render_guide(names))
     return 0
@@ -621,7 +623,7 @@ def _print_json(value: dict) -> None:
 COMMANDS: dict[str, Command] = {
     "guide": Command(
         "guide",
-        "What you can do here, with examples. Also: " + ", ".join(guide.TOPICS) + ".",
+        "What you can do here, with examples. Also: " + ", ".join(guide.TOPICS) + ", all.",
         run_guide,
         needs_daemon=False,
     ),

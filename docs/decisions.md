@@ -224,6 +224,15 @@ Claude made these without asking Sanjay, on 21 and 22 December 2026. Each line s
 - **I40** A new due date from Canvas replaces the old one, unless the person chose another day. In the short list, Canvas work leaves a week after its day.
   - Why: Canvas often cannot tell that something was done elsewhere, so such work would stay at the top all term.
   - If wrong: `todo all` and `assignments` still show it.
+- **I41** `today`, `status` and the overview show to-dos and Canvas work as one list, DUE THIS WEEK, with the numbers of `todo`.
+  - Why: The same deadline stood there up to three times, under different names and with different numbers.
+  - If wrong: `assignments` still shows what Canvas alone says.
+- **I42** Canvas work that Retep finished by itself opens again if Canvas shows it again. What the person finished or reopened stays so.
+  - Why: A wrong "done" goes unnoticed. For a day, `todo` also says what left by itself.
+  - If wrong: `todo complete` takes it off for good.
+- **I43** Finished jobs with changes are listed as READY TO REVIEW for a week, apart from NEEDS YOU.
+  - Why: They wait for a look, but nothing stands still because of them, and the bar counts only what does.
+  - If wrong: change `REVIEW_DAYS` in `status.py`.
 
 ## Safety
 

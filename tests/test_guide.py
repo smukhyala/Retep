@@ -14,10 +14,15 @@ def shell(*words):
 
 
 def test_the_guide_works_before_setup_and_shows_every_topic():
-    result = shell("guide")
+    result = shell("guide", "all")
     assert result.exit_code == 0
     for topic in guide.TOPICS.values():
         assert topic.title in result.output
+    short = shell("guide").output
+    assert "/today" in short and "/folders add" not in short and len(short.split("\n")) < 50
+    for name in guide.TOPICS:
+        assert name == guide.START or "/guide " + name in short
+    assert [guide.START, *guide.MORE] == list(guide.TOPICS)
     one = shell("guide", "folders").output
     assert "/folders add" in one and "/run" not in one
     assert list(json.loads(shell("guide", "jobs", "--json").output)) == ["jobs"]

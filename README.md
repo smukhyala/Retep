@@ -38,7 +38,7 @@ There is no service to start. The first command that needs the daemon starts it 
 - A task needs no quotation marks: `/run engine Fix the parser, it's slow --profile read`. Options count only before and after it. If the task itself ends in one, put it in quotation marks.
 - The bar at the bottom counts running jobs and those that need you. When a job ends, a line above the prompt says so, with the command that shows it.
 - Up brings back earlier lines, also from other days. They are kept in `~/.retep/history`.
-- `/guide` explains what you can do, with examples, and `/guide folders` one part of it.
+- `/guide` shows how to begin and what else there is. `/guide folders` explains one part with examples, and `/guide all` everything.
 - `/home` shows the overview again. `/quit` or Ctrl-D leaves; Retep and its jobs keep running.
 
 ## Commands
@@ -47,18 +47,18 @@ Every command works in the shell, as `retep status`, and in the interface, as `/
 
 | Command | What it does |
 |---|---|
-| `guide`, `guide <topic>` | Explain what Retep can do, with examples |
+| `guide`, `guide <topic>`, `guide all` | Show how to begin, or explain one part or everything with examples |
 | `help`, `help <command>` | List all commands, or explain one with its examples |
 | `init` | Approve the folders to look in |
 | `connect canvas`, `connect canvas off` | Connect Canvas for reading, after asking for a token, or disconnect it. `connect canvas <site>` is for a Canvas other than bCourses |
 | `assignments` | List what is not handed in on Canvas. Canvas is slow, so an answer under two minutes old is shown again. `--refresh` asks in any case |
 | `connect google` | Connect Gmail and Google Calendar for reading, with a Google client of your own. It explains the steps. `connect google add` adds another account, such as a school one, which needs a client of its own. `connect google <address>` signs in again. With `--mail-only`, Retep asks for no access to that account's calendar |
 | `connect google off [<address>]` | Take the access back and remove the sign-in |
-| `today` | The day on one screen, and up to three things to do first, chosen by rules without a model |
+| `today` | The day on one screen, with to-dos and Canvas work as one list, and up to three things to do first, chosen by rules without a model |
 | `ask <question>` | Codex answers from facts about projects and jobs, and says which. Only with `--personal` do to-dos, calendar, assignments, mail subjects, course file names and note titles go along, for that one question |
 | `connect school <folder>`, `connect school off` | Choose a folder with a folder per term in it, such as `Fall2026`. Nothing else in it is looked at |
 | `work <what you need to do>` | Sort what you say into your to-do list, with dates and categories |
-| `todo`, `todo all` | What is due and new, or everything by category. `todo <number>` shows one. Also `add`, `complete`, `assign date`, `move`, `delete`, `run`, `week` and `auto` |
+| `todo`, `todo all` | What is due and new, or everything by category. `todo <number>` shows one, and `todo week` looks back on the week, with projects and jobs. Also `add`, `complete`, `assign date`, `move`, `delete`, `run` and `auto` |
 | `harvest`, `harvest mail <id>` | Find to-dos in notes you copied, or in one mail |
 | `do <number>` | Act on one of the things `today` put first. It opens it, or suggests a job and asks before starting it |
 | `school` | List courses by term, and the documents changed last. Only names and dates are read |
@@ -74,7 +74,7 @@ Every command works in the shell, as `retep status`, and in the interface, as `/
 | `banner <picture>`, `banner off` | Show your own picture and its reflection at the top of the interface, or the turtle again |
 | `folders` | Show the folders Retep looks in for projects, those it skips, and those added by themselves |
 | `folders add <path>`, `skip <path>`, `remove <path>` | Look in another folder, leave out part of one, or take a folder off the lists, also one from `projects add`. Files stay as they are |
-| `status` | Show jobs that need you, running jobs and agents, active projects, quiet projects and problems |
+| `status` | Show jobs that need you or wait for a review, running jobs and agents, what is due, active projects, quiet projects and problems |
 | `status --refresh` | Look again now. Without it, that happens when the facts are over a minute old |
 | `status --explain` | Add a summary written by Codex, with the facts it rests on |
 | `status projects` | List which projects are active and which are not |

@@ -32,6 +32,8 @@ TOPICS: dict[str, Topic] = {
                 "This once, your to-dos, calendar, assignments, mail subjects, course files and note titles go along too.",
             ),
             ("/do 1", "Act on the first thing in that list: opens it, or suggests a job and asks first."),
+            ("/work email Sam the plots by Friday, finish hw5", "Put what is on your mind on the list."),
+            ("/review", "What agents finished, waiting for your look."),
         ],
         ["Without --personal, nothing from your to-dos, accounts or courses is sent to Codex."],
     ),
@@ -149,7 +151,7 @@ TOPICS: dict[str, Topic] = {
         ],
     ),
     "connect": Topic(
-        "CANVAS, GMAIL, CALENDAR, GRANOLA AND SCHOOL FILES",
+        "CONNECT CANVAS, GMAIL, CALENDAR, GRANOLA AND SCHOOL FILES",
         "Retep only reads them. What is coming up also shows in /status and on the opening screen.",
         [
             (
@@ -199,7 +201,7 @@ TOPICS: dict[str, Topic] = {
         "Everything also works in the shell: retep status, retep jobs. There, quote the task.",
         [
             ("/", "See the commands while you type. Tab completes."),
-            ("/guide folders", "One part of this guide: " + "today, todo, status, jobs, track, folders, connect, phone."),
+            ("/guide folders", "One part of this guide. /guide alone lists them, and /guide all shows everything."),
             ("/help run", "What one command takes, with examples. /help alone lists all commands."),
             ("/home", "Clear the screen and show the overview."),
             ("/banner ~/Pictures/me.png", "Your own picture at the top. Only a small copy is kept, on this Mac."),
@@ -209,6 +211,19 @@ TOPICS: dict[str, Topic] = {
         ],
         [],
     ),
+}
+
+START = "today"  # the topic to begin with
+# The others, as /guide lists them.
+MORE = {
+    "todo": "Keep a to-do list that sorts itself",
+    "status": "See your projects, pull requests, agents and plans",
+    "jobs": "Give an agent a job, and leave notes for agents",
+    "track": "Follow jobs, review what they did, answer them",
+    "folders": "Choose where Retep looks for projects",
+    "connect": "Canvas, Gmail, Calendar, Granola and school files",
+    "phone": "Send jobs from your phone",
+    "around": "Get around in the interface",
 }
 
 # Every command, by what it is for, as /help lists them.
@@ -249,6 +264,17 @@ def render_command_help(name: str, about: str) -> RenderableType:
                 parts.append(Padding(Text("\n" + example, style=COMMAND_STYLE), (0, 0, 0, 2)))
                 parts.append(Padding(Text(meaning), (0, 0, 0, 4)))
     return Group(*parts)
+
+
+def render_contents() -> RenderableType:
+    """Lay out how to begin, and then what each other topic is about."""
+    table = Table.grid(padding=(0, 2))
+    table.add_column(no_wrap=True)
+    table.add_column()
+    for name, about in MORE.items():
+        table.add_row(Text("/guide " + name, style=COMMAND_STYLE), Text(about))
+    end = Text("Everything at once: /guide all · In the shell: retep guide todo", style="dim")
+    return Group(render_guide([START]), Text("\nMORE", style="bold"), Padding(table, (0, 0, 1, 2)), end)
 
 
 def render_guide(names: list[str]) -> RenderableType:

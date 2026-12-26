@@ -22,7 +22,7 @@ OWN_COMMANDS = {
     "exit": "The same as /quit.",
 }
 SUBCOMMANDS = {
-    "guide": list(guide.TOPICS),
+    "guide": [*guide.TOPICS, "all"],
     "folders": ["add", "skip", "remove"],
     "connect": ["canvas", "google", "granola", "school"],
     "projects": ["add", "relink", "allow", "disallow"],
