@@ -1,0 +1,43 @@
+docs/decisions.md
+  s_cc40409b0fa6e7::t_fd6084ba696da1 164,166-167
+src/retep/daemon.py
+  s_cc40409b0fa6e7::t_6d9961ae994ac1 145-148,247-248
+src/retep/docommand.py
+  s_cc40409b0fa6e7::t_812fd65ec2fb73 95-104
+src/retep/home.py
+  s_cc40409b0fa6e7::t_1ee54765cf4c7a 20,25,29-35,43-47
+src/retep/interface.py
+  s_cc40409b0fa6e7::t_e3353c73d0c42f 111,124,130,180-186
+src/retep/render.py
+  s_cc40409b0fa6e7::t_3a257186d22cfc 65,72-73,80-81,162,181-197,272-275,283-286,288-289,556
+src/retep/today.py
+  s_cc40409b0fa6e7::t_e7e5209cd3f1b0 14,16-17,24-25,40,51-53,66,74-79,94-95,104-130,151,154-158,167-170,173,181,183,185,187-190,215-216,226,229
+src/retep/todoroutes.py
+  s_cc40409b0fa6e7::t_17dd7c3c6718d8 14-15,80-81
+src/retep/todostore.py
+  s_cc40409b0fa6e7::t_517d7cd8f9e4c6 43-53
+tests/test_interface.py
+  s_cc40409b0fa6e7::t_c1f575b0d199ef 330-340
+tests/test_status.py
+  s_cc40409b0fa6e7::t_69f29b3926d9c6 113
+tests/test_today.py
+  s_cc40409b0fa6e7::t_eacf0254efa5fb 9,21,80-150,208-237
+tests/test_todo.py
+  s_cc40409b0fa6e7::t_b2eb44695944d5 151-163
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "9032c313c2ad322c7914f308434a313f4ca022d7",
+  "prompts": {},
+  "sessions": {
+    "s_cc40409b0fa6e7": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "672c1a94-5895-4cfc-9d61-40e03d0aa4b5",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "smukhyala <smukhyala@gmail.com>"
+    }
+  }
+}
