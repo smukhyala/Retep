@@ -145,6 +145,9 @@ def _disconnect(args: list[str], as_json: bool) -> int:
         address = args[0]
     else:
         accounts = daemon_client.get("/google")["accounts"]
+        if not accounts:
+            print("Google is not connected, so nothing was changed.")
+            return 0
         if len(accounts) != 1:
             print("Say which account: retep connect google off <address>", file=sys.stderr)
             return 2
@@ -193,7 +196,7 @@ def _show(args: list[str], as_json: bool, usage: str, name: str, key: str, rende
     if args not in ([], ["--refresh"]):
         raise _commands().UsageError(usage)
     # Always asked anew: an event added a moment ago must show.
-    answer = client.Client().post("/google/refresh", timeout=GOOGLE_TIMEOUT)
+    answer = fresh_google(GOOGLE_TIMEOUT)
     if as_json:
         _commands()._print_json({key: answer[key], "accounts": answer["accounts"]})
         return 0
@@ -208,8 +211,23 @@ def _show(args: list[str], as_json: bool, usage: str, name: str, key: str, rende
     return 0
 
 
+def fresh_google(timeout: float) -> dict:
+    """Return what GET /google does, after asking Google. If that takes too long, what was known."""
+    daemon = client.Client()
+    try:
+        return daemon.post("/google/refresh", timeout=timeout)
+    except client.NoAnswer:
+        answer = daemon.get("/google")
+        if not answer["accounts"]:
+            raise
+        for account in answer["accounts"]:
+            account["error"] = account["error"] or "Google is slow to answer. This is from earlier."
+        return answer
+
+
 def _open(kind: str, ref: str, as_json: bool, render) -> int:
-    answer = client.Client().get(f"/google/{kind}/{quote(ref, safe='')}")
+    path = f"/google/{kind}/{quote(ref, safe='')}"
+    answer = client.Client().get(path, timeout=client.OPEN_TIMEOUT)
     if as_json:
         _commands()._print_json(answer)
     else:
@@ -246,7 +264,11 @@ def render_event(event: dict, now: float) -> Group:
             when += f" to {_day(last)}"
         when += ", all day"
     else:
-        when = f"{_day(event['start'])} {_clock(event['start'])}–{_clock(event['end'])}"
+        when = f"{_day(event['start'])} {_clock(event['start'])}"
+        if event["end"] - event["start"] < DAY:
+            when += f"–{_clock(event['end'])}"
+        else:
+            when += f" to {_day(event['end'])} {_clock(event['end'])}"
     rows = [("When", when)]
     if event["place"].strip():
         rows.append(("Where", clean(event["place"])))
@@ -387,8 +409,8 @@ def render_calendar(answer: dict, now: float) -> Group:
 
 def render_mail(answer: dict, now: float) -> Group:
     """Sum up every inbox: what is in Primary, important first, and how much was left out."""
-    shown = primary(answer["mail"])
     several = len(answer["accounts"]) > 1
+    shown = _with_short_inboxes(primary(answer["mail"]), answer["accounts"])
     important = []
     other = []
     for mail in shown:
@@ -406,7 +428,7 @@ def render_mail(answer: dict, now: float) -> Group:
             in_all = 0
             in_important = 0
             for mail in shown:
-                if mail["account"] == account["account"]:
+                if mail["inbox"] == account["account"]:
                     in_all += 1
                     in_important += mail["important"]
             rows.append((clean(account["account"]), f"{in_all} unread, {in_important} important"))
@@ -424,6 +446,10 @@ def render_mail(answer: dict, now: float) -> Group:
         for group, mails in left_out.items():
             counts.append(f"{len(mails)} {group}")
         parts.append(Text(f"\nLeft out: {', '.join(counts)}. See them: retep mail --all", style="dim"))
+    for account in answer["accounts"]:
+        if account.get("capped"):
+            text = f"\nOnly the newest {google.MAX_UNREAD} unread messages of {clean(account['account'])} are counted."
+            parts.append(Text(text, style="dim"))
     return Group(*parts)
 
 
@@ -432,8 +458,25 @@ def render_all_mail(answer: dict, now: float) -> Group:
     several = len(answer["accounts"]) > 1
     parts = [render_mail({**answer, "mail": primary(answer["mail"])}, now)]
     for group, mails in _left_out(answer["mail"]).items():
+        mails = _with_short_inboxes(mails, answer["accounts"])
         add_section(parts, f"{group.upper()} ({len(mails)})", grid(mail_rows(mails, now, several)))
     return Group(*parts)
+
+
+def _with_short_inboxes(mails: list[dict], accounts: list[dict]) -> list[dict]:
+    """Return the mails with the inbox's name before the "@", if that tells the inboxes apart.
+
+    A whole address leaves no room for the subject. It stays in "inbox".
+    """
+    names = set()
+    for account in accounts:
+        names.add(account["account"].partition("@")[0])
+    found = []
+    for mail in mails:
+        address = mail["account"]
+        short = address.partition("@")[0] if len(names) == len(accounts) else address
+        found.append({**mail, "account": short, "inbox": address})
+    return found
 
 
 def _left_out(mails: list[dict]) -> dict[str, list[dict]]:

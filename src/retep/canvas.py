@@ -59,8 +59,8 @@ class Canvas:
         """Raise CanvasError unless the token works."""
         self._pages("/api/v1/courses?per_page=1", only_first=True)
 
-    def open_assignments(self) -> tuple[list[dict], list[str]]:
-        """Return what is not handed in, and the courses that could not be read.
+    def open_assignments(self) -> tuple[list[dict], list[tuple[str, str]]]:
+        """Return what is not handed in, and the name and address of courses it could not read.
 
         An assignment has course, name, url, due_at (Unix seconds or None), missing (Canvas
         says so) and elsewhere (Canvas cannot tell whether it is done).
@@ -82,7 +82,7 @@ class Canvas:
             try:
                 assignments = self._pages(address)
             except _NotOpen:
-                closed.append(str(name))
+                closed.append((str(name), f"https://{self._site}/courses/{int(course['id'])}/"))
                 continue
             for assignment in assignments:
                 if not _is_done(assignment) and not _is_ticked(assignment, ticked):
@@ -133,9 +133,10 @@ class Canvas:
         if response.status_code == 401 and "WWW-Authenticate" in response.headers:
             raise CanvasError(
                 f"{self._site} refused the token. It may be wrong, expired or revoked."
-                " To give another: retep connect canvas"
+                f" To give another: retep connect canvas {self._site}"
             )
-        if response.status_code == 429:
+        limited = response.status_code == 403 and "rate limit exceeded" in response.text.lower()
+        if response.status_code == 429 or limited:
             raise CanvasError(f"{self._site} asks to slow down. Retep tries again by itself.")
         if response.status_code in (401, 403, 404):
             raise _NotOpen(f"{self._site} does not let this token see your courses.")

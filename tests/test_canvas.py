@@ -267,7 +267,7 @@ def test_the_list_groups_by_what_to_do(server):
 
 def test_connecting_asks_for_the_token_without_showing_it(monkeypatch, capsys, server):
     class Direct:
-        def get(self, path):
+        def get(self, path, timeout=0):
             return server.get(path).json()
 
         def post(self, path, body=None, timeout=0):
@@ -334,3 +334,37 @@ def test_the_secret_is_not_on_a_command_line(monkeypatch):
     for secret in ("a b", 'a"', "a\nadd", "$(x)", ""):
         with pytest.raises(ValueError):
             save("canvas:x.edu", secret)
+
+
+def test_a_limit_is_not_a_closed_course(server, school, monkeypatch):
+    connect(server)
+    monkeypatch.setattr(School, "__call__", lambda self, request: httpx.Response(403, text="403 Forbidden (Rate Limit Exceeded)"))
+    answer = server.post("/canvas/refresh")
+    assert "slow down" in answer.json()["error"] and len(names(answer)) == 4
+
+
+def test_a_strange_answer_is_told_in_plain_words(server, school):
+    school.courses = ["odd"]
+    assert connect(server).json()["error"] == "Canvas gave an answer that Retep does not understand."
+
+
+def test_nothing_left_to_hand_in_is_also_an_answer(server, school):
+    school.courses = []
+    answer = connect(server).json()
+    assert answer["assignments"] == [] and answer["closed"] == []
+    assert time.time() - answer["checked_at"] < 60
+
+
+def test_when_canvas_is_slow_what_is_known_still_shows(monkeypatch):
+    class Slow:
+        known = {"site": SITE, "error": None, "checked_at": 1.0, "assignments": ["x"], "closed": []}
+
+        def get(self, path, timeout=0):
+            return self.known
+
+        def post(self, path, body=None, timeout=0):
+            raise client.NoAnswer("no")
+
+    monkeypatch.setattr(client, "Client", Slow)
+    answer = canvascommands.fresh_assignments()
+    assert answer["assignments"] == ["x"] and "slow" in answer["error"]

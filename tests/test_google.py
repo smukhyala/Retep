@@ -14,7 +14,7 @@ import pytest
 from fastapi.testclient import TestClient
 from rich.console import Console
 
-from retep import client, daemon, google, googlecommands, home, paths, plaintext
+from retep import client, daemon, google, googlecommands, home, paths, plaintext, render
 from retep import config as settings
 from retep.collectors import google as collecting
 from retep.collectors.google import COLLECTOR, confirmation, is_course_mail, pack, unpack
@@ -51,6 +51,8 @@ class Servers:
         self.ended = False
         self.refusal = None
         self.scope = " ".join(google.SCOPES)
+        self.paged = False
+        self.broken = {}  # by a part of the address, the answer it gets
         self.address = "Me@Example.com"
         self.mail = {
             "m1": ("Ann <ann@example.com>", "[red]Lunch?\x1b[2J", ["INBOX", "UNREAD", "IMPORTANT"]),
@@ -97,6 +99,9 @@ class Servers:
         assert request.method == "GET"
         if self.refusal is not None:
             return self.refusal
+        for part, answer in self.broken.items():
+            if part in str(request.url):
+                return answer
         if url.endswith("/profile"):
             return httpx.Response(200, json={"emailAddress": self.address})
         if url.endswith("/messages"):
@@ -125,6 +130,8 @@ class Servers:
         for one in self.events:
             if url.endswith("/events/" + one["id"]):
                 return httpx.Response(200, json=one)
+        if self.paged and "pageToken" not in request.url.params:
+            return httpx.Response(200, json={"items": [], "nextPageToken": "more"})
         return httpx.Response(200, json={"items": self.events})
 
 
@@ -216,11 +223,12 @@ def test_known_messages_are_not_asked_for_again(server, servers):
 
 def test_one_failing_account_does_not_hide_the_other(server, servers, store, config, secrets):
     connect(server)
-    servers.address = "two@example.com"
-    connect(server)
-    assert settings.load().google == [ME, "two@example.com"]
     del secrets["google:" + ME]
-    answer = server.post("/google/refresh").json()
+    servers.address = "two@example.com"
+    for one in servers.events:
+        one["iCalUID"] += " of two"
+    answer = connect(server).json()
+    assert settings.load().google == [ME, "two@example.com"]
     assert "no sign-in" in answer["accounts"][0]["error"] and answer["accounts"][1]["error"] is None
     # What was known of the first stays.
     assert len(answer["events"]) == 4
@@ -338,7 +346,7 @@ def test_signing_in_from_the_file_to_the_calendar(monkeypatch, capsys, person, r
     servers = request.getfixturevalue("servers")
 
     class Direct:
-        def get(self, path):
+        def get(self, path, timeout=0):
             return server.get(path).json()
 
         def post(self, path, body=None, timeout=0):
@@ -560,3 +568,137 @@ def test_the_calendar_recaps_the_day_and_the_week():
     assert "Far" in show(googlecommands.render_calendar(answer, now))
     nothing = show(googlecommands.render_recap({"events": []}, now))
     assert "Nothing in the next 24 hours." in nothing and "Nothing else in the next 7 days." in nothing
+
+
+def test_an_ended_sign_in_names_the_command_that_needs_no_new_client(server, servers):
+    ref = connect(server).json()["mail"][0]["ref"]
+    servers.ended = True
+    for error in (server.post("/google/refresh").json()["accounts"][0]["error"], server.get("/google/mail/" + ref).json()["detail"]):
+        assert "ended the sign-in" in error and error.endswith("retep connect google " + ME)
+
+
+def test_a_message_or_calendar_that_is_gone_does_not_hide_the_rest(server, servers):
+    servers.broken = {"/messages/m1": httpx.Response(404, json={}), "group/events": httpx.Response(404, json={})}
+    answer = connect(server).json()
+    assert answer["accounts"][0]["error"] is None
+    assert titles(answer, "mail", "id") == ["m2", "m4"] and titles(answer, "events", "title") == ["Lecture", "Later"]
+
+
+def test_mail_is_read_when_the_calendar_cannot_be(server, servers):
+    off = httpx.Response(403, json={"error": {"details": [{"reason": "SERVICE_DISABLED"}]}})
+    servers.broken = {"/calendar/": off}
+    answer = connect(server).json()
+    assert "Calendar API is not turned on" in answer["accounts"][0]["error"]
+    assert titles(answer, "mail", "id") == ["m1", "m2", "m4"] and answer["events"] == []
+    servers.broken = {"/gmail/": httpx.Response(500)}
+    answer = server.post("/google/refresh").json()
+    assert "HTTP 500" in answer["accounts"][0]["error"] and "not turned on" not in answer["accounts"][0]["error"]
+    assert len(answer["mail"]) == 3 and len(answer["events"]) == 2
+
+
+def test_after_a_limit_the_messages_already_read_are_not_asked_for_again(server, servers):
+    limit = {"error": {"errors": [{"reason": "userRateLimitExceeded"}]}}
+    servers.broken = {"/messages/m4": httpx.Response(403, json=limit)}
+    assert "slow down" in connect(server).json()["accounts"][0]["error"]
+    servers.broken = {}
+    servers.requests.clear()
+    assert len(server.post("/google/refresh").json()["mail"]) == 3
+    asked = [str(request.url) for request in servers.requests if "/messages/" in str(request.url)]
+    assert len(asked) == 2 and "/m1" not in asked[0] + asked[1]
+
+
+def test_an_event_in_two_accounts_shows_once(server, servers):
+    connect(server)
+    servers.address = "two@example.com"
+    answer = connect(server).json()
+    assert titles(answer, "events", "title") == ["Lecture", "Later"]
+    assert "uid" not in answer["events"][0]
+
+
+def test_events_on_further_pages_are_read(server, servers):
+    servers.paged = True
+    assert titles(connect(server).json(), "events", "title") == ["Lecture", "Later"]
+
+
+def test_a_long_event_says_on_which_day_it_ends():
+    now = time.mktime((2026, 12, 21, 8, 0, 0, 0, 0, -1))
+    camp = {
+        "ref": "a", "title": "Camp", "place": "", "all_day": False, "calendar": "Mine", "link": "",
+        "guests": [], "text": "", "start": now - HOUR, "end": now + 50 * HOUR,
+    }
+    night = {**camp, "title": "Night", "start": now + 14 * HOUR, "end": now + 18 * HOUR}
+    text = show(googlecommands.render_calendar({"events": [camp, night]}, now))
+    assert "now, until Wed 10:00" in text and "22:00–02:00" in text
+    text = show(googlecommands.render_event(camp, now))
+    assert "Monday, 21 Dec 07:00 to Wednesday, 23 Dec 10:00" in text
+
+
+def test_an_opened_mail_has_no_source_indentation_or_invisible_padding():
+    page = (
+        "<body>\r\n  <div>\r\n    Preview &zwnj;&nbsp;&#847; &zwnj;&nbsp;&#847;</div>\r\n    <p>\r\n      It comes on <b>Friday</b>,\r\n"
+        "      before  noon.\r\n    </p>\r\n  <pre>one\r\ntwo</pre>\r\n</body>"
+    )
+    payload = {"mimeType": "text/html", "body": {"data": coded(page)}}
+    text, _ = plaintext.of_message(payload)
+    assert text == "Preview\n\nIt comes on Friday, before noon.\n\none\ntwo"
+
+
+def test_a_sender_that_is_not_written_by_the_rules_is_still_named():
+    for sender, name in (("Doe, Jane <jane@x.example>", "Doe, Jane"), ("a@b.example <a@b.example>", "a@b.example")):
+        rows = render.mail_rows([{**mail("aaa", ME), "from": sender}], 2000.0)
+        assert rows[0][1] == name
+
+
+def test_two_inboxes_leave_room_for_the_subject():
+    accounts = []
+    for address in ("a.long.name@example.com", "another_name@school.example.edu"):
+        accounts.append({"account": address, "error": None, "read_at": 1000.0, "capped": address.startswith("a.")})
+    mails = [mail("aaa", accounts[0]["account"]), mail("bbb", accounts[1]["account"])]
+    answer = {"accounts": accounts, "mail": mails, "course_mail": []}
+    text = show(googlecommands.render_mail(answer, 2000.0))
+    assert "aaa  a.long.name  " in text and "bbb  another_name  " in text
+    assert "newest 100 unread messages of a.long.name@example.com" in text and text.count("newest 100") == 1
+    accounts[1]["account"] = mails[1]["account"] = "a.long.name@example.edu"
+    assert "aaa  a.long.name@example.com" in show(googlecommands.render_mail(answer, 2000.0))
+
+
+def test_a_full_inbox_is_marked(server, servers, monkeypatch):
+    monkeypatch.setattr(collecting, "MAX_UNREAD", 3)
+    assert connect(server).json()["accounts"][0]["capped"] is True
+    del servers.mail["m4"]
+    assert server.post("/google/refresh").json()["accounts"][0]["capped"] is False
+
+
+def test_when_google_is_slow_what_is_known_still_shows(monkeypatch):
+    class Slow:
+        known = {"accounts": [{"account": ME, "error": None, "read_at": 1.0}], "events": ["x"]}
+
+        def get(self, path, timeout=0):
+            return self.known
+
+        def post(self, path, body=None, timeout=0):
+            raise client.NoAnswer("no")
+
+    monkeypatch.setattr(client, "Client", Slow)
+    answer = googlecommands.fresh_google(60)
+    assert answer["events"] == ["x"] and "slow" in answer["accounts"][0]["error"]
+    Slow.known = {"accounts": [], "events": []}
+    with pytest.raises(client.NoAnswer):
+        googlecommands.fresh_google(60)
+
+
+def test_opening_waits_as_long_as_google_may_take(monkeypatch, capsys):
+    asked = []
+
+    class Daemon:
+        def get(self, path, timeout=client.GET_TIMEOUT):
+            asked.append(timeout)
+            if path == "/google":
+                return {"accounts": []}
+            return {"account": ME, "id": "m1", "from": "a", "to": "", "subject": "s", "at": 1.0, "text": "", "files": []}
+
+    monkeypatch.setattr(client, "Client", Daemon)
+    assert googlecommands.run_mail(["abc"], False) == 0
+    assert asked[0] > 2 * google.TIMEOUT
+    assert googlecommands.run_connect_google(["off"], False) == 0
+    assert "not connected" in capsys.readouterr().out

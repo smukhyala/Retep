@@ -8,7 +8,7 @@
     GET  /google/mail/{ref}     what google.Google.open_message returns, with "account" and "id"
     GET  /google/event/{ref}    what google.Google.open_event returns, with "account"
 
-    Google  {"accounts": [{"account", "error", "read_at"}], "error": str | null,
+    Google  {"accounts": [{"account", "error", "read_at", "capped"}], "error": str | null,
              "events": [...], "mail": [...], "course_mail": [...]}
             the values are those of the facts in collectors.google
 
@@ -138,25 +138,25 @@ def add_google_routes(app: FastAPI, store: Store, config: Config) -> None:
                 message = account.open_message(known["id"])
             finally:
                 account.close()
-        except google.ScopeError as error:
-            return _refusal(f"{error} To allow it, sign in again: retep connect google {address}")
         except (google.GoogleError, keychain.KeychainError) as error:
-            return _refusal(str(error))
+            return _refusal(google.explain(error, address))
         except (KeyError, TypeError, ValueError, AttributeError):
             return _refusal("Google gave an answer that Retep does not understand.")
         return {"account": address, "id": known["id"], **message}
 
     @app.get("/google/event/{ref}")
     def open_event(ref: str):
+        address = ""
         try:
             known = find(ref, ("google.event",))
-            account = signed_in(known["account"])
+            address = known["account"]
+            account = signed_in(address)
             try:
                 event = account.open_event(known["calendar_id"], known["id"])
             finally:
                 account.close()
         except (google.GoogleError, keychain.KeychainError) as error:
-            return _refusal(str(error))
+            return _refusal(google.explain(error, address))
         except (KeyError, TypeError, ValueError, AttributeError):
             return _refusal("Google gave an answer that Retep does not understand.")
         return {"account": known["account"], **event, "calendar": known["calendar"]}

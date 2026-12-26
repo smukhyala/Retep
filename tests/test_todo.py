@@ -152,6 +152,20 @@ def test_canvas_work_adds_itself_and_leaves_when_handed_in(world, finder, todos)
     assert len(todos.items()) == 1, "an empty answer finishes nothing"
 
 
+def test_the_last_canvas_work_leaves_too_but_not_that_of_a_closed_course(world, finder, todos):
+    world.config.canvas = "canvas.example.com"
+    work = {"name": "HW 5", "course": "MATH 1", "url": "https://c/courses/1/assignments/5", "due_at": NOW, "missing": False}
+    facts(world.store, "canvas.assignment", work, {**work, "name": "HW 6", "url": "https://c/courses/12/assignments/6"})
+    finder.follow_canvas(NOW)
+    facts(world.store, "canvas.assignment")
+    facts(world.store, "canvas.closed", {"courses": ["MATH 1"], "addresses": ["https://c/courses/1/"]})
+    finder.follow_canvas(NOW)
+    assert [item["title"] for item in todos.items()] == ["HW 5 (MATH 1)"]
+    facts(world.store, "canvas.closed", {"courses": [], "addresses": []})
+    finder.follow_canvas(NOW)
+    assert todos.items() == []
+
+
 @pytest.fixture
 def mailbox(world, secrets, monkeypatch):
     """A Google account whose messages all say the same, and which were opened."""
@@ -418,31 +432,18 @@ def test_a_day_the_person_chose_outlives_what_canvas_says(world, finder, todos):
 
 def test_canvas_work_stays_while_its_course_cannot_be_read(world, finder, todos):
     world.config.canvas = "canvas.example.com"
-    work = {"name": "HW 5", "course": "MATH 1", "url": "https://c/5", "due_at": NOW, "missing": False}
-    other = {**work, "course": "HIST 2", "url": "https://c/6"}
-    old = {**work, "url": "https://c/7", "due_at": NOW - 60 * 86400}
+    work = {"name": "HW 5", "course": "MATH 1", "url": "https://c/courses/1/5", "due_at": NOW, "missing": False}
+    other = {**work, "course": "HIST 2", "url": "https://c/courses/2/6"}
+    old = {**work, "url": "https://c/courses/1/7", "due_at": NOW - 60 * 86400}
     facts(world.store, "canvas.assignment", work, other, old)
     finder.follow_canvas(NOW)
     assert len(todos.items()) == 2, "what was due long ago is not brought up"
-    closed = Fact("canvas.closed:machine:0", None, "canvas.assignment", "canvas.closed", {"courses": ["MATH 1"]}, "test", NOW)
+    shut = {"courses": ["MATH 1"], "addresses": ["https://c/courses/1/"]}
+    closed = Fact("canvas.closed:machine:0", None, "canvas.assignment", "canvas.closed", shut, "test", NOW)
     still = Fact("canvas.assignment:machine:1", None, "canvas.assignment", "canvas.assignment", other, "test", NOW)
     world.store.replace_facts("canvas.assignment", None, [still, closed], None)
     finder.follow_canvas(NOW)
     assert len(todos.items()) == 2
-
-
-def test_the_last_handed_in_work_leaves_too(world, finder, todos, monkeypatch):
-    world.config.canvas = "canvas.example.com"
-    work = {"name": "HW 5", "course": "MATH 1", "url": "https://c/5", "due_at": NOW, "missing": False}
-    facts(world.store, "canvas.assignment", work)
-    finder.follow_canvas(NOW)
-    facts(world.store, "canvas.assignment")
-    monkeypatch.setattr(harvester.canvas.COLLECTOR, "_site", "canvas.example.com")
-    monkeypatch.setattr(harvester.canvas.COLLECTOR, "_asked_at", NOW - 5)
-    finder.follow_canvas(NOW)
-    assert len(todos.items()) == 1, "that answer may not be stored yet"
-    finder.follow_canvas(NOW + 120)
-    assert todos.items() == []
 
 
 def test_mail_is_compared_with_what_was_deleted_lately(world, finder, todos, thinker, mailbox):

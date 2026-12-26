@@ -10,11 +10,10 @@ import time
 from collections.abc import Callable
 
 from retep import granola, keychain, todo, usage
-from retep.collectors import canvas
 from retep.collectors.google import secret_name, unpack
 from retep.collectors.granola import SECRET as GRANOLA_SECRET
 from retep.config import Config
-from retep.google import Google, GoogleError, ScopeError
+from retep.google import Google, GoogleError, explain
 from retep.jobstore import JobStore
 from retep.models import JobRequest
 from retep.reasoner import base as reasoners
@@ -94,12 +93,14 @@ class Harvester:
             if problem.collector == "canvas":
                 return  # Not knowing is no change.
         open_now = {}
-        closed = []
+        answered = False
+        closed = ()
         for fact in self._store.facts():
             if fact.kind == "canvas.assignment":
                 open_now[fact.value["url"]] = fact.value
-            elif fact.kind == "canvas.closed":
-                closed = fact.value["courses"]
+            elif fact.kind == "canvas.closed" and "addresses" in fact.value:
+                answered = True
+                closed = tuple(fact.value["addresses"])
         known = {}
         for item in self.todos.items():
             if item["source"] == "canvas":
@@ -114,14 +115,11 @@ class Harvester:
                 # A day the person chose stays.
                 chosen = known[url]["due"] != known[url]["found_due"]
                 self.todos.change(known[url]["id"], found_due=due, due=known[url]["due"] if chosen else due)
-        if not open_now:
-            # Just after a start or a new connection, no facts can also mean no answer yet.
-            answered_at = canvas.COLLECTOR.answered_at(self._config.canvas)
-            if answered_at is None or now - answered_at < LOOK_SECONDS:
-                return
+        if not open_now and not answered:
+            return  # Such as in the first moments after connecting.
         for url, item in known.items():
-            # In a course that Canvas does not show, not knowing is no change either.
-            if url not in open_now and item["about"] not in closed:
+            # A course that Canvas does not show says nothing about its work.
+            if url not in open_now and not url.startswith(closed):
                 self.todos.move(item["id"], "done", now)
 
     def read_new(self, now: float) -> list[dict]:
@@ -277,18 +275,19 @@ class Harvester:
             kept = keychain.load(secret_name(address))
             if kept is None:
                 raise GoogleError("There is no sign-in in the Keychain. Run: retep connect google")
-            account = Google(unpack(kept))
             try:
-                for mail in some:
-                    message = account.open_message(mail["id"])
-                    if todo.is_sign_in(message["subject"], message["text"]):
-                        skipped.append("mail:" + mail["ref"])
-                        continue
-                    texts.append(mail_text(mail["ref"], message))
-            except ScopeError as error:
-                raise GoogleError(f"{error} To allow it, sign in again: retep connect google {address}") from None
-            finally:
-                account.close()
+                account = Google(unpack(kept))
+                try:
+                    for mail in some:
+                        message = account.open_message(mail["id"])
+                        if todo.is_sign_in(message["subject"], message["text"]):
+                            skipped.append("mail:" + mail["ref"])
+                            continue
+                        texts.append(mail_text(mail["ref"], message))
+                finally:
+                    account.close()
+            except GoogleError as error:
+                raise GoogleError(explain(error, address)) from None
         return texts, skipped
 
     def is_blocked(self, sender: str) -> bool:

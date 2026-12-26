@@ -36,6 +36,7 @@ SIGN_IN_SECONDS = 300
 MAX_CLIENT_FILE = 20_000
 DAYS_AHEAD = 14
 MAX_UNREAD = 100
+MAX_PAGES = 20
 # Gmail's tabs other than Primary.
 TABS = {
     "CATEGORY_PROMOTIONS": "promotions",
@@ -52,8 +53,24 @@ class GoogleError(Exception):
     """Google cannot be read. The message is one line, and holds no secret."""
 
 
-class ScopeError(GoogleError):
+class GoneError(GoogleError):
+    """One message, event or calendar is not there, or not for this account."""
+
+
+class SignInError(GoogleError):
+    """Only signing in again helps."""
+
+
+class ScopeError(SignInError):
     """The sign-in is from before Retep asked to open messages."""
+
+
+def explain(error: Exception, address: str) -> str:
+    """Return an error's line, with the command for this account if only a new sign-in helps."""
+    if type(error) in (SignInError, ScopeError):
+        # With the address, the client made before is used again.
+        return f"{error} Sign in again: retep connect google {address}"
+    return str(error)
 
 
 def read_client(path: Path) -> dict:
@@ -258,28 +275,43 @@ class Google:
         return summary
 
     def events(self, now: float) -> list[dict]:
-        """Return what is on the shown calendars in the next days, without what was declined."""
+        """Return what is on the shown calendars in the next days, without what was declined.
+
+        uid is the same in every calendar and account that has the event.
+        """
         found = {}
-        calendars = self._get(CALENDAR + "/users/me/calendarList", {"maxResults": 250})
-        for calendar in calendars.get("items", []):
+        for calendar in self._items(CALENDAR + "/users/me/calendarList", {"maxResults": 250}):
             if not (calendar.get("selected") or calendar.get("primary")):
                 continue
-            answer = self._get(
-                f"{CALENDAR}/calendars/{quote(calendar['id'], safe='')}/events",
-                {
-                    "singleEvents": "true",
-                    "orderBy": "startTime",
-                    "timeMin": _written(now),
-                    "timeMax": _written(now + DAYS_AHEAD * 86400),
-                    "maxResults": 250,
-                },
-            )
-            for event in answer.get("items", []):
+            asked = {
+                "singleEvents": "true",
+                "orderBy": "startTime",
+                "timeMin": _written(now),
+                "timeMax": _written(now + DAYS_AHEAD * 86400),
+                "maxResults": 250,
+            }
+            try:
+                events = self._items(f"{CALENDAR}/calendars/{quote(calendar['id'], safe='')}/events", asked)
+            except GoneError:
+                continue  # Somebody no longer shares it. The other calendars still count.
+            for event in events:
                 summary = _event(event, calendar)
                 if summary is not None:
                     # An invitation can be on several of the person's calendars.
-                    found.setdefault((event.get("iCalUID"), summary["start"]), summary)
+                    summary["uid"] = str(event.get("iCalUID") or event.get("id"))
+                    found.setdefault((summary["uid"], summary["start"]), summary)
         return list(found.values())
+
+    def _items(self, url: str, params: dict) -> list[dict]:
+        """Return what is on every page. Calendar may leave a page short, or even empty."""
+        items = []
+        for _ in range(MAX_PAGES):
+            answer = self._get(url, params)
+            items.extend(answer.get("items", []))
+            if not answer.get("nextPageToken"):
+                return items
+            params = {**params, "pageToken": answer["nextPageToken"]}
+        return items
 
     def _get(self, url: str, params: dict) -> dict:
         try:
@@ -298,8 +330,9 @@ class Google:
         if any(word in reasons for word in too_narrow):
             raise ScopeError("This sign-in may only list messages, not open them.")
         if response.status_code == 404:
-            raise GoogleError("Google does not have it any more.")
-        if response.status_code == 429 or "rateLimitExceeded" in reasons:
+            raise GoneError("Google does not have it any more.")
+        # It is spelled rateLimitExceeded and userRateLimitExceeded.
+        if response.status_code == 429 or "ratelimitexceeded" in reasons.lower():
             raise GoogleError("Google asks to slow down. Retep tries again by itself.")
         raise GoogleError(f"Google answered with HTTP {response.status_code}.")
 
@@ -335,7 +368,7 @@ def _ask_token(body: dict) -> dict:
     if response.status_code == 200 and data.get("access_token"):
         return data
     if data.get("error") == "invalid_grant":
-        raise GoogleError("Google ended the sign-in. Sign in again: retep connect google")
+        raise SignInError("Google ended the sign-in.")
     raise GoogleError(f"Google refused the sign-in ({str(data.get('error', 'unknown'))[:60]}).")
 
 
