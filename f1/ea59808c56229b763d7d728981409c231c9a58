@@ -1,0 +1,21 @@
+src/retep/repl.py
+  s_cc40409b0fa6e7::t_38e16478385c3c 14-18
+tests/test_interface.py
+  s_cc40409b0fa6e7::t_e42ace3b0f75fa 63-64,92,131-136
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "f1ea59808c56229b763d7d728981409c231c9a58",
+  "prompts": {},
+  "sessions": {
+    "s_cc40409b0fa6e7": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "672c1a94-5895-4cfc-9d61-40e03d0aa4b5",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "smukhyala <smukhyala@gmail.com>"
+    }
+  }
+}
