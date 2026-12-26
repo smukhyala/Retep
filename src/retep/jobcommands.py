@@ -290,20 +290,24 @@ def run_stop(args: list[str], as_json: bool) -> int:
 
 
 def run_resume(args: list[str], as_json: bool) -> int:
-    """resume <id> [message] [--agent A]: give a job another attempt."""
-    usage = "resume <id> [message] [--agent A] [--json]"
-    words, options = _parse(args, ["--agent"], [], usage)
+    """resume <id> [message] [--agent A | --after-reset]: give a job another attempt."""
+    usage = "resume <id> [message] [--agent A | --after-reset] [--json]"
+    words, options = _parse(args, ["--agent"], ["--after-reset"], usage)
     if not words and not options and not as_json:
         return _which("resume")
-    if not words:
+    if not words or len(options) > 1:
         raise _usage(usage)
     message = " ".join(words[1:])
     if not message.strip():
         message = None
     body = {"message": message, "agent": options.get("--agent")}
+    if "--after-reset" in options:
+        body["after_reset"] = True
     answer = client.Client().post(_job_path(words[0]) + "/resume", body)
     if as_json:
         _print_json(answer)
+    elif answer["job"].get("waits_until"):
+        _print_waits(answer["job"])
     else:
         _print_queued_again(answer["job"])
     return 0
@@ -431,6 +435,17 @@ def _print_queued_again(job: dict) -> None:
     print(f"Watch it: retep logs {render.clean(job['id'])} --follow")
 
 
+def _print_waits(job: dict) -> None:
+    job_id = render.clean(job["id"])
+    at = render.when(job["waits_until"], time.time())
+    print(f"Job {job_id} waits for the {render.clean(job['agent']).capitalize()} plan and goes on by itself: {at}")
+    print("If the Mac is asleep or off then, it goes on once Retep runs again.")
+    if job.get("note"):
+        print(render.clean(job["note"]))
+    print(f"Start it now instead: retep resume {job_id}")
+    print(f"Stop it: retep stop {job_id}")
+
+
 def _print_events(events: list[dict]) -> None:
     console = Console()
     for event in events:
@@ -454,7 +469,7 @@ def _follow(daemon_client, job_id: str, as_json: bool) -> str | None:
                 queued_looks += 1
                 # A free place is taken at once, so by the second look there was none.
                 if queued_looks == 2 and not as_json:
-                    print("It is waiting for its turn. See all jobs: retep jobs", flush=True)
+                    print(f"It is waiting for its turn. For what: retep jobs {job_id}", flush=True)
             if events:
                 after = events[-1]["number"]
                 if as_json:

@@ -12,6 +12,7 @@ from pathlib import Path
 from retep import processes
 from retep.agents import base
 from retep.models import Attempt, Report
+from retep.planlimit import UsedUp
 from retep.processes import ProcessRecord
 from retep.redact import redact
 
@@ -184,6 +185,15 @@ def read_failure(attempt: Attempt, folder: Path) -> str | None:
         return base.get_agent(attempt.agent).failure(folder / "output.jsonl")
     except Exception:
         log.exception("the failure of job %s could not be read", attempt.job_id)
+        return None
+
+
+def read_used_up(attempt: Attempt, folder: Path) -> UsedUp | None:
+    """Return what the agent said of its plan, if it gave up because that is used up."""
+    try:
+        return base.get_agent(attempt.agent).used_up(folder / "output.jsonl")
+    except Exception:
+        log.exception("why job %s failed could not be read", attempt.job_id)
         return None
 
 

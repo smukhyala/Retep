@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from retep.models import PROFILES, Project, Report
+from retep.planlimit import UsedUp
 
 # The JSON an agent must end with: the fields of models.Report.
 REPORT_SCHEMA = {
@@ -109,6 +110,10 @@ class Agent(ABC):
 
     def failure(self, output: Path) -> str | None:
         """Return why the agent gave up, in the vendor's words, or None if it did not say."""
+        return None
+
+    def used_up(self, output: Path) -> UsedUp | None:
+        """Return what the agent said of its plan if that is why it gave up, or None."""
         return None
 
 

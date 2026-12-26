@@ -30,7 +30,7 @@ class FakeRunner:
         self._record("stop", job_id)
         return self.jobs.job(job_id)
 
-    def resume(self, job_id, message, agent=None):
+    def resume(self, job_id, message, agent=None, after_reset=False):
         self._record("resume", job_id, message, agent)
         return self.jobs.job(job_id)
 
