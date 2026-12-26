@@ -148,6 +148,20 @@ def test_canvas_work_adds_itself_and_leaves_when_handed_in(world, finder, todos)
     assert len(todos.items()) == 1, "an empty answer finishes nothing"
 
 
+def test_the_last_canvas_work_leaves_too_but_not_that_of_a_closed_course(world, finder, todos):
+    world.config.canvas = "canvas.example.com"
+    work = {"name": "HW 5", "course": "MATH 1", "url": "https://c/courses/1/assignments/5", "due_at": NOW, "missing": False}
+    facts(world.store, "canvas.assignment", work, {**work, "name": "HW 6", "url": "https://c/courses/12/assignments/6"})
+    finder.follow_canvas(NOW)
+    facts(world.store, "canvas.assignment")
+    facts(world.store, "canvas.closed", {"courses": ["MATH 1"], "addresses": ["https://c/courses/1/"]})
+    finder.follow_canvas(NOW)
+    assert [item["title"] for item in todos.items()] == ["HW 5 (MATH 1)"]
+    facts(world.store, "canvas.closed", {"courses": [], "addresses": []})
+    finder.follow_canvas(NOW)
+    assert todos.items() == []
+
+
 @pytest.fixture
 def mailbox(world, secrets, monkeypatch):
     """A Google account whose messages all say the same, and which were opened."""

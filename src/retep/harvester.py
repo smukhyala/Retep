@@ -13,7 +13,7 @@ from retep import granola, keychain, todo, usage
 from retep.collectors.google import secret_name, unpack
 from retep.collectors.granola import SECRET as GRANOLA_SECRET
 from retep.config import Config
-from retep.google import Google, GoogleError, ScopeError
+from retep.google import Google, GoogleError, explain
 from retep.jobstore import JobStore
 from retep.models import JobRequest
 from retep.reasoner import base as reasoners
@@ -88,9 +88,14 @@ class Harvester:
             if problem.collector == "canvas":
                 return  # Not knowing is no change.
         open_now = {}
+        answered = False
+        closed = ()
         for fact in self._store.facts():
             if fact.kind == "canvas.assignment":
                 open_now[fact.value["url"]] = fact.value
+            elif fact.kind == "canvas.closed" and "addresses" in fact.value:
+                answered = True
+                closed = tuple(fact.value["addresses"])
         known = {}
         for item in self.todos.items():
             if item["source"] == "canvas":
@@ -101,10 +106,11 @@ class Harvester:
                 self.todos.add(title, "School", now, work["due_at"], "canvas", url, "Canvas")
             elif known[url]["due"] is None and work["due_at"] is not None:
                 self.todos.change(known[url]["id"], due=work["due_at"])
-        if not open_now:
-            return  # An empty answer can also be the first moments after a start.
+        if not open_now and not answered:
+            return  # Such as in the first moments after connecting.
         for url, item in known.items():
-            if url not in open_now:
+            # A course that Canvas does not show says nothing about its work.
+            if url not in open_now and not url.startswith(closed):
                 self.todos.move(item["id"], "done", now)
 
     def read_new(self, now: float) -> list[dict]:
@@ -230,18 +236,19 @@ class Harvester:
             kept = keychain.load(secret_name(address))
             if kept is None:
                 raise GoogleError("There is no sign-in in the Keychain. Run: retep connect google")
-            account = Google(unpack(kept))
             try:
-                for mail in some:
-                    message = account.open_message(mail["id"])
-                    if todo.is_sign_in(message["subject"], message["text"]):
-                        skipped.append("mail:" + mail["ref"])
-                        continue
-                    texts.append(mail_text(mail["ref"], message))
-            except ScopeError as error:
-                raise GoogleError(f"{error} To allow it, sign in again: retep connect google {address}") from None
-            finally:
-                account.close()
+                account = Google(unpack(kept))
+                try:
+                    for mail in some:
+                        message = account.open_message(mail["id"])
+                        if todo.is_sign_in(message["subject"], message["text"]):
+                            skipped.append("mail:" + mail["ref"])
+                            continue
+                        texts.append(mail_text(mail["ref"], message))
+                finally:
+                    account.close()
+            except GoogleError as error:
+                raise GoogleError(explain(error, address)) from None
         return texts, skipped
 
     def is_blocked(self, sender: str) -> bool:
