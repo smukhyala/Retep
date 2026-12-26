@@ -3,6 +3,7 @@
 import time
 
 import pytest
+from conftest import git
 from fastapi.testclient import TestClient
 from job_world import World
 
@@ -273,3 +274,50 @@ def test_lateness_is_counted_in_days():
     now = time.mktime((2026, 5, 28, 12, 0, 0, 0, 0, -1))
     day = 86400
     assert [todocommands.due_words(now + n * day, now) for n in (-1, 0, 1, 3)] == ["1 day late", "today", "tomorrow", "Sunday"]
+
+
+@pytest.mark.parametrize(
+    "subject, text",
+    [("Confirm your email address", "Hi"), ("Your Slack confirmation code: ABC-123", ""), ("Your magic link", ""),
+     ("Welcome", "Enter this code:\n\n482913\n\nThanks"), ("Welcome", "482913 is your Acme code"),
+     ("Welcome", "Use this code to go on:\n482 913"), ("Welcome", "Your code:\nABC-12D\n"), ("Hello", "Your code is 123456")],
+)
+def test_mail_with_a_code_is_about_signing_in(subject, text):
+    assert todo.is_sign_in(subject, text)
+
+
+@pytest.mark.parametrize(
+    "subject, text",
+    [("HW 5 is posted", "Take the starter code\nproblem1\nand hand it in"), ("Course plan", "The code for CS 1, 2026"),
+     ("Verify your enrollment", "Please do it by Friday"), ("Reset your lab bench", "Before you leave")],
+)
+def test_ordinary_mail_is_still_looked_through(subject, text):
+    assert not todo.is_sign_in(subject, text)
+
+
+def test_typed_work_goes_along_without_what_others_worded(finder, todos, thinker):
+    """A title from a mail could otherwise become a typed task, which may start a job."""
+    todos.add("Mine", "Projects", NOW)
+    for source in ("mail", "granola", "canvas", "paste"):
+        todos.add(f"Other {source}", "School", NOW, source=source, source_key=source)
+    finder.harvest([{"id": "typed", "kind": "you", "about": "", "text": "fix login"}], NOW)
+    finder.harvest([{"id": "paste", "kind": "paste", "about": "", "text": "notes"}], NOW)
+    finder.harvest([{"id": "mail:x", "kind": "mail", "about": "", "text": "hello"}], NOW)
+    typed, pasted, mailed = thinker.prompts
+    assert "Mine" in typed and "Other" not in typed
+    assert "Other paste" in pasted and pasted.count("Other") == 1
+    assert mailed.count("Other") == 4, "nothing that is known comes back from a mail"
+
+
+def test_a_job_that_starts_by_itself_gets_no_setup_on_unreviewed_work(world, finder, todos):
+    first = world.submit("fake:edit")
+    world.wait(first.id)
+    marker = world.agent.control / "setups"
+    world.jobs.allow(world.ids["app"], f"touch '{marker}'")
+    git(world.repo, "checkout", "--quiet", "--detach", f"retep/{first.id}")
+    world.config.todo_jobs = True
+    todos.add("Look into it", "Projects", NOW, project="app", can_research=True)
+    assert finder.start_jobs(time.time()) == []
+    refused = world.jobs.jobs()[0]
+    assert (refused.origin, refused.state) == ("todo", "failed") and first.id in refused.error
+    assert not marker.exists()

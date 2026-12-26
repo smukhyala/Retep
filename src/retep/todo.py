@@ -18,7 +18,18 @@ MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", 
 # Mail about signing in holds codes, and never a task worth keeping.
 SIGN_IN = re.compile(
     r"\b(?:verification|security|sign[- ]?in|log[- ]?in|one[- ]time|2fa|passcode|password|otp)\b"
+    r"|\b(?:confirmation|access) code\b|\bmagic link\b|\bverify it'?s you\b"
+    r"|\b(?:verify|confirm|reset) your (?:new )?(?:e-?mail|account|identity|device|access)\b"
     r"|\bcode\b.{0,20}\b\d{4,8}\b|\b\d{4,8}\b.{0,20}\bcode\b",
+    re.I,
+)
+# In a message: a code after the word on the same line, one on a line of its own below it, such
+# as 482913, 482 913, G-482913 or ABC-12D, or "482913 is your code". A year is no code.
+CODE = re.compile(
+    r"\bcode\b[^\n]{0,40}\b(?!(?:19|20)\d\d\b)\d{4,8}\b"
+    r"|\bcode\b[^\n]{0,80}\n\s*(?!(?:19|20)\d\d\s)"
+    r"(?:(?:[A-Z]{1,3}-)?\d{4,8}|\d{3,4} \d{3,4}|(?-i:[A-Z\d]{3}-[A-Z\d]{3}))[ \t]*(?:\n|$)"
+    r"|\b(?!(?:19|20)\d\d\b)\d{4,8} is your\b",
     re.I,
 )
 
@@ -114,9 +125,7 @@ def key_of(title: str) -> str:
 
 def is_sign_in(subject: str, text: str = "") -> bool:
     """Say whether a message is about signing in, so that its codes stay here."""
-    return SIGN_IN.search(subject) is not None or re.search(
-        r"\bcode\b[^\n]{0,40}\b\d{4,8}\b", text[:1500], re.I
-    ) is not None
+    return SIGN_IN.search(subject) is not None or CODE.search(text[:1500]) is not None
 
 
 def end_of(day: date) -> float:

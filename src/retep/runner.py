@@ -30,6 +30,8 @@ POLL_SECONDS = 0.2  # between looks at the running jobs
 IDLE_SECONDS = 5.0  # the same without any; a new job ends the wait at once
 MAX_FAILURES = 100  # looks in a row, about 20 s, before a job that fails in Retep is given up
 RESUMABLE = ["needs_approval", "interrupted", "failed", "succeeded"]
+# Where jobs come from that start with nobody at the Mac to read a warning.
+UNWATCHED = (PHONE, "todo")
 # In the job's folder while its worktree is made and not yet recorded.
 COPY_MARK = "making-worktree"
 LEFT_RUNNING = "Some of its processes could not be stopped and may still be running."
@@ -408,7 +410,7 @@ class Runner:
             isolation.discard_unused(project, job.id)
         mark.touch()
         warned_command = None
-        if job.origin != PHONE:  # A phone job is refused instead of warned about.
+        if job.origin not in UNWATCHED:  # Those are refused instead of warned about.
             warned_command = self._jobs.permission(project.id)[1]
         try:
             workspace = isolation.create(project, job.id, job.from_ref)
@@ -432,7 +434,7 @@ class Runner:
     def _setup_command(self, job: Job) -> str | None:
         """Return the command to run before the agent, or raise if this job may not have it."""
         command = self._jobs.permission(job.project_id)[1]
-        if command is not None and job.worktree is not None and job.origin == PHONE:
+        if command is not None and job.worktree is not None and job.origin in UNWATCHED:
             jobwork.check_reviewed(job)
         return command
 
