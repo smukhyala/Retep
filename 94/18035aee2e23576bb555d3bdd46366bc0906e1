@@ -1,0 +1,73 @@
+README.md
+  s_cc40409b0fa6e7::t_a5a6e8db52c242 93-96,104
+docs/decisions.md
+  s_cc40409b0fa6e7::t_931cc435031894 236-247,251-254
+src/retep/commands.py
+  s_cc40409b0fa6e7::t_feb0a4c517425e 26,39,692-703
+src/retep/completion.py
+  s_cc40409b0fa6e7::t_04c2e8a733df83 36-38,51-52,79,118
+src/retep/config.py
+  s_cc40409b0fa6e7::t_26288cf159c18c 32,73-76,101
+src/retep/context.py
+  s_cc40409b0fa6e7::t_6cdb4152749def 1-232
+src/retep/daemon.py
+  s_cc40409b0fa6e7::t_a8f6cf31a36342 54,62,69,150,295-316,370-371,373,385-387
+src/retep/evening.py
+  s_cc40409b0fa6e7::t_cb1f9dab499cdd 1-75
+src/retep/github.py
+  s_cc40409b0fa6e7::t_598f70b01eec51 116-130
+src/retep/guide.py
+  s_cc40409b0fa6e7::t_c1bcd1707f6e23 84-86,121-122,135,240-241
+src/retep/handoff.py
+  s_cc40409b0fa6e7::t_c31aed1a21e99e 12,120-125,128-139
+src/retep/jobrender.py
+  s_cc40409b0fa6e7::t_cfd815e8364a5c 165-169,185-186
+src/retep/jobstore.py
+  s_cc40409b0fa6e7::t_61ff373d91099c 47,49
+src/retep/landing.py
+  s_cc40409b0fa6e7::t_dd7423bedd552c 1-108
+src/retep/models.py
+  s_cc40409b0fa6e7::t_0e7b6766ab3a10 137-141
+src/retep/notecommands.py
+  s_cc40409b0fa6e7::t_f8fdda093748d6 10,14,33,87-91,102-106
+src/retep/notifier.py
+  s_cc40409b0fa6e7::t_df36f4b6adea00 15,55,63,118-121
+src/retep/review.py
+  s_cc40409b0fa6e7::t_cb2ae50f4c64b9 209-210
+src/retep/schema.py
+  s_cc40409b0fa6e7::t_7308f1a6a17e35 178-181,204-225
+src/retep/sessionscommand.py
+  s_cc40409b0fa6e7::t_4598a7a299907e 1-238
+src/retep/status.py
+  s_cc40409b0fa6e7::t_087005cf0ad4fa 177
+src/retep/store.py
+  s_cc40409b0fa6e7::t_733d945ea31aa8 26,28
+src/retep/todostore.py
+  s_cc40409b0fa6e7::t_ebe457a6bd71c8 24,26
+src/retep/workroutes.py
+  s_cc40409b0fa6e7::t_e77c48d1cfd14e 9-11,18,45-46,112,121-127
+tests/test_cli.py
+  s_cc40409b0fa6e7::t_d67c46ee13f930 118
+tests/test_finish_work.py
+  s_cc40409b0fa6e7::t_e877b142ab4071 460
+tests/test_interface.py
+  s_cc40409b0fa6e7::t_628aef8555b02c 238,245-249
+tests/test_shared_memory.py
+  s_cc40409b0fa6e7::t_683001b09d5c20 1-280
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "9418035aee2e23576bb555d3bdd46366bc0906e1",
+  "prompts": {},
+  "sessions": {
+    "s_cc40409b0fa6e7": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "672c1a94-5895-4cfc-9d61-40e03d0aa4b5",
+        "model": "unknown"
+      },
+      "human_author": "smukhyala <smukhyala@gmail.com>"
+    }
+  }
+}
