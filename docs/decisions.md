@@ -255,6 +255,10 @@ Claude made these without asking Sanjay, on 21 and 22 December 2026. Each line s
 - **I50** Retep checks only the form of a model's name, and hands it to the agent as one value. It stays with the job, but not when another agent takes over.
   - Why: The vendors change their models too often for a list here.
   - If wrong: a name that does not exist makes the job fail with what the agent says.
+- **I51** The opening screen reads the database itself. It shows what to do first and the to-do list, and only counts the rest, which `status` shows.
+  - Why: It opens at once, also while the daemon is busy or starting, and fits a window of 24 lines. What is wrong with the daemon is told above the prompt.
+  - It chooses by the rules of `today`, but without pull requests, which are not stored (I18). `do` goes by whichever list was shown last.
+  - If wrong: the facts can be old, so their age stands at the top. `today` asks the accounts.
 
 ## Used-up plans
 

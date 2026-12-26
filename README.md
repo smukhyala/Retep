@@ -32,7 +32,7 @@ There is no service to start. The first command that needs the daemon starts it 
 
 ## The interface
 
-`retep` alone opens the interface: an overview, then a prompt that stays open.
+`retep` alone opens the interface: up to three things to do first and the rest of your to-do list, then a prompt that stays open. It shows what Retep has stored, so it opens at once, also when the background service is busy or not running. The top line says how old that is.
 
 - Type `/` to see the commands. Tab completes projects, jobs and options. The slash may be left out.
 - A task needs no quotation marks: `/run engine Fix the parser, it's slow --profile read`. Options count only before and after it. If the task itself ends in one, put it in quotation marks.
@@ -60,7 +60,7 @@ Every command works in the shell, as `retep status`, and in the interface, as `/
 | `work <what you need to do>` | Sort what you say into your to-do list, with dates and categories |
 | `todo`, `todo all` | What is due and new, or everything by category. `todo <number>` shows one, and `todo week` looks back on the week, with projects and jobs. Also `add`, `complete`, `assign date`, `move`, `delete`, `run` and `auto` |
 | `harvest`, `harvest mail <id>` | Find to-dos in notes you copied, or in one mail |
-| `do <number>` | Act on one of the things `today` put first. It opens it, or suggests a job and asks before starting it |
+| `do <number>` | Act on one of the things that `today` or the opening screen put first, whichever you saw last. It opens it, or suggests a job and asks before starting it |
 | `school` | List courses by term, and the documents changed last. Only names and dates are read |
 | `connect granola`, `connect granola off` | Connect Granola for reading, with a personal API key, which needs its Business plan |
 | `notes`, `notes <id>` | List the meeting notes of the last 30 days, or open one. Its text is not stored |
