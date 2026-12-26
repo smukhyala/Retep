@@ -10,7 +10,7 @@ from concurrent.futures import ThreadPoolExecutor
 from rich.console import Console, Group
 from rich.text import Text
 
-from retep import canvascommands, client, commands, docommand, github, todocommands
+from retep import canvascommands, client, commands, docommand, github, googlecommands, todocommands
 from retep.render import (
     DAY, add_section, ago, clean, due_rows, event_rows, first_line, grid, mail_rows, primary,
     state_name,
@@ -31,7 +31,7 @@ def read() -> tuple[dict, dict]:
     jobs = daemon.get("/jobs")["jobs"]
     asked = {
         "projects": lambda: commands.fresh_status(client.Client()),
-        "google": lambda: client.Client().post("/google/refresh", timeout=GOOGLE_TIMEOUT),
+        "google": lambda: googlecommands.fresh_google(GOOGLE_TIMEOUT),
         "canvas": canvascommands.fresh_assignments,
         "github": github.my_pulls,
         "todos": lambda: client.Client().get("/todos")["items"],

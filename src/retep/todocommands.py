@@ -137,10 +137,10 @@ def run_harvest(args: list[str], as_json: bool) -> int:
         if not args[1].isalnum():
             raise jobcommands._usage(HARVEST_USAGE)
         if args[0] == "mail":
-            found = daemon.get("/google/mail/" + args[1])
+            found = daemon.get("/google/mail/" + args[1], timeout=client.OPEN_TIMEOUT)
             about = f"{found['subject']} · {found['from']}"
         else:
-            found = daemon.get("/granola/note/" + args[1])
+            found = daemon.get("/granola/note/" + args[1], timeout=client.OPEN_TIMEOUT)
             about = found["title"]
         text = found["text"]
     elif args:

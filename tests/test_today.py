@@ -79,7 +79,11 @@ def test_today_puts_what_presses_most_first():
 def test_today_shows_the_rest_when_a_source_fails(monkeypatch, capsys):
     class Daemon:
         def get(self, path):
-            return {"jobs": {"jobs": []}, "todos": {"items": []}, "status": {"active": [], "refreshed_at": None}}[path.strip("/")]
+            answers = {
+                "jobs": {"jobs": []}, "todos": {"items": []}, "status": {"active": [], "refreshed_at": None},
+                "google": {"accounts": []},
+            }
+            return answers[path.strip("/")]
 
         def post(self, path, body=None, timeout=0):
             raise client.NoAnswer("It did not answer.")
@@ -205,6 +209,10 @@ def test_school_folder_is_chosen_and_forgotten(store, tmp_path):
     answer = server.post("/school", json={"path": str(tmp_path / "school")}).json()
     assert answer["courses"][0]["course"] == "CS1" and settings.load().school is not None
     assert "CS1" in show(connectcommands.render_school(answer, time.time()))
+    (tmp_path / "school").rename(tmp_path / "moved")
+    moved = server.get("/school").json()
+    assert "Errno" not in moved["error"] and "retep connect school <folder>" in moved["error"]
+    assert moved["courses"] == answer["courses"]
     assert server.post("/school", json={"path": None}).json() == {"folder": None, "error": None, "courses": [], "files": []}
     assert settings.load().school is None
 

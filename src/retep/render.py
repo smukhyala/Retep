@@ -201,10 +201,9 @@ def event_rows(events: list[dict], now: float, with_day: bool) -> list[tuple[str
         if event["all_day"]:
             when = "all day"
         elif event["start"] <= now:
-            when = f"now, until {time.strftime('%H:%M', time.localtime(event['end']))}"
+            when = f"now, until {_end(event, now)}"
         else:
-            end = time.strftime("%H:%M", time.localtime(event["end"]))
-            when = f"{time.strftime('%H:%M', start)}–{end}"
+            when = f"{time.strftime('%H:%M', start)}–{_end(event, event['start'])}"
         if with_day and event["start"] > now and start.tm_yday != today:
             when = f"{time.strftime('%a', start)} {when}"
         details = first_line(event["title"], 80)
@@ -212,6 +211,23 @@ def event_rows(events: list[dict], now: float, with_day: bool) -> list[tuple[str
             details += " · " + first_line(event["place"])
         rows.append((when, details) if with_day else (clean(event.get("ref", "")), when, details))
     return rows
+
+
+def _end(event: dict, since: float) -> str:
+    """Return when an event ends, with the day if that is a day or more after since."""
+    end = time.localtime(event["end"])
+    clock = time.strftime("%H:%M", end)
+    if event["end"] - since < DAY:
+        return clock
+    if event["end"] - since < 6 * DAY:
+        return f"{time.strftime('%a', end)} {clock}"
+    return f"{_date(event['end'], since)} {clock}"
+
+
+def _sender(written: str) -> str:
+    """Return who wrote, from a From header. Not every one keeps to the rules."""
+    name, address = parseaddr(written)
+    return clean(name or address or written.partition("<")[0].strip(' "') or written or "unknown")
 
 
 def mail_rows(
@@ -227,11 +243,10 @@ def mail_rows(
 
     rows = []
     for mail in sorted(mails, key=when, reverse=True):
-        name, address = parseaddr(mail["from"])
         row = [clean(mail.get("ref", ""))]
         if with_account:
             row.append(clean(mail["account"]))
-        row.append(clean(name or address or "unknown")[:30])
+        row.append(_sender(mail["from"])[:30])
         row.append(f"{first_line(mail['subject'], 80)} · {age(mail['at'], now)}")
         rows.append(tuple(row))
     return rows
