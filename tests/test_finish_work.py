@@ -645,7 +645,7 @@ def test_course_files_are_found_by_the_name_canvas_uses():
 
 def test_a_handoff_leaves_out_what_is_in_secret_folders_and_login_files(tmp_path):
     repo = make_repo(tmp_path / "app")
-    names = ["secrets/prod.txt", "deep/Credentials/a/b.json", ".netrc", "deep/.npmrc", "id_rsa", "deep/.env.local", "plain.txt"]
+    names = ["secrets/prod.txt", "deep/Credentials/a/b.json", ".netrc", "deep/.npmrc", "id_rsa", "deep/.env.local", ".envrc", "deep/.env-prod", "plain.txt"]
     for text in ("old", "changed"):
         for name in names:
             (repo / name).parent.mkdir(parents=True, exist_ok=True)

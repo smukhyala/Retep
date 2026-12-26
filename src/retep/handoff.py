@@ -174,7 +174,7 @@ def changes_in(folder: Path) -> str:
         # Files whose names look secret are listed above, but their content stays here.
         # The same goes for all that is in a folder with such a name.
         hidden = []
-        for pattern in [*SECRET_NAMES, *LOGIN_FILES]:
+        for pattern in [*SECRET_NAMES, *LOGIN_FILES, ".env*"]:
             hidden.append(f":(exclude,icase,glob)**/{pattern}")
             hidden.append(f":(exclude,icase,glob)**/{pattern}/**")
         diff = gitio.run_git(
