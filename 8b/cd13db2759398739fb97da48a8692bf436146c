@@ -1,0 +1,31 @@
+src/retep/harvester.py
+  s_cc40409b0fa6e7::t_45f277a0b9e888 89-92,108-113,129-130
+src/retep/schema.py
+  s_cc40409b0fa6e7::t_7022d9f0d06616 171-177
+src/retep/todocommands.py
+  s_cc40409b0fa6e7::t_ee4f0b96227afd 203-205
+src/retep/todoroutes.py
+  s_cc40409b0fa6e7::t_88971fa7e4dabd 15-17,33,82-83,85-89
+src/retep/todostore.py
+  s_cc40409b0fa6e7::t_289c17db9ebe2f 18,20-21,101-102,107-108
+tests/test_schema.py
+  s_cc40409b0fa6e7::t_bebb6c7d2ce8b5 13,107-124
+tests/test_todo.py
+  s_cc40409b0fa6e7::t_698dd6b2b63e10 169-189
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "8bcd13db2759398739fb97da48a8692bf436146c",
+  "prompts": {},
+  "sessions": {
+    "s_cc40409b0fa6e7": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "672c1a94-5895-4cfc-9d61-40e03d0aa4b5",
+        "model": "unknown"
+      },
+      "human_author": "smukhyala <smukhyala@gmail.com>"
+    }
+  }
+}
