@@ -4,6 +4,7 @@ Tests run code that an agent wrote, outside its sandbox, so they run only after 
 so. The same goes for sending the branch to GitHub and for removing the work.
 """
 
+import json
 import subprocess
 import sys
 import time
@@ -12,13 +13,14 @@ from pathlib import Path
 from rich.console import Console, Group
 from rich.text import Text
 
-from retep import client, github, jobcommands
+from retep import client, github, gitio, jobcommands, jobrender
 from retep.agents.base import base_environment
 from retep.redact import is_secret_name, redact
 from retep.render import add_section, ago, clean, first_line, grid, state_name
 
-USAGE = "review <id> [--diff] [--json]"
+USAGE = "review [<id> [--diff]] [--json]"
 MAX_FILES = 30
+MAX_UNSAVED = 5
 GIT_SECONDS = 120
 DISCARD_TIMEOUT = 300
 ENDED = ("succeeded", "failed", "needs_approval", "interrupted", "cancelled")
@@ -46,9 +48,11 @@ def file_changes(diff: str) -> list[tuple[str, int, int]]:
         if line.startswith("diff --git "):
             if name is not None:
                 found.append((name, added, removed))
-            name = line.rpartition(" b/")[2]
+            name = _name_in(line.removeprefix("diff --git "))
             added = removed = 0
             in_hunk = False
+        elif not in_hunk and line.startswith("rename to "):
+            name = _unquoted(line.removeprefix("rename to "))
         elif line.startswith("@@"):
             in_hunk = True
         elif in_hunk and line.startswith("+"):
@@ -58,6 +62,24 @@ def file_changes(diff: str) -> list[tuple[str, int, int]]:
     if name is not None:
         found.append((name, added, removed))
     return found
+
+
+def _name_in(names: str) -> str:
+    """Return the file in the "a/<name> b/<name>" of a diff. A name may itself hold " b/"."""
+    if names.endswith('"'):
+        return _unquoted('"' + names.rpartition(' "b/')[2])
+    middle = len(names) // 2
+    if names[2:middle] == names[middle + 3 :]:
+        return names[2:middle]
+    return names.rpartition(" b/")[2]
+
+
+def _unquoted(name: str) -> str:
+    """Undo git's quoting of a name with accents, quotation marks or control characters."""
+    if not (name.startswith('"') and name.endswith('"')):
+        return name
+    plain = name[1:-1].encode("utf-8").decode("unicode_escape")
+    return plain.encode("latin-1", "replace").decode("utf-8", "replace")
 
 
 def warnings(job: dict, diff: str) -> list[str]:
@@ -84,11 +106,13 @@ def propose_tests(folder: Path) -> str | None:
         if (folder / name).is_file():
             return command
     try:
-        if '"test"' in (folder / "package.json").read_text(encoding="utf-8", errors="replace"):
-            return "npm test"
-    except OSError:
-        pass
-    return None
+        script = json.loads((folder / "package.json").read_text(encoding="utf-8"))["scripts"]["test"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    # What "npm init" writes only says that there are no tests.
+    if "no test specified" in str(script):
+        return None
+    return "npm test"
 
 
 def render_review(job: dict, diff: str, now: float) -> Group:
@@ -106,11 +130,16 @@ def render_review(job: dict, diff: str, now: float) -> Group:
         add_section(parts, f"WHAT {clean(job['agent']).upper()} SAYS", Text("\n".join(lines)))
     if job["error"]:
         parts.append(Text("\n" + clean(job["error"]), style="yellow"))
+    if job["state"] == "needs_approval" and report is not None:
+        wanted = clean(report["requested_profile"] or "something only you can do")
+        parts.append(Text(f"\nAsks for: {wanted}\n  {clean(report['reason'] or 'no reason given')}", style="yellow"))
     changes = file_changes(diff)
     if changes:
         rows = []
         for name, added, removed in changes[:MAX_FILES]:
-            rows.append((f"+{added} -{removed}", clean(name)))
+            # A file that is not text, was only renamed, or got other permissions has no lines.
+            count = f"+{added} -{removed}" if added or removed else "changed"
+            rows.append((count, clean(name)))
         add_section(parts, f"CHANGED FILES ({len(changes)})", grid(rows))
         if len(changes) > MAX_FILES:
             parts.append(Text(f"  and {len(changes) - MAX_FILES} more", style="dim"))
@@ -126,10 +155,18 @@ def render_review(job: dict, diff: str, now: float) -> Group:
 def print_diff(diff: str) -> None:
     """Print a diff in color, with nothing in it that could steer the terminal."""
     console = Console()
+    in_binary = False
     for line in diff.rstrip("\n").split("\n"):
         style = ""
         if line.startswith("diff --git "):
+            in_binary = False
             style = "bold"
+        elif in_binary:
+            continue
+        elif line == "GIT binary patch":
+            # What follows is the file in a code that nobody can read.
+            in_binary = True
+            line = "(not text, so its content is not shown)"
         elif line.startswith("@@"):
             style = "cyan"
         elif line.startswith("+"):
@@ -142,9 +179,11 @@ def print_diff(diff: str) -> None:
 def run_review(args: list[str], as_json: bool) -> int:
     """review <id>: show a job's work, then do what the person chooses."""
     words, options = jobcommands._parse(args, [], ["--diff"], USAGE)
-    if len(words) != 1:
+    if len(words) > 1 or (options and not words):
         raise jobcommands._usage(USAGE)
     daemon = client.Client()
+    if not words:
+        return _waiting(daemon, as_json)
     job = daemon.get(jobcommands._job_path(words[0]))["job"]
     path = jobcommands._job_path(job["id"])
     if job["state"] not in ENDED:
@@ -160,6 +199,22 @@ def run_review(args: list[str], as_json: bool) -> int:
     if not jobcommands._has_terminal():
         return 0
     return _choose(daemon, path, job, diff)
+
+
+def _waiting(daemon: client.Client, as_json: bool) -> int:
+    """List the jobs that ended with changes nobody has sent on or discarded."""
+    jobs = []
+    for job in daemon.get("/jobs")["jobs"]:
+        if job["state"] in ENDED and job["branch"] and job["changed_files"] and not job["pull_request"]:
+            jobs.append(job)
+    if as_json:
+        jobcommands._print_json({"jobs": jobs})
+    elif jobs:
+        Console().print(jobrender.render_jobs(jobs, time.time()))
+        print("\nLook at one: retep review <id>")
+    else:
+        print("No job has changes that wait for a review. All jobs: retep jobs")
+    return 0
 
 
 def _choose(daemon: client.Client, path: str, job: dict, diff: str) -> int:
@@ -255,8 +310,13 @@ def _pull(daemon: client.Client, path: str, job: dict, diff: str, tested: str | 
         if project["id"] == job["project_id"]:
             folder = project["path"]
             repository = github.repository_of(project["remote"])
+    if folder is None or not Path(folder).is_dir():
+        raise ReviewError("The project's folder is gone. If it moved: retep projects relink <name> <new path>")
     if repository is None:
-        raise ReviewError("This project is not on GitHub.")
+        raise ReviewError(
+            "This project is not on GitHub, so there is nowhere to send it. To take the work over"
+            f" yourself, in the project's folder: git merge {job['branch']}"
+        )
     name = "/".join(repository)
     # What the branch is sent to must be what the person is told.
     if github.repository_of(_run(["git", "remote", "get-url", "origin"], folder)) != repository:
@@ -267,6 +327,9 @@ def _pull(daemon: client.Client, path: str, job: dict, diff: str, tested: str | 
     wanted = (job["base_ref"] or "").removeprefix("origin/")
     if wanted and _run(["git", "ls-remote", "--heads", "origin", "refs/heads/" + wanted], folder):
         base = wanted
+    if not base:
+        # The first branch that arrives there would become its main one.
+        raise ReviewError(f"{name} has no branch on GitHub yet. Push your own first.")
     ref = "refs/heads/" + job["branch"]
     own = int(_run(["git", "rev-list", "--count", job["base_commit"], "--not", "--remotes=origin"], folder))
     print(f"\nTo:     {clean(name)}, which is {clean(visibility.lower())}")
@@ -275,7 +338,28 @@ def _pull(daemon: client.Client, path: str, job: dict, diff: str, tested: str | 
         print(f"Look closely: {own} of your own commits, not on GitHub yet, go along.")
     for warning in warnings(job, diff):
         print("Look closely: " + warning)
-    existing = job.get("pull_request")
+    unsaved = _unsaved(job)
+    if unsaved is None:
+        print("Look closely: the job's copy cannot be read, so changes made there later would be missed.")
+    elif unsaved:
+        shown = ", ".join(unsaved[:MAX_UNSAVED])
+        if len(unsaved) > MAX_UNSAVED:
+            shown += f" and {len(unsaved) - MAX_UNSAVED} more"
+        print(f"Look closely: changed after the agent ended, and not sent: {shown}")
+        print(f"To send that too, commit it first in {clean(job['worktree'])}")
+    # GitHub is asked, because a pull request may have been merged, or made without Retep.
+    existing = _run([_gh(), "pr", "list", "--repo", name, "--head", job["branch"], "--state", "open",
+                     "--json", "url", "--jq", ".[0].url // \"\""], folder)
+    if existing:
+        sent = _run(["git", "ls-remote", "--heads", "origin", ref], folder).split()
+        if sent[:1] == [_run(["git", "rev-parse", "--verify", ref], folder)]:
+            print("The pull request has all of this already: " + clean(existing))
+            return _note_pull(daemon, path, job, existing)
+    elif job.get("pull_request"):
+        print("The earlier pull request is no longer open, so this makes a new one.")
+    title = first_line(redact(job["prompt"]), 70)
+    if not existing:
+        print(f"Title:  {title}")
     question = "Send the latest changes?" if existing else "Send it and open the pull request?"
     if not jobcommands._commands()._ask_yes(question, sys.stdout):
         print("Nothing was sent.")
@@ -283,9 +367,8 @@ def _pull(daemon: client.Client, path: str, job: dict, diff: str, tested: str | 
     _run(["git", "push", "origin", f"{ref}:{ref}"], folder)
     if existing:
         print("Sent. " + clean(existing))
-        return job
-    title = first_line(job["prompt"], 70)
-    body = job["report"]["summary"] if job["report"] is not None else job["prompt"]
+        return _note_pull(daemon, path, job, existing)
+    body = job["report"]["summary"] if job["report"] is not None else job["prompt"].removesuffix(jobcommands.AWAY)
     body = f"{redact(body)}\n\nTests: {tested or 'not run by Retep.'}\n\nMade by {job['agent']} through Retep, job {job['id']}.\n"
     command = [_gh(), "pr", "create", "--repo", name, "--head", job["branch"], "--base", base]
     try:
@@ -293,7 +376,35 @@ def _pull(daemon: client.Client, path: str, job: dict, diff: str, tested: str | 
     except ReviewError as error:
         raise ReviewError(f"The branch is on GitHub, but there is no pull request: {error}") from error
     print("Opened: " + clean(url))
+    return _note_pull(daemon, path, job, url)
+
+
+def _note_pull(daemon: client.Client, path: str, job: dict, url: str) -> dict:
+    """Keep the pull request's address with the job, unless it is there already."""
+    if job.get("pull_request") == url:
+        return job
     return daemon.post(path + "/pull", {"url": url})["job"]
+
+
+def _unsaved(job: dict) -> list[str] | None:
+    """Return the files in the job's copy that were changed after its work was committed.
+
+    None means that git cannot say, as after the project was moved.
+    """
+    if not Path(job["worktree"]).is_dir():
+        return []
+    args = ["status", "--porcelain", "-z", "--untracked-files=all", "--no-renames", "--ignore-submodules=dirty"]
+    try:
+        # By the job's own git data, because the agent may have changed what .git names.
+        listing = gitio.run_git_write(Path(job["git_dir"]), Path(job["worktree"]), args)
+    except gitio.GitError:
+        return None
+    names = []
+    for entry in listing.split("\0"):
+        # A name that ends with "/" is a repository inside the copy, which never goes along.
+        if entry and not entry.endswith("/"):
+            names.append(clean(entry[3:]))
+    return names
 
 
 def _discard(daemon: client.Client, path: str, job: dict) -> bool:

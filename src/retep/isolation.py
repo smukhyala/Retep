@@ -117,6 +117,22 @@ def remove(workspace: Workspace, main: Path) -> None:
         raise IsolationError(f"The work could not be removed: {error}") from error
 
 
+def repair(workspace: Workspace, project: Project) -> dict:
+    """Connect a worktree with its repository again after that moved. Return the new places."""
+    try:
+        common_dir = _common_dir(project)
+        git_dir = common_dir / "worktrees" / workspace.git_dir.name
+        # This file names the worktree, and only a copy of the job's own repository has it.
+        named = Path((git_dir / "gitdir").read_text(encoding="utf-8").strip())
+        if paths.true_path(named.parent) != paths.true_path(workspace.path):
+            raise IsolationError(f"{project.name} does not have the work of this job.")
+        if workspace.path.is_dir():
+            run_git_write(common_dir, project.path, ["worktree", "repair", str(workspace.path)])
+    except (GitError, OSError) as error:
+        raise IsolationError(f"The job's copy could not be found again in {project.name}: {error}") from error
+    return {"common_dir": common_dir, "git_dir": git_dir}
+
+
 def tracked_files(workspace: Workspace) -> list[str]:
     """Return the names of the files that came with the copy."""
     names = []

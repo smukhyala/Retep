@@ -85,7 +85,7 @@ Every command works in the shell, as `retep status`, and in the interface, as `/
 | `projects disallow <name>` | Refuse new jobs there |
 | `run <project> <task>` | Start a job. Options: `--profile read`, `edit` (the default) or `edit+network`, `--from REF`, `--agent codex` (the default) or `claude`, `--follow`. With `--follow` it exits with 1 unless the job succeeds |
 | `jobs`, `jobs <id>` | List jobs, newest first, or show one with its report, branch, changed files and next step |
-| `review <id>` | Show what a job changed, then run the tests, open a pull request, ask for a fix or discard the work. Each asks first. `--diff` prints the changes at once |
+| `review`, `review <id>` | List the jobs whose changes wait for you, or show what one changed, then run the tests, open a pull request, ask for a fix or discard the work. Each asks first. `--diff` prints the changes at once |
 | `handoff <project or id>` | Go on with a Claude session in Codex, or the other way, in the same folder. `--show` prints what the other agent would be told, `--to` chooses it |
 | `remember <project> <note>`, `remember` | Keep a note that every new agent job there gets, or list the notes. `--everywhere` is for all projects |
 | `forget <number>` | Remove a note |

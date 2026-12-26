@@ -196,6 +196,7 @@ class Runner:
                 raise JobError(f"Job {job_id} has no work of its own to discard.")
             for attempt in self._jobs.attempts(job_id):
                 _end_earlier(job, attempt)
+            job = self._after_move(job)
             jobwork.discard(job, self._project_of(job).path)
             # A cancelled job cannot be resumed, which would find its work gone.
             self._jobs.move(
@@ -331,6 +332,13 @@ class Runner:
                 return project
         raise JobError(f"Retep no longer knows the project {job.project_name}.")
 
+    def _after_move(self, job: Job) -> Job:
+        """Return the job, with its git data found again if the project was moved."""
+        changes = jobwork.after_move(job, self._project_of(job))
+        if not changes:
+            return job
+        return self._jobs.update_job(job.id, **changes)
+
     def _check_allowed(self, project: Project, profile: str) -> None:
         """Raise JobError unless agents may work in this project with this profile."""
         if project.missing or project.hidden:
@@ -356,6 +364,7 @@ class Runner:
         """Queue another attempt, keeping what it is to use on the job itself."""
         self._check_allowed(self._project_of(job), profile or job.profile)
         agent = _usable_agent(agent_name or job.agent)
+        job = self._after_move(job)
         _check_worktree(job)
         note = None
         attempts = self._jobs.attempts(job.id)

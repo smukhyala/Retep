@@ -18,8 +18,9 @@ from pydantic import BaseModel
 
 from retep import liveconfig, memory
 from retep.config import Config
-from retep.jobroutes import _answer, _job, _project
+from retep.jobroutes import _answer, _job
 from retep.jobstore import JobStore
+from retep.models import Project
 from retep.notifier import Notifier
 from retep.runner import Runner
 from retep.store import Store
@@ -88,6 +89,22 @@ def add_work_routes(app: FastAPI, runner: Runner, jobs: JobStore, store: Store) 
     @app.post("/memories/forget")
     def forget(body: ForgetRequest):
         return _answer(lambda: {"memory": named(jobs.forget(body.id))})
+
+
+def _project(store: Store, name: str) -> Project:
+    """Return the project a note is about. Letter case does not matter."""
+    found = []
+    for project in store.projects():
+        if project.name == name:
+            return project
+        if project.name.casefold() == name.casefold():
+            found.append(project)
+    if len(found) == 1:
+        return found[0]
+    raise ValueError(
+        f"There is no project named {name}. See: retep projects."
+        " A note for every project: retep remember --everywhere <note>"
+    )
 
 
 def add_notify_routes(app: FastAPI, notifier: Notifier, config: Config) -> None:
