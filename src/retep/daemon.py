@@ -51,6 +51,7 @@ from retep.canvasroutes import add_canvas_routes
 from retep.channel.folder import FolderChannel
 from retep.collectors.google import confirmation
 from retep.config import Config
+from retep.evening import Evening
 from retep.explain import ask_input, explain_input
 from retep.connectroutes import add_connect_routes
 from retep.googleroutes import add_google_routes
@@ -58,12 +59,14 @@ from retep.harvester import Harvester
 from retep.inbox import Inbox
 from retep.jobroutes import add_routes
 from retep.jobstore import JobStore
+from retep.landing import Landing
 from retep.models import CollectorError, Fact
 from retep.notifier import Notifier
 from retep.phoneroutes import add_phone_routes
 from retep.reasoner import base as reasoners
 from retep.redact import redact
 from retep.refresher import Refresher, refresh_loop
+from retep.render import due_items
 from retep.runner import Runner
 from retep.store import Store
 from retep.todoroutes import add_todo_routes
@@ -144,17 +147,7 @@ def create_app(
         now = time.time()
         view = status.build_status(store, config, now, refresher.running(), jobs)
         if harvester is not None:
-            harvester.follow_canvas(now)
-            view.todos = harvester.todos.items()
-            off_list = harvester.todos.off_list()
-            mails = []
-            for fact in store.facts():
-                if fact.kind == "google.course_mail":
-                    mails.append(fact.value)
-            for assignment in view.assignments:
-                sent = confirmation(assignment["name"], mails) if assignment["elsewhere"] else None
-                assignment["submitted_at"] = None if sent is None else sent["at"]
-                assignment["off_list"] = assignment.get("url") in off_list
+            _add_todos(view, store, harvester, now)
         if inbox is not None:
             problem = inbox.state()["error"]
             if problem is not None:
@@ -299,6 +292,28 @@ def create_app(
     return app
 
 
+def _add_todos(view: status.StatusView, store: Store, harvester: Harvester, now: float) -> None:
+    """Add the to-dos to the view, and what they and course mail say about its assignments."""
+    harvester.follow_canvas(now)
+    view.todos = harvester.todos.items()
+    off_list = harvester.todos.off_list()
+    mails = []
+    for fact in store.facts():
+        if fact.kind == "google.course_mail":
+            mails.append(fact.value)
+    for assignment in view.assignments:
+        sent = confirmation(assignment["name"], mails) if assignment["elsewhere"] else None
+        assignment["submitted_at"] = None if sent is None else sent["at"]
+        assignment["off_list"] = assignment.get("url") in off_list
+
+
+def _due(store: Store, config: Config, harvester: Harvester, now: float) -> list[dict]:
+    """Return what is due, as status shows it."""
+    view = status.build_status(store, config, now, False)
+    _add_todos(view, store, harvester, now)
+    return due_items(view.todos, view.assignments, now)
+
+
 def serve() -> None:
     """Run the daemon on the private socket until it is stopped."""
     config = settings.load()
@@ -352,7 +367,10 @@ def _serve_with_phone(
     awake = KeepAwake(jobs, config, is_on_power, start_caffeinate)
     todos = TodoStore(paths.db_path())
     harvester = Harvester(todos, store, config, runner, jobs, REASONER)
+    notifier.evening = Evening(lambda now: _due(store, config, harvester, now))
+    landing = Landing(jobs, store)
     try:
+        landing.start()
         inbox.start()
         awake.start()
         harvester.start()
@@ -364,6 +382,9 @@ def _serve_with_phone(
             awake.close()
         finally:
             try:
+                landing.close()
+                # The store it asks is closed next.
+                notifier.close()
                 harvester.close()
                 todos.close()
             finally:

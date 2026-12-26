@@ -113,6 +113,21 @@ def pull_details(repository: str, number: int) -> dict:
         raise _not_understood(done) from None
 
 
+def is_merged(url: str) -> bool:
+    """Say whether the pull request at an address was merged."""
+    command = [find_gh(), "pr", "view", url, "--json", "state"]
+    try:
+        done = subprocess.run(
+            command, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=SECONDS, check=False
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        raise GitHubError("GitHub did not answer.") from None
+    try:
+        return json.loads(done.stdout)["state"] == "MERGED"
+    except (KeyError, TypeError, ValueError):
+        raise _not_understood(done) from None
+
+
 def _gh(arguments: list[str]) -> subprocess.CompletedProcess:
     command = [find_gh(), "api", "graphql", *arguments]
     try:

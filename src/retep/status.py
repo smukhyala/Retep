@@ -174,7 +174,7 @@ def _to_review(job_store: JobStore | None, now: float) -> list[Job]:
         return []
     found = []
     for job in job_store.jobs_in(["succeeded"]):
-        waits = job.changed_files and job.branch and not job.pull_request
+        waits = job.changed_files and job.branch and not job.pull_request and not job.has_landed()
         if waits and (job.finished_at or 0) > now - REVIEW_DAYS * SECONDS_PER_DAY:
             found.append(job)
     found.sort(key=attrgetter("finished_at"), reverse=True)

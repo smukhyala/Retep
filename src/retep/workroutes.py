@@ -6,15 +6,16 @@
                               without a project, all of them; with one, also those for every project
     POST /memories            body {"project": str | null, "text"}; {"memory": as above}
     POST /memories/forget     body {"id": int}; {"memory": what it was}
-    GET  /notify              {"on": bool, "error": str | null}
-    POST /notify              body {"on": bool}; the same
+    GET  /notify              {"on": bool, "evening": int, "error": str | null}; evening is the
+                              hour of the reminder of what is due, or 0
+    POST /notify              body {"on": bool} or {"evening": int}; the same
     POST /notify/test         shows one notification; the same
 """
 
 import time
 
 from fastapi import FastAPI
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from retep import liveconfig, memory
 from retep.config import Config
@@ -41,7 +42,8 @@ class ForgetRequest(BaseModel):
 
 
 class NotifyRequest(BaseModel):
-    on: bool
+    on: bool | None = None
+    evening: int | None = Field(default=None, ge=0, le=23)
 
 
 def add_work_routes(app: FastAPI, runner: Runner, jobs: JobStore, store: Store) -> None:
@@ -107,7 +109,7 @@ def add_notify_routes(app: FastAPI, notifier: Notifier, config: Config) -> None:
     """Add the routes that turn notifications on and off."""
 
     def state() -> dict:
-        return {"on": config.notify, "error": notifier.error}
+        return {"on": config.notify, "evening": config.evening, "error": notifier.error}
 
     @app.get("/notify")
     def get_notify() -> dict:
@@ -116,7 +118,13 @@ def add_notify_routes(app: FastAPI, notifier: Notifier, config: Config) -> None:
     @app.post("/notify")
     def switch(body: NotifyRequest):
         def work() -> dict:
-            liveconfig.change(config, lambda latest: setattr(latest, "notify", body.on))
+            def apply(latest: Config) -> None:
+                if body.on is not None:
+                    latest.notify = body.on
+                if body.evening is not None:
+                    latest.evening = body.evening
+
+            liveconfig.change(config, apply)
             return state()
 
         return _answer(work)

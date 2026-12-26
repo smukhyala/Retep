@@ -23,9 +23,9 @@ HIDDEN = 2
 class Store:
     """All stored state, behind one connection and one lock. Safe to share between threads."""
 
-    def __init__(self, path: Path):
+    def __init__(self, path: Path, read_only: bool = False):
         self._lock = threading.RLock()
-        self._connection = schema.connect(path)
+        self._connection = schema.connect_to_read(path) if read_only else schema.connect(path)
 
     def close(self) -> None:
         """Close the database."""

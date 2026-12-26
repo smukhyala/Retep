@@ -12,6 +12,7 @@ from collections.abc import Callable
 
 from retep import agentsview, usage
 from retep.config import Config
+from retep.evening import Evening
 from retep.jobstore import JobStore
 from retep.models import Job
 from retep.render import clean, first_line
@@ -51,6 +52,7 @@ class Notifier:
         show: Callable[[str, str], None] = send,
         sessions: Callable[[], list[dict] | None] = agentsview.claude_sessions,
         plans: Callable[[], list[usage.Plan]] = usage.read_plans,
+        evening: Evening | None = None,
     ):
         """Take note of how the jobs are now. Make it before the runner settles what it missed."""
         self._jobs = jobs
@@ -58,6 +60,7 @@ class Notifier:
         self._show = show
         self._sessions = sessions
         self._plans = plans
+        self.evening = evening  # may also be given later, as what is due comes from elsewhere
         self._known_jobs = self._job_states()
         self._was_on = config.notify
         self._known_sessions: set[str] | None = None
@@ -112,6 +115,10 @@ class Notifier:
         if now >= self._next_plans:
             self._next_plans = now + PLANS_SECONDS
             self._look_at_plans()
+        if self.evening is not None:
+            said = self.evening.look(now, self._config.evening)
+            if said is not None:
+                self.tell(*said)
 
     def _loop(self) -> None:
         while not self._closing.wait(LOOK_SECONDS):

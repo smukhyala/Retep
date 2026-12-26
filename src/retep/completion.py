@@ -33,7 +33,9 @@ SUBCOMMANDS = {
     "daemon": ["start", "stop", "restart", "run", "install", "uninstall"],
     "inbox": ["on", "off"],
     "awake": ["on", "off"],
-    "notify": ["on", "off", "test"],
+    "notify": ["on", "off", "test", "evening"],
+    "context": ["setup"],
+    "sessions": ["find"],
     "do": ["1", "2", "3"],
     "todo": ["all", "add", "complete", "assign", "delete", "move", "run", "done", "week", "read", "reopen", "auto", "block", "unblock"],
     "harvest": ["mail", "note"],
@@ -46,6 +48,8 @@ THEN = {
     ("connect", "google"): ["add", "off"],
     ("connect", "granola"): ["off"],
     ("status", "projects"): ["all"],
+    ("notify", "evening"): ["19", "21", "off"],
+    ("context", "setup"): ["off"],
     ("todo", "assign"): ["date"],
     ("todo", "auto"): ["mail", "granola", "jobs"],
     ("todo", "auto", "mail"): ["on", "off"],
@@ -72,6 +76,7 @@ OPTIONS = {
     "connect": {"--mail-only": []},
     "calendar": {"--refresh": []},
     "mail": {"--all": [], "--refresh": []},
+    "sessions": {"--days": ["90", "365"]},
     "logs": {"--follow": [], "--raw": []},
     "resume": {"--agent": ["codex", "claude"]},
     "projects": {"--setup": None, "--no-setup": []},
@@ -110,7 +115,7 @@ class RetepCompleter(Completer):
             yield from _matching(typed, values)
         elif not before:
             yield from _matching(typed, SUBCOMMANDS.get(command, []))
-            if command in ("run", "github", "handoff", "remember"):
+            if command in ("run", "github", "handoff", "remember", "context", "sessions"):
                 yield from self._projects(typed)
             if command in jobcommands.STATES_FOR:
                 yield from self._jobs(typed, jobcommands.STATES_FOR[command])

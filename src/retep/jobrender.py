@@ -162,6 +162,11 @@ def _text_lines(value: str) -> list[str]:
     return lines
 
 
+def has_landed(job: dict) -> bool:
+    """Say of a job as the daemon gives it what models.Job.has_landed says."""
+    return job.get("landed_at") is not None and job["landed_at"] >= (job["finished_at"] or 0)
+
+
 def _fact_lines(job: dict, now: float) -> list[Text]:
     """Say who runs the job, when, and where its work is."""
     summary = [clean(job["agent"]), clean(job["profile"])]
@@ -177,7 +182,8 @@ def _fact_lines(job: dict, now: float) -> list[Text]:
             start = f"{clean(job['base_ref'])} at {start}"
         lines.append("started from " + start)
     if job["branch"] is not None:
-        lines.append("branch " + clean(job["branch"]))
+        landed = " · its work is merged" if has_landed(job) else ""
+        lines.append("branch " + clean(job["branch"]) + landed)
     if job["worktree"] is not None:
         lines.append("worktree " + clean(job["worktree"]))
     left_out = job["uncommitted"]

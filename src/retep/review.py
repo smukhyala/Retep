@@ -206,7 +206,8 @@ def _waiting(daemon: client.Client, as_json: bool) -> int:
     jobs = []
     for job in daemon.get("/jobs")["jobs"]:
         if job["state"] in ENDED and job["branch"] and job["changed_files"] and not job["pull_request"]:
-            jobs.append(job)
+            if not jobrender.has_landed(job):
+                jobs.append(job)
     if as_json:
         jobcommands._print_json({"jobs": jobs})
     elif jobs:

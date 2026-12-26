@@ -233,8 +233,24 @@ Claude made these without asking Sanjay, on 21 and 22 December 2026. Each line s
 - **I43** Finished jobs with changes are listed as READY TO REVIEW for a week, apart from NEEDS YOU.
   - Why: They wait for a look, but nothing stands still because of them, and the bar counts only what does.
   - If wrong: change `REVIEW_DAYS` in `status.py`.
+- **I44** Sessions that the person opens get their notes by asking `retep context`, which a few lines in the agents' own instruction files tell them to do.
+  - Why: It works with both agents, needs no server, and always gives the latest. The person sees the lines first.
+  - If wrong: `context setup off` takes them out again, to the letter.
+- **I45** `context` reads the database itself, and does not go through the daemon.
+  - Why: The sandbox of a Codex session lets it read files, but not open sockets.
+  - If wrong: a daemon of another version makes it say so, and the agent goes on without.
+- **I46** Work counts as merged if its commit is on a branch that is not Retep's, if every file it changed is the same on the checked out branch or GitHub's main one, or if GitHub says its pull request was merged.
+  - Why: Squashing and rebasing make new commits.
+  - If wrong: merged work that was edited in the same step is still offered for review, for a week.
+- **I47** One reminder an evening, only with notifications on, and none if nothing is due.
+  - Why: Several would soon be ignored. It says "still open", because Retep may not know of work handed in elsewhere.
+  - If wrong: `notify evening off`.
 
 ## Safety
+
+- **S4** `context` never tells of mail, calendar, courses, meeting notes, or to-dos that came from them or from a paste.
+  - Why: What an agent reads goes to its company, and what others worded should not steer it.
+  - If wrong: an agent has to be told such a thing by the person.
 
 - **S1** The daemon hangs up on a program whose sandbox closes Retep's folder to it.
   - Why: Codex's sandbox with network access lets a program open any Unix socket. A job with `edit+network` could otherwise approve itself, read mail, or have a setup command run without a sandbox.

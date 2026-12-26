@@ -9,6 +9,7 @@ import json
 import subprocess
 import sys
 import time
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import quote
@@ -116,21 +117,26 @@ def read_messages(agent: str, file: Path) -> tuple[list[str], list[str]]:
     """Return what the person asked and what the agent said, each in order."""
     if file.stat().st_size > MAX_BYTES:
         raise ValueError("That session is too long to read.")
+    with file.open(encoding="utf-8", errors="replace") as lines:
+        return messages(agent, lines)
+
+
+def messages(agent: str, lines: Iterable[str]) -> tuple[list[str], list[str]]:
+    """Return the same as read_messages, from lines of a session's file."""
     asked = []
     said = []
-    with file.open(encoding="utf-8", errors="replace") as lines:
-        for line in lines:
-            try:
-                role, text = _message(agent, json.loads(line))
-            except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
-                continue
-            text = text.strip()
-            # The programs put their own notes among the person's messages, as <tags>.
-            if not text or (role == "user" and text.startswith(("<", "# AGENTS.md", "Caveat:", "[Request interrupted"))):
-                continue
-            chosen = asked if role == "user" else said
-            if not chosen or chosen[-1] != text:
-                chosen.append(text)
+    for line in lines:
+        try:
+            role, text = _message(agent, json.loads(line))
+        except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
+            continue
+        text = text.strip()
+        # The programs put their own notes among the person's messages, as <tags>.
+        if not text or (role == "user" and text.startswith(("<", "# AGENTS.md", "Caveat:", "[Request interrupted"))):
+            continue
+        chosen = asked if role == "user" else said
+        if not chosen or chosen[-1] != text:
+            chosen.append(text)
     return asked, said
 
 

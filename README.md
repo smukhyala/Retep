@@ -90,6 +90,10 @@ Every command works in the shell, as `retep status`, and in the interface, as `/
 | `handoff <project or id>` | Go on with a Claude session in Codex, or the other way, in the same folder. `--show` prints what the other agent would be told, `--to` chooses it |
 | `remember <project> <note>`, `remember` | Keep a note that every new agent job there gets, or list the notes. `--everywhere` is for all projects |
 | `forget <number>` | Remove a note |
+| `context`, `context <project>` | Print what an agent should know: your notes, recent jobs and to-dos you typed. Nothing from mail, calendar, courses or meetings |
+| `context setup`, `context setup off` | Tell the Claude and Codex sessions you open yourself to ask for it, by a few lines in `~/.claude/CLAUDE.md` and `~/.codex/AGENTS.md`, or remove those. Shows them and asks first |
+| `sessions`, `sessions <project>`, `sessions <id>` | List your earlier Claude and Codex conversations, or show one with the command to go on with it |
+| `sessions find <words>` | Search them, on this Mac only. `--days N` looks further back |
 | `logs <id>` | Show a job's events. `--follow` keeps watching, and Ctrl-C ends only the watching. `--raw` shows all output of the setup command and the agent |
 | `stop <id>` | Stop a job, or drop an interrupted one. Its work is kept |
 | `resume <id> [message]` | Give a job another attempt. `--agent A` hands it to another agent |
@@ -97,6 +101,7 @@ Every command works in the shell, as `retep status`, and in the interface, as `/
 | `inbox` | Say whether jobs are taken from iCloud Drive, from which folder, and any problem |
 | `inbox on [folder]`, `inbox off` | Turn that on, after asking, or off. Files stay |
 | `notify`, `notify on`, `notify off` | Notifications on this Mac when a job ends, an agent needs you or a plan runs low. `notify test` shows one |
+| `notify evening <hour>`, `notify evening off` | With notifications on, one an evening tells what is due by the next night and still open. From 19:00, unless you choose another hour |
 | `awake`, `awake on`, `awake off` | Show or change whether the Mac is kept awake |
 | `doctor` | Check the installation, changing nothing |
 | `daemon` | Say whether the background service runs |

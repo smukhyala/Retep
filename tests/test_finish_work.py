@@ -457,7 +457,7 @@ def test_a_notification_that_fails_is_reported(jobs):
 
 
 def test_notify_is_saved(web, world):
-    assert web.get("/notify").json() == {"on": False, "error": None}
+    assert web.get("/notify").json() == {"on": False, "evening": 19, "error": None}
     assert web.post("/notify", json={"on": True}).json()["on"] and world.config.notify
     assert "notify = true" in (paths.home() / "config.toml").read_text()
 
