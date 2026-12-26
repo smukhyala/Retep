@@ -8,6 +8,7 @@ from retep import attemptfiles, isolation, paths
 from retep.gitio import GitError
 from retep.isolation import IsolationError, Workspace
 from retep.models import Job
+from retep.redact import redact
 
 log = logging.getLogger(__name__)
 
@@ -112,7 +113,8 @@ def _save(job: Job) -> list[str]:
     title = ""
     lines = job.prompt.strip().splitlines()
     if lines:
-        title = lines[0][:60]
+        # A pull request makes it public.
+        title = redact(lines[0])[:60]
     isolation.commit(workspace, f"Retep job {job.id}: {title}")
     return isolation.write_diff(workspace, paths.job_folder(job.id) / "diff.patch")
 

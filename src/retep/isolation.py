@@ -135,7 +135,8 @@ def follow_move(project: Project, workspace: Workspace) -> Workspace:
     old = f"gitdir: {workspace.git_dir}"
     try:
         if not link.is_symlink() and link.is_file() and link.read_text().strip() == old:
-            new = git_dir / "new-link"
+            # Beside the copy, because the project may be on another disk.
+            new = workspace.path.with_name(workspace.path.name + ".link")
             new.write_text(f"gitdir: {git_dir}\n", encoding="utf-8")
             os.replace(new, link)
     except (OSError, ValueError) as error:
