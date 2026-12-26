@@ -31,6 +31,9 @@ class ProjectView:
 class StatusView:
     """Everything `retep status` shows. quiet and missing hold project names.
 
+    A missing project that nobody worked on for active_days is left out, unless its new place
+    is known: it was probably deleted on purpose. GET /projects still lists it.
+
     moved gives, for a missing project's name, the path where it may be now. jobs holds
     those in JOB_STATES, and job_attempts the agent and start of each running one, by ID.
     """
@@ -86,6 +89,7 @@ def build_status(
         facts_by_project.setdefault(fact.project_id, []).append(fact)
 
     projects = store.projects()
+    oldest_active = now - config.active_days * SECONDS_PER_DAY
     project_names = {}
     missing = []
     moved = {}
@@ -94,13 +98,14 @@ def build_status(
         project_names[project.id] = project.name
         if project.hidden:
             continue
+        facts = facts_by_project.get(project.id, [])
         if project.missing:
-            missing.append(project.name)
             new_path = _new_path(project, projects)
             if new_path is not None:
                 moved[project.name] = new_path
+            if new_path is not None or _last_active(project, facts, now) >= oldest_active:
+                missing.append(project.name)
             continue
-        facts = facts_by_project.get(project.id, [])
         view = ProjectView(
             name=project.name,
             kind=project.kind,
@@ -119,7 +124,6 @@ def build_status(
     for project_id, mark in store.marks().items():
         if project_id in project_names:
             marks[project_names[project_id]] = mark
-    oldest_active = now - config.active_days * SECONDS_PER_DAY
     for view in present:
         if marks.get(view.name, view.last_active >= oldest_active):
             active.append(view)
