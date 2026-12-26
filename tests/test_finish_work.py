@@ -220,6 +220,17 @@ def test_ask_knows_the_notes_of_the_projects_it_is_about():
     assert [fact.id for fact in facts] == ["retep.note:0", "retep.note:2"]
 
 
+def test_codex_can_be_told_of_facts_that_belong_to_no_project(world):
+    from retep.reasoner import codex
+
+    world.jobs.remember(None, "Be brief", 1.0)
+    world.wait(world.submit("fake:edit").id)
+    view = StatusView(active=[], quiet=["app"], missing=[], running=[], errors=[], generated_at=1.0, refreshed_at=1.0, refreshing=False, moved={}, project_names={"p1": "app"})
+    facts, names = ask_input("What is done?", view, [], world.jobs.jobs(), False, world.jobs.memories())
+    told = codex._prompt("Answer.", facts, names)
+    assert '"kind": "retep.job"' in told and '"project": null' in told and "Be brief" in told
+
+
 def test_the_prompt_takes_an_apostrophe_in_a_note():
     assert repl.split_line("/remember app Don't use mocks") == ["/remember", "app", "Don't use mocks"]
     assert repl.split_line("/remember --everywhere Don't use mocks") == ["/remember", "--everywhere", "Don't use mocks"]

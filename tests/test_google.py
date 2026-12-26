@@ -441,9 +441,16 @@ def test_a_message_is_opened_and_not_kept(server, servers, store, caplog):
     assert "at noon" not in kept
 
 
-def test_an_older_sign_in_lists_but_says_how_to_open(server, servers):
+@pytest.mark.parametrize(
+    "error",
+    [
+        {"errors": [{"reason": "insufficientPermissions"}]},
+        {"message": "Metadata scope doesn't allow format FULL", "errors": [{"reason": "forbidden"}]},
+    ],
+)
+def test_an_older_sign_in_lists_but_says_how_to_open(server, servers, error):
     ref = connect(server).json()["mail"][0]["ref"]
-    servers.refusal = httpx.Response(403, json={"error": {"errors": [{"reason": "insufficientPermissions"}]}})
+    servers.refusal = httpx.Response(403, json={"error": error})
     answer = server.get("/google/mail/" + ref)
     assert answer.status_code == 400
     assert answer.json()["detail"].endswith("retep connect google " + ME)

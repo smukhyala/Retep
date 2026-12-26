@@ -293,7 +293,9 @@ class Google:
         if "SERVICE_DISABLED" in reasons or "accessNotConfigured" in reasons:
             name = "Gmail API" if url.startswith(GMAIL) else "Google Calendar API"
             raise GoogleError(f"The {name} is not turned on in your Google Cloud project.")
-        if "insufficientPermissions" in reasons or "SCOPE_INSUFFICIENT" in reasons:
+        # Gmail words it as "Metadata scope doesn't allow format FULL" for older sign-ins.
+        too_narrow = ("insufficientPermissions", "SCOPE_INSUFFICIENT", "Metadata scope")
+        if any(word in reasons for word in too_narrow):
             raise ScopeError("This sign-in may only list messages, not open them.")
         if response.status_code == 404:
             raise GoogleError("Google does not have it any more.")

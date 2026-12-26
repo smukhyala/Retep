@@ -147,9 +147,12 @@ class CodexReasoner(Reasoner):
 def _prompt(instructions: str, facts: list[Fact], project_names: dict[str, str]) -> str:
     entries = []
     for fact in facts:
+        project = None  # as for a job, a note for every project, or a calendar event
+        if fact.project_id is not None:
+            project = redact(project_names.get(fact.project_id, fact.project_id))
         entry = {
             "id": fact.id,
-            "project": redact(project_names.get(fact.project_id, fact.project_id)),
+            "project": project,
             "kind": fact.kind,
             "value": redact_value(fact.value),
             "source": redact(fact.source),
