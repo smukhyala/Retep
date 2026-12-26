@@ -11,8 +11,11 @@ from retep import commands
 # These end in the person's own words, in which an apostrophe is no quotation mark. With
 # each go its options, and whether they take a value.
 FREE_TEXT = {
-    "run": {"--profile": True, "--from": True, "--agent": True, "--follow": False, "--async": False, "--json": False},
-    "resume": {"--agent": True, "--json": False},
+    "run": {
+        "--profile": True, "--from": True, "--agent": True, "--model": True,
+        "--follow": False, "--async": False, "--json": False,
+    },
+    "resume": {"--agent": True, "--after-reset": False, "--json": False},
     "remember": {"--everywhere": False, "--json": False},
 }
 WHOLE_TEXT = {"ask": {"--personal": False, "--json": False}, "skydive": {"--later": False, "--json": False}, "work": {"--json": False}}

@@ -60,6 +60,8 @@ def job(job_id, state, **changes):
         ("/run app go --from 'main' --profile=\"read\"", ["app", "--from", "main", "--profile=read", "go"]),
         ("/run app look around\n--profile read", ["app", "--profile", "read", "look around"]),
         ("/run app look around\t--profile  read \n", ["app", "--profile", "read", "look around"]),
+        ("/run app Rename it --agent claude --model haiku", ["app", "--agent", "claude", "--model", "haiku", "Rename it"]),
+        ("/run app --model haiku What is next? --profile read", ["app", "--model", "haiku", "--profile", "read", "What is next?"]),
         # In the middle, they belong to the task.
         ("/run app Add a --json flag to it", ["app", "Add a --json flag to it"]),
         ("/run app Document the --follow option", ["app", "Document the --follow option"]),
@@ -87,6 +89,7 @@ def test_a_task_needs_no_quotation_marks(line, words):
     [
         ("/resume 7f3a01 it's fine", ["/resume", "7f3a01", "it's fine"]),
         ("/resume 7f3a01 it needs --json too", ["/resume", "7f3a01", "it needs --json too"]),
+        ("/resume 7f3a01 use pytest --after-reset", ["/resume", "7f3a01", "--after-reset", "use pytest"]),
         ("/resume 7f3a01 --agent claude", ["/resume", "7f3a01", "--agent", "claude"]),
         ("uv run retep jobs 7f3a01", ["jobs", "7f3a01"]),
         ("/projects add '/a b/c'", ["/projects", "add", "/a b/c"]),
@@ -123,6 +126,12 @@ def test_lines_are_split_as_a_person_means_them(line, words):
 def test_a_line_that_may_mean_something_else_is_refused(line):
     with pytest.raises(ValueError):
         repl.split_line(line)
+
+
+def test_every_option_that_is_offered_is_known_when_a_line_is_split():
+    for command, known in {**repl.FREE_TEXT, **repl.WHOLE_TEXT}.items():
+        for name, values in OPTIONS.get(command, {}).items():
+            assert known.get(name) == (values != []), f"{command} {name}"
 
 
 def test_long_pasted_text_is_split_at_once():
