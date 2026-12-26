@@ -1,0 +1,57 @@
+README.md
+  s_cc40409b0fa6e7::t_4979b8c8d3853a 58
+docs/decisions.md
+  s_cc40409b0fa6e7::t_d54ede5d929bf9 173,175-176
+src/retep/askcommand.py
+  s_cc40409b0fa6e7::t_320016b62d2ffb 30,36-40,64-65,76
+src/retep/commands.py
+  s_cc40409b0fa6e7::t_c2b4c59b5f0d5f 145-146
+src/retep/daemon.py
+  s_cc40409b0fa6e7::t_86137320450cde 145-148,247-248
+src/retep/docommand.py
+  s_cc40409b0fa6e7::t_ed9bd02cc7f8d8 95-104
+src/retep/explain.py
+  s_cc40409b0fa6e7::t_ffdd25ddc15ae3 7,49,53,68-69,74-78
+src/retep/guide.py
+  s_cc40409b0fa6e7::t_e7d4a7a3116dc8 32,36
+src/retep/home.py
+  s_cc40409b0fa6e7::t_c9d0d3d83aded7 20,25,29-35,43-47
+src/retep/interface.py
+  s_cc40409b0fa6e7::t_807fb13364666d 112,125,131,183-189
+src/retep/reasoner/codex.py
+  s_cc40409b0fa6e7::t_30e11723413675 51,78,83,167-171
+src/retep/render.py
+  s_cc40409b0fa6e7::t_9da93f43f1f9de 65,72-73,80-81,162,181-197,287-290,298-301,303-304,571
+src/retep/today.py
+  s_cc40409b0fa6e7::t_675256fa26b4b4 14,16-17,24-25,40,51-53,66,74-79,94-95,104-130,151,154-158,167-170,173,181,183,185,187-190,215-216,226,229
+src/retep/todoroutes.py
+  s_cc40409b0fa6e7::t_b46b4cb6b48660 15-16,81-82
+src/retep/todostore.py
+  s_cc40409b0fa6e7::t_986c6ce7de5c62 55-65
+tests/test_interface.py
+  s_cc40409b0fa6e7::t_14a03c4e01d022 344-354
+tests/test_reasoner.py
+  s_cc40409b0fa6e7::t_9bbe2f3f86b44f 193
+tests/test_status.py
+  s_cc40409b0fa6e7::t_78425a6ac620ec 113
+tests/test_today.py
+  s_cc40409b0fa6e7::t_49fd06a50ef5d3 9,21,80-150,212-241
+tests/test_todo.py
+  s_cc40409b0fa6e7::t_a7d6da2cf67d2b 169-181
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "caa2eaa6cfc01ddc4b97733a045fd103b421c452",
+  "prompts": {},
+  "sessions": {
+    "s_cc40409b0fa6e7": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "672c1a94-5895-4cfc-9d61-40e03d0aa4b5",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "smukhyala <smukhyala@gmail.com>"
+    }
+  }
+}
