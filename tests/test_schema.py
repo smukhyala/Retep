@@ -82,6 +82,17 @@ def test_version_two_database_is_upgraded_with_its_jobs(retep_home):
     assert {"inbox", "published", "marks"} <= tables()
 
 
+def test_only_this_user_can_read_the_database(retep_home):
+    make_version_1()
+    paths.db_path().chmod(0o644)
+    connection = schema.connect(paths.db_path())
+    modes = set()
+    for file in retep_home.glob("retep.db*"):
+        modes.add(file.stat().st_mode & 0o777)
+    connection.close()
+    assert modes == {0o600}
+
+
 def test_failed_migration_changes_nothing(retep_home, monkeypatch):
     make_version_1()
     before = tables()

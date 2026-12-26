@@ -61,7 +61,8 @@ def check_reviewed(job: Job) -> None:
         raise IsolationError(
             f"This starts from the work of job {source}, which is on no branch of your own."
             " The project's setup command would run that code outside the agent's limits, so"
-            " a job from the phone cannot start there. Review and merge that work first."
+            " no job from the phone or the to-do list starts there by itself. Review and merge"
+            " that work first."
         )
 
 

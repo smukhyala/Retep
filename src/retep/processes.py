@@ -5,6 +5,7 @@ import json
 import os
 import select
 import signal
+import socket
 import struct
 import subprocess
 import sys
@@ -31,6 +32,9 @@ VERSIONS = struct.Struct("16x8x8xii16x")
 # From sandbox.h: ask about a path, and do not log a refusal.
 SANDBOX_FILTER_PATH = 1
 SANDBOX_CHECK_NO_REPORT = 0x40000000
+# From sys/un.h: the process at the other end of a Unix socket.
+SOL_LOCAL = 0
+LOCAL_PEERPID = 2
 # In the environment of an attempt's programs: its folder. What they start inherits it.
 MARKER = "RETEP_ATTEMPT"
 # In an attempt's folder: an empty folder that the sandbox of its agent, and no other, can read.
@@ -424,6 +428,19 @@ def _has_sandbox_of(pid: int, attempt_folder: str) -> bool:
     # Asked last, because for a process that is ending the answer is always no. In the other
     # order, any program that ended in between would look like the agent's.
     return _can_read(pid, f"{attempt_folder}/{SANDBOX_MARK}")
+
+
+def peer_can_read(connection: socket.socket, folder: Path) -> bool:
+    """Say whether the program at the other end of a Unix socket may read a folder.
+
+    The answer for one in a sandbox that closes the folder is no, and so it is for one that
+    has already ended.
+    """
+    try:
+        pid = connection.getsockopt(SOL_LOCAL, LOCAL_PEERPID)
+    except OSError:
+        return False
+    return _can_read(pid, str(folder))
 
 
 def _can_read(pid: int, path: str) -> bool:

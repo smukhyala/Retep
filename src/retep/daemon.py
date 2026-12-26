@@ -45,7 +45,7 @@ from pydantic import BaseModel, Field
 
 from retep import collectors  # noqa: F401  (registers the built-in collectors)
 from retep import config as settings
-from retep import folders, launcher, liveconfig, paths, status
+from retep import folders, launcher, liveconfig, paths, processes, status
 from retep.awake import KeepAwake, is_on_power, start_caffeinate
 from retep.canvasroutes import add_canvas_routes
 from retep.channel.folder import FolderChannel
@@ -356,13 +356,30 @@ def _serve_with_phone(
                 inbox.close()
 
 
+class _Listener(socket.socket):
+    """Hangs up on programs whose sandbox closes Retep's folder to them.
+
+    A sandbox with network access lets an agent open any socket, whatever its file rules say.
+    Through this one it could read the person's mail, approve its own requests, or have a
+    setup command run outside its sandbox.
+    """
+
+    def accept(self) -> tuple[socket.socket, object]:
+        """Return the next connection that may come in."""
+        while True:
+            connection, address = super().accept()
+            if processes.peer_can_read(connection, paths.home().resolve()):
+                return connection, address
+            connection.close()
+
+
 def bind_socket(path: Path) -> socket.socket:
     """Return a listening socket only this user can open, replacing a stale one."""
     if path.exists():
         if launcher.listens(path):
             raise AlreadyRunning(str(path))
         path.unlink(missing_ok=True)
-    listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    listener = _Listener(socket.AF_UNIX, socket.SOCK_STREAM)
     previous = os.umask(0o077)
     try:
         listener.bind(str(path))

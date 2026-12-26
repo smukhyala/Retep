@@ -177,6 +177,22 @@ def test_a_pull_request_is_made_only_after_a_yes(github_repo, monkeypatch, capsy
     assert github_repo.daemon.posts == [("/jobs/7f3a01/pull", {"url": "https://github.com/me/app/pull/5"})]
 
 
+def test_a_branch_goes_only_where_the_person_is_told(github_repo, monkeypatch):
+    """git can send to another address than the one it reads from."""
+    answered = review._run
+
+    def run(command, folder, given=None):
+        if command[1:3] == ["remote", "get-url"] and "--push" in command:
+            return "https://github.com/me/app.git\nhttps://github.com/other/app.git"
+        return answered(command, folder, given)
+
+    monkeypatch.setattr(review, "_run", run)
+    monkeypatch.setattr("builtins.input", lambda *_: "y")
+    with pytest.raises(review.ReviewError, match="is not me/app"):
+        review._pull(github_repo.daemon, "/jobs/7f3a01", job(base_commit="HEAD"), DIFF, None)
+    assert "retep/7f3a01" not in git(github_repo.bare, "branch")
+
+
 def test_own_commits_that_would_go_along_are_named(github_repo, monkeypatch, capsys):
     git(github_repo.repo, "commit", "-q", "--allow-empty", "-m", "not pushed")
     one = job(base_commit=git(github_repo.repo, "rev-parse", "HEAD").strip())
@@ -360,6 +376,12 @@ def test_a_handoff_tells_the_goal_the_state_and_no_secrets(claude_session, capsy
         assert there in text
     for absent in ("request 4\n", "sk-abc", "PASSWORD"):
         assert absent not in text
+
+
+def test_a_handoff_masks_a_secret_before_it_cuts():
+    secret = "ghp_" + "a" * 36
+    text = "x" * (handoff.MESSAGE_LENGTH - 11) + " " + secret
+    assert "ghp_" not in handoff._quote([text])
 
 
 def test_a_handoff_opens_the_other_agent_only_after_a_yes(claude_session, monkeypatch, capsys):

@@ -29,6 +29,9 @@ MAX_TEXTS = 8  # given to the reasoner at once
 FIRST_DAYS = 7  # older mail and notes are never looked through by themselves
 JOBS_A_DAY = 3
 JOB_LEFT = 40  # percent of a plan that must be left before a job starts by itself
+# Which known titles go along with a text, by its kind. What others worded must not go where
+# the person asked for something else, nor beside typed work, whose tasks may start a job.
+KNOWN_BESIDE = {"you": ("you",), "paste": ("you", "paste")}
 RESEARCH = (
     "Look into this item of the person's to-do list, by reading only: {title}\n"
     "Report what you found, which files matter, and a short plan. Change nothing."
@@ -140,7 +143,12 @@ class Harvester:
         """
         known = []
         for item in self.todos.items():
-            known.append(item["title"])
+            wanted = True
+            for text in texts:
+                if item["source"] not in KNOWN_BESIDE.get(text["kind"], (item["source"],)):
+                    wanted = False
+            if wanted:
+                known.append(item["title"])
         projects = []
         for project in self._store.projects():
             if not project.hidden and not project.missing:

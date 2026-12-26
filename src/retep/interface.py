@@ -20,6 +20,7 @@ from rich.text import Text
 from retep import banner, client, commands, config, home, launcher, paths, repl
 from retep.completion import RetepCompleter
 from retep.livestate import LiveState
+from retep.redact import redact
 
 STYLE = Style.from_dict(
     {
@@ -169,9 +170,11 @@ class Interface:
 
 
 class _History(FileHistory):
-    """Keeps typed lines, except one that may hold a token given in the wrong place."""
+    """Keeps typed lines, except one that may hold a token or password."""
 
     def store_string(self, string: str) -> None:
+        if redact(string) != string:
+            return
         if re.match(r"\s*(retep\s+)?/?connect\s+\S+\s+\S", string) is None:
             super().store_string(string)
 
