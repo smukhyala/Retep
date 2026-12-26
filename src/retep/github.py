@@ -73,11 +73,44 @@ def my_pulls() -> list[dict]:
         raise _not_understood(done) from None
 
 
-def _gh(arguments: list[str]) -> subprocess.CompletedProcess:
+def find_gh() -> str:
+    """Return GitHub's program, or raise GitHubError."""
     gh = shutil.which("gh", path=None) or shutil.which("gh", path="/opt/homebrew/bin:/usr/local/bin")
     if gh is None:
         raise GitHubError("This needs GitHub's program, gh: https://cli.github.com")
-    command = [gh, "api", "graphql", *arguments]
+    return gh
+
+
+def pull_details(repository: str, number: int) -> dict:
+    """Return where a pull request comes from, its failing checks and the changes asked for."""
+    fields = "headRefName,isCrossRepository,statusCheckRollup,reviews"
+    command = [find_gh(), "pr", "view", str(number), "--repo", repository, "--json", fields]
+    try:
+        done = subprocess.run(
+            command, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=SECONDS, check=False
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        raise GitHubError("GitHub did not answer.") from None
+    try:
+        given = json.loads(done.stdout)
+        failing = []
+        for check in given["statusCheckRollup"] or []:
+            if (check.get("conclusion") or check.get("state")) in ("FAILURE", "ERROR", "TIMED_OUT"):
+                failing.append(str(check.get("name") or check.get("context")))
+        asked = []
+        for review in given["reviews"] or []:
+            if review["state"] == "CHANGES_REQUESTED" and review["body"].strip():
+                asked.append(review["body"].strip())
+        return {
+            "branch": given["headRefName"], "from_fork": given["isCrossRepository"],
+            "failing": failing, "asked": asked,
+        }
+    except (KeyError, TypeError, ValueError, AttributeError):
+        raise _not_understood(done) from None
+
+
+def _gh(arguments: list[str]) -> subprocess.CompletedProcess:
+    command = [find_gh(), "api", "graphql", *arguments]
     try:
         return subprocess.run(
             command, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=SECONDS, check=False

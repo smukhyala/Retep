@@ -132,6 +132,19 @@ MIGRATIONS = [
         # activity decides.
         "CREATE TABLE marks (project_id TEXT PRIMARY KEY, active INTEGER NOT NULL)",
     ],
+    [
+        # The address of the pull request that the person had made of the job's work.
+        "ALTER TABLE jobs ADD COLUMN pull_request TEXT",
+        # What the person asked Retep to remember. Without a project, it is for all of them.
+        """
+        CREATE TABLE memories (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            project_id TEXT,
+            text TEXT NOT NULL,
+            created_at REAL NOT NULL
+        )
+        """,
+    ],
 ]
 
 

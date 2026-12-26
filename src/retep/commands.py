@@ -25,12 +25,15 @@ from retep import (
     github,
     googlecommands,
     guide,
+    handoff,
     jobcommands,
     launchd,
     launcher,
+    notecommands,
     paths,
     phonecommands,
     render,
+    review,
     skydive,
     usage,
 )
@@ -161,6 +164,12 @@ def _run_today(args: list[str], as_json: bool) -> int:
     from retep import today  # It imports this module.
 
     return today.run_today(args, as_json)
+
+
+def _run_do(args: list[str], as_json: bool) -> int:
+    from retep import docommand
+
+    return docommand.run_do(args, as_json)
 
 
 def _run_ask(args: list[str], as_json: bool) -> int:
@@ -594,6 +603,13 @@ COMMANDS: dict[str, Command] = {
         "Ask a question about your projects and jobs. --personal adds mail, calendar and courses.",
         _run_ask,
     ),
+    "do": Command("do", "Act on one of the things that today put first: do <number>.", _run_do),
+    "remember": Command(
+        "remember",
+        "Keep a note that every new agent job gets: remember <project> <note>. Option: --everywhere.",
+        notecommands.run_remember,
+    ),
+    "forget": Command("forget", "Remove a note: forget <number>.", notecommands.run_forget),
     "school": Command(
         "school",
         "List your courses and the documents changed last, from your school folder.",
@@ -647,6 +663,16 @@ COMMANDS: dict[str, Command] = {
         jobcommands.run_run,
     ),
     "jobs": Command("jobs", "List jobs, or show one: jobs <id>.", jobcommands.run_jobs),
+    "review": Command(
+        "review",
+        "Look at a job's work, test it, then open a pull request, ask for more or drop it: review <id>.",
+        review.run_review,
+    ),
+    "handoff": Command(
+        "handoff",
+        "Go on with a Claude session in Codex, or the other way: handoff <project or id>. Options: --to, --show.",
+        handoff.run_handoff,
+    ),
     "logs": Command(
         "logs",
         "Show a job's events: logs <id>. Options: --follow, --raw.",
@@ -667,6 +693,11 @@ COMMANDS: dict[str, Command] = {
         "inbox",
         "Take jobs from your phone through iCloud Drive: on [folder], off.",
         phonecommands.run_inbox,
+    ),
+    "notify": Command(
+        "notify",
+        "Notifications on this Mac when an agent or a plan needs you: on, off, test.",
+        notecommands.run_notify,
     ),
     "awake": Command(
         "awake",

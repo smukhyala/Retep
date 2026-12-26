@@ -19,7 +19,8 @@ Routes, all JSON. This is the contract between daemon, client and commands:
 
 The routes for jobs are listed in jobroutes, those for phone access in phoneroutes, and
 those for the folders Retep looks in in folders, those for Canvas in canvasroutes,
-those for Google in googleroutes, and those for Granola and school in connectroutes.
+those for Google in googleroutes, those for finished work, notes and notifications in
+workroutes, and those for Granola and school in connectroutes.
 
 A request that cannot be done answers 400 with {"detail": "<one line to show>"}.
 """
@@ -56,12 +57,14 @@ from retep.inbox import Inbox
 from retep.jobroutes import add_routes
 from retep.jobstore import JobStore
 from retep.models import CollectorError, Fact
+from retep.notifier import Notifier
 from retep.phoneroutes import add_phone_routes
 from retep.reasoner import base as reasoners
 from retep.redact import redact
 from retep.refresher import Refresher, refresh_loop
 from retep.runner import Runner
 from retep.store import Store
+from retep.workroutes import add_notify_routes, add_work_routes
 
 REASONER = "codex"
 # Allowed twice, for requests and for the refresh loop. A folder that hangs holds up
@@ -106,6 +109,7 @@ def create_app(
     jobs: JobStore | None = None,
     inbox: Inbox | None = None,
     awake: KeepAwake | None = None,
+    notifier: Notifier | None = None,
 ) -> FastAPI:
     """Build the application around an open store.
 
@@ -231,7 +235,8 @@ def create_app(
     def ask(body: AskRequest) -> dict:
         def about() -> tuple[list[Fact], dict[str, str]]:
             done = [] if jobs is None else jobs.jobs()
-            return ask_input(body.question, current_view(), store.facts(), done, body.personal)
+            notes = [] if jobs is None else jobs.memories()
+            return ask_input(body.question, current_view(), store.facts(), done, body.personal, notes)
 
         return reason(about, lambda reasoner, facts, names: reasoner.ask(body.question, facts, names))
 
@@ -265,6 +270,9 @@ def create_app(
     add_connect_routes(app, store, config)
     if runner is not None and jobs is not None:
         add_routes(app, runner, jobs, store)
+        add_work_routes(app, runner, jobs, store)
+    if notifier is not None:
+        add_notify_routes(app, notifier, config)
     if inbox is not None and awake is not None:
         add_phone_routes(app, inbox, awake, config)
 
@@ -297,18 +305,27 @@ def _serve_with_jobs(store: Store, config: Config, listener: socket.socket) -> N
     """Serve requests while a runner follows jobs. Jobs still running are left to run."""
     jobs = JobStore(paths.db_path())
     try:
+        # First, so that jobs which ended while Retep was away count as changes.
+        notifier = Notifier(jobs, config)
         runner = Runner(store, jobs, config)
         try:
             runner.start()
-            _serve_with_phone(store, config, runner, jobs, listener)
+            notifier.start()
+            _serve_with_phone(store, config, runner, jobs, notifier, listener)
         finally:
+            notifier.close()
             runner.close()
     finally:
         jobs.close()
 
 
 def _serve_with_phone(
-    store: Store, config: Config, runner: Runner, jobs: JobStore, listener: socket.socket
+    store: Store,
+    config: Config,
+    runner: Runner,
+    jobs: JobStore,
+    notifier: Notifier,
+    listener: socket.socket,
 ) -> None:
     """Serve requests while phone jobs are taken and the Mac is kept awake, if turned on."""
     inbox = Inbox(runner, jobs, store, config, FolderChannel)
@@ -316,7 +333,7 @@ def _serve_with_phone(
     try:
         inbox.start()
         awake.start()
-        app = create_app(store, config, runner, jobs, inbox, awake)
+        app = create_app(store, config, runner, jobs, inbox, awake, notifier)
         _make_server(app).run(sockets=[listener])
     finally:
         # The helper goes first: closing the inbox can take seconds.

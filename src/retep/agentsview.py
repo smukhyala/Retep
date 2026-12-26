@@ -46,6 +46,7 @@ def claude_sessions() -> list[dict] | None:
                     # What stops it: Claude's own ID in the background, or else its process.
                     "id": str(given.get("id") or given.get("pid") or ""),
                     "pid": given.get("pid"),
+                    "session_id": str(given.get("sessionId") or ""),
                     "agent": "claude",
                     "folder": str(given.get("cwd") or ""),
                     "kind": str(given.get("kind") or ""),
@@ -130,7 +131,7 @@ def render_agents(answer: dict, now: float) -> Group:
     if not parts:
         parts.append(Text("No agent is working on this Mac."))
     if agents:
-        parts.append(Text("\nEnd a session: retep agents stop <id>", style="dim"))
+        parts.append(Text("\nEnd a session: retep agents stop <id>. Go on with it in the other agent: retep handoff <id>", style="dim"))
     parts.append(Text("\nStart one: retep run <project> <task>. What is left: retep usage", style="dim"))
     return Group(*parts)
 

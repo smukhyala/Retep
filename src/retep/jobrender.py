@@ -201,9 +201,10 @@ def _next_steps(job: dict) -> list[tuple[str, str]]:
         steps.append(("Stop it:", f"retep stop {job_id}"))
         return steps
     if job["changed_files"] and job["base_commit"] and job["branch"]:
+        steps.append(("Review it, test it, and make a pull request:", f"retep review {job_id}"))
         start = shlex.quote(clean(job["base_commit"])[:COMMIT_LENGTH])
         command = f"git diff {start} {shlex.quote(clean(job['branch']))}"
-        steps.append(("Review it, in the project folder:", command))
+        steps.append(("Or compare it yourself, in the project folder:", command))
     report = job["report"]
     if state == "needs_approval":
         if report is not None and report["requested_profile"]:

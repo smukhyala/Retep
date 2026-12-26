@@ -1,0 +1,114 @@
+"""The daemon's routes for finished work, notes to remember and notifications.
+
+    POST /jobs/{id}/discard   {"job": Job}: its worktree and branch are gone, diff.patch stays
+    POST /jobs/{id}/pull      body {"url"}: note the pull request made of it; {"job": Job}
+    GET  /memories?project=   {"memories": [{"id", "project": str | null, "everywhere": bool, "text", "created_at"}]}
+                              without a project, all of them; with one, also those for every project
+    POST /memories            body {"project": str | null, "text"}; {"memory": as above}
+    POST /memories/forget     body {"id": int}; {"memory": what it was}
+    GET  /notify              {"on": bool, "error": str | null}
+    POST /notify              body {"on": bool}; the same
+    POST /notify/test         shows one notification; the same
+"""
+
+import time
+
+from fastapi import FastAPI
+from pydantic import BaseModel
+
+from retep import liveconfig, memory
+from retep.config import Config
+from retep.jobroutes import _answer, _job, _project
+from retep.jobstore import JobStore
+from retep.notifier import Notifier
+from retep.runner import Runner
+from retep.store import Store
+
+
+class PullRequest(BaseModel):
+    url: str
+
+
+class MemoryRequest(BaseModel):
+    project: str | None = None
+    text: str
+
+
+class ForgetRequest(BaseModel):
+    id: int
+
+
+class NotifyRequest(BaseModel):
+    on: bool
+
+
+def add_work_routes(app: FastAPI, runner: Runner, jobs: JobStore, store: Store) -> None:
+    """Add the routes for finished jobs and for notes."""
+
+    def named(note: dict) -> dict:
+        name = None
+        for project in store.projects():
+            if project.id == note["project_id"]:
+                name = project.name
+        everywhere = note["project_id"] is None
+        return {"id": note["id"], "project": name, "everywhere": everywhere, "text": note["text"], "created_at": note["created_at"]}
+
+    @app.post("/jobs/{job_id}/discard")
+    def discard(job_id: str):
+        return _answer(lambda: {"job": _job(runner.discard(jobs.job(job_id).id))})
+
+    @app.post("/jobs/{job_id}/pull")
+    def note_pull(job_id: str, body: PullRequest):
+        def work() -> dict:
+            if not body.url.startswith("https://"):
+                raise ValueError("That is not the address of a pull request.")
+            return {"job": _job(jobs.update_job(jobs.job(job_id).id, pull_request=body.url))}
+
+        return _answer(work)
+
+    @app.get("/memories")
+    def list_memories(project: str | None = None):
+        def work() -> dict:
+            notes = jobs.memories() if project is None else jobs.memories_for(_project(store, project).id)
+            result = []
+            for note in notes:
+                result.append(named(note))
+            return {"memories": result}
+
+        return _answer(work)
+
+    @app.post("/memories")
+    def remember(body: MemoryRequest):
+        def work() -> dict:
+            project_id = None if body.project is None else _project(store, body.project).id
+            return {"memory": named(jobs.remember(project_id, memory.check(body.text), time.time()))}
+
+        return _answer(work)
+
+    @app.post("/memories/forget")
+    def forget(body: ForgetRequest):
+        return _answer(lambda: {"memory": named(jobs.forget(body.id))})
+
+
+def add_notify_routes(app: FastAPI, notifier: Notifier, config: Config) -> None:
+    """Add the routes that turn notifications on and off."""
+
+    def state() -> dict:
+        return {"on": config.notify, "error": notifier.error}
+
+    @app.get("/notify")
+    def get_notify() -> dict:
+        return state()
+
+    @app.post("/notify")
+    def switch(body: NotifyRequest):
+        def work() -> dict:
+            liveconfig.change(config, lambda latest: setattr(latest, "notify", body.on))
+            return state()
+
+        return _answer(work)
+
+    @app.post("/notify/test")
+    def test() -> dict:
+        notifier.tell("Retep", "This is how Retep tells you that an agent needs you.")
+        return state()

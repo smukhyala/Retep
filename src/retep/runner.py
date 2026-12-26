@@ -186,6 +186,29 @@ class Runner:
                 raise JobError(f"Job {job_id} is {job.state} and asks for no approval.")
             return self._jobs.job(job_id)
 
+    def discard(self, job_id: str) -> Job:
+        """Remove the worktree and branch of a job that has ended. Its record and diff stay."""
+        with self._lock_of(job_id):
+            job = self._jobs.job(job_id)
+            if job.state not in [*RESUMABLE, "cancelled"]:
+                raise JobError(f"Job {job_id} is {job.state}. Stop it first: retep stop {job_id}")
+            if job.worktree is None:
+                raise JobError(f"Job {job_id} has no work of its own to discard.")
+            for attempt in self._jobs.attempts(job_id):
+                _end_earlier(job, attempt)
+            jobwork.discard(job, self._project_of(job).path)
+            # A cancelled job cannot be resumed, which would find its work gone.
+            self._jobs.move(
+                job_id,
+                [job.state],
+                "cancelled",
+                worktree=None,
+                branch=None,
+                changed_files=[],
+                note=jobwork.add_note(job.note, "Its work was discarded. A copy of the changes is in diff.patch."),
+            )
+            return self._jobs.job(job_id)
+
     def events(self, job_id: str, after: int = 0) -> list[JobEvent]:
         """Return a job's events with a number above after, in order."""
         self._jobs.job(job_id)
@@ -438,7 +461,8 @@ class Runner:
             if job.worktree is not None and jobinput.needs_setup(attempts):
                 setup = jobinput.setup_launch(self._setup_command(job))
             session = jobinput.session_to_continue(attempts, agent.name)
-            prompt = jobinput.build_prompt(job, project, folder, attempts, session)
+            notes = self._jobs.memories_for(project.id)
+            prompt = jobinput.build_prompt(job, project, folder, attempts, session, notes)
             (paths.job_folder(job_id) / "prompt.md").write_text(job.prompt, encoding="utf-8")
         except Exception as error:
             self._fail_queued(job, error)

@@ -28,6 +28,7 @@ class Config:
     default_agent: str = "codex"
     inbox: Path | None = None  # the folder that phone jobs arrive in; None means off
     keep_awake: bool = False
+    notify: bool = False  # whether to show notifications
     canvas: str | None = None  # the host name of a connected Canvas; its token is in the Keychain
     google: list[str] = field(default_factory=list)  # addresses; the sign-ins are in the Keychain
     granola: bool = False  # whether it is connected; its key is in the Keychain
@@ -63,6 +64,7 @@ def load() -> Config | None:
         config.google = _to_names(data, "google")
         config.granola = _to_switch(data, "granola", config.granola)
         config.school = _to_folder(data, "school")
+        config.notify = _to_switch(data, "notify", config.notify)
         config.keep_awake = _to_switch(data, "keep_awake", config.keep_awake)
     except FileNotFoundError:
         return None
@@ -82,6 +84,7 @@ def save(config: Config) -> None:
         "max_jobs": config.max_jobs,
         "default_agent": config.default_agent,
         "keep_awake": config.keep_awake,
+        "notify": config.notify,
         "google": config.google,
         "granola": config.granola,
     }

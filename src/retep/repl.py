@@ -13,8 +13,11 @@ from retep import commands
 FREE_TEXT = {
     "run": {"--profile": True, "--from": True, "--agent": True, "--follow": False, "--json": False},
     "resume": {"--agent": True, "--json": False},
+    "remember": {"--everywhere": False, "--json": False},
 }
 WHOLE_TEXT = {"ask": {"--personal": False, "--json": False}, "skydive": {"--json": False}}
+# With this, a note names no project, so all of it is one text.
+EVERYWHERE = re.compile(r"/?remember\s+(?:.*\s)?--everywhere(?:\s|$)", re.DOTALL)
 # An option's value at the end of a text: a plain word, or one quoted as a whole.
 VALUE = r"""(?:"[^"]*"|'[^']*'|[^\s"'\\]+)"""
 # The one option that must never be lost: without it a job may edit. Phones and macOS may
@@ -90,9 +93,9 @@ def split_line(line: str) -> list[str]:
     """
     line = re.sub(r"^\s*(uv run )?retep\s+", "", line).strip()
     command = re.match(r"\S*", line).group()
-    if command.removeprefix("/") in WHOLE_TEXT:
+    if command.removeprefix("/") in WHOLE_TEXT or EVERYWHERE.match(line):
         # All that follows is one text, which may hold an apostrophe.
-        options = WHOLE_TEXT[command.removeprefix("/")]
+        options = WHOLE_TEXT.get(command.removeprefix("/"), FREE_TEXT["remember"])
         words = [command]
         text, after = _split_end(_take_options(line[len(command) :].lstrip(), options, words), options)
         _take_options(after, options, words)

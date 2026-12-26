@@ -173,6 +173,27 @@ Claude made these without asking Sanjay, on 21 and 22 December 2026. Each line s
 - **I26** Granola is read through its official API, with a personal key, and without transcripts.
   - Why: It needs no sign-in of Retep's own, and the summary is what a person looks for.
   - If wrong: a key needs a Business plan. Its MCP server also works on others, but needs a browser sign-in.
+- **I27** `review` runs a project's tests in the job's copy, outside the agent's sandbox, only after a yes.
+  - Why: Tests often need the network, a browser or other programs. The person has just been shown the changes.
+  - If wrong: what the agent wrote can then do anything the person can.
+- **I28** Only `review` sends a branch to GitHub, after naming the repository and whether it is public. Retep never merges.
+  - Why: Publishing cannot be undone, so it is the person's choice each time.
+  - If wrong: `git push` and `gh` do the same by hand.
+- **I29** Discarding a job removes its worktree and branch, keeps its record and diff, and makes it cancelled.
+  - Why: The latest changes are saved to `diff.patch` first, so nothing is lost by mistake.
+  - If wrong: `git apply` brings them back.
+- **I30** `handoff` reads a session's own file and opens the other agent in the same folder, not as a job.
+  - Why: The work is usually not committed yet, and a job's copy would lack it. The text goes to another company, so `--show` prints it, and it asks first.
+  - If wrong: the files' format is not documented. If it changes, `handoff` says that it read nothing.
+- **I31** Notes from `remember` are typed by the person. Agents can neither write nor propose them.
+  - Why: They go to every later agent, so one misled agent could otherwise steer the rest.
+  - If wrong: add proposals that the person has to accept.
+- **I32** Notifications are off until turned on, and only changes are told.
+  - Why: macOS shows them on the lock screen too, with the start of a task.
+  - If wrong: `notify off`.
+- **I33** `do` goes by the list that `today` showed last. For coursework it only shows the page and the files.
+  - Why: A number must mean what the person saw. Doing coursework with an agent may break a course's rules.
+  - If wrong: change `docommand.py`.
 
 ## Claude Code (plan 4)
 
