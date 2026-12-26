@@ -22,6 +22,7 @@ from retep.store import Store
 USAGE = "sessions [<project> | find <words> | <id>] [--days N] [--json]"
 LIST_DAYS = 30
 FIND_DAYS = 180
+ALL_DAYS = 10_000
 MAX_SHOWN = 15
 TAIL = 2_000_000  # bytes read from the end of a file for what was asked last
 HEAD_LINES = 400
@@ -125,7 +126,7 @@ def run_sessions(args: list[str], as_json: bool) -> int:
     """sessions: list them, find words in them, or show one."""
     words, options = jobcommands._parse(args, ["--days"], [], USAGE)
     days = options.get("--days")
-    if days is not None and not (days.isascii() and days.isdecimal() and 0 < int(days) < 10_000):
+    if days is not None and not (days.isascii() and days.isdecimal() and 0 < int(days) < ALL_DAYS):
         raise jobcommands._usage(USAGE)
     now = time.time()
     projects = _projects()
@@ -143,21 +144,33 @@ def run_sessions(args: list[str], as_json: bool) -> int:
             if _where(session, projects).casefold() == words[0].casefold():
                 named.append(session)
         if not named:
-            for session in recent(FIND_DAYS, now):
+            for session in recent(ALL_DAYS, now):
                 if short_id(session.file) == words[0].casefold():
                     return _show(session, projects, now, as_json)
+            for project in projects:
+                if project.name.casefold() == words[0].casefold():
+                    since = int(days or LIST_DAYS)
+                    print(
+                        f"No conversation in {clean(project.name)} in the last {since} days."
+                        f" Look further back with: --days {since * 3}", file=sys.stderr,
+                    )
+                    return 1
             print(f"There is no session or project {clean(words[0])} here. To search: retep sessions find <words>", file=sys.stderr)
             return 1
         found = named
     rows = []
-    for session in found[:MAX_SHOWN]:
+    more = 0
+    for session in found:
+        if len(rows) == MAX_SHOWN:
+            more = 1
+            break
         try:
             first, last = ends(session.agent, session.file)
         except OSError:
             continue
         if first or last:
             rows.append(_about(session, projects, first_line(redact(last), 90)))
-    return _print(rows, len(found) - MAX_SHOWN, "LAST ASKED", now, as_json)
+    return _print(rows, more, "LAST ASKED", now, as_json)
 
 
 def _find(words: list[str], days: int, projects: list[Project], now: float, as_json: bool) -> int:
@@ -209,7 +222,11 @@ def _print(rows: list[dict], more: int, title: str, now: float, as_json: bool) -
 
 
 def _show(session, projects: list[Project], now: float, as_json: bool) -> int:
-    asked, said = handoff.read_messages(session.agent, session.file)
+    try:
+        asked, said = handoff.read_messages(session.agent, session.file)
+    except (ValueError, OSError) as error:
+        print(clean(error), file=sys.stderr)
+        return 1
     shown = []
     for text in asked[-SHOWN_ASKED:]:
         shown.append(first_line(redact(text), 160))

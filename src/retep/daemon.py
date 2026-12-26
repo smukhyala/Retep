@@ -310,10 +310,14 @@ def _add_todos(view: status.StatusView, store: Store, harvester: Harvester, now:
 
 
 def _due(store: Store, config: Config, harvester: Harvester, now: float) -> list[dict]:
-    """Return what is due, as status shows it."""
+    """Return what is due, as status shows it, without what the person took off the list."""
     view = status.build_status(store, config, now, False)
     _add_todos(view, store, harvester, now)
-    return due_items(view.todos, view.assignments, now)
+    assignments = []
+    for assignment in view.assignments:
+        if not assignment["off_list"]:
+            assignments.append(assignment)
+    return due_items(view.todos, assignments, now)
 
 
 def serve() -> None:
