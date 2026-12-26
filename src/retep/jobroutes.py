@@ -26,8 +26,12 @@ Routes, all JSON. This is the contract between daemon and commands:
                                   "running", no more events come until the job is resumed
     GET  /jobs/{id}/diff          {"diff": str, "files": [str]}, empty before there is one
     POST /jobs/{id}/stop          no body; {"job": Job}
-    POST /jobs/{id}/resume        body {"message": str | null, "agent": str | null}
+    POST /jobs/{id}/resume        body {"message": str | null, "agent": str | null,
+                                        "after_reset" = false}
                                   {"job": Job}
+                                  after_reset is for a job that failed with a used-up plan: it
+                                  starts once that has reset. Without it, one that waits
+                                  starts now
     POST /jobs/{id}/approve       no body; {"job": Job}
     POST /jobs/{id}/refuse        no body; {"job": Job}
 
@@ -39,7 +43,9 @@ Routes, all JSON. This is the contract between daemon and commands:
                "from_ref": each str | null,
                "report": {"outcome", "summary", "requested_profile": str | null,
                           "reason": str | null} | null,
-               "uncommitted": int, "changed_files": [str]}
+               "uncommitted": int, "changed_files": [str],
+               "waits_until": float | null, "used_up": {"agent", "resets_at": float | null}
+               | null}    these two as waiting.add_to has them
     Attempt   {"job_id", "number": int, "agent", "profile", "prompt",
                "session_id": str | null, "state", "started_at": float,
                "finished_at": float | null}
@@ -61,7 +67,7 @@ from fastapi import FastAPI
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
-from retep import paths, setup_commands
+from retep import paths, setup_commands, waiting
 from retep.jobinput import project_named
 from retep.jobstore import JobStore, paths_to_text
 from retep.models import Job, JobRequest, Project
@@ -94,6 +100,7 @@ class SubmitRequest(BaseModel):
 class ResumeRequest(BaseModel):
     message: str | None = None
     agent: str | None = None
+    after_reset: bool = False
 
 
 def add_routes(app: FastAPI, runner: Runner, jobs: JobStore, store: Store) -> None:
@@ -200,7 +207,7 @@ def add_routes(app: FastAPI, runner: Runner, jobs: JobStore, store: Store) -> No
     @app.post("/jobs/{job_id}/resume")
     def resume(job_id: str, body: ResumeRequest):
         def again(whole_id: str) -> Job:
-            return runner.resume(whole_id, body.message, body.agent)
+            return runner.resume(whole_id, body.message, body.agent, body.after_reset)
 
         return act(job_id, again)
 
@@ -259,7 +266,7 @@ def _permission(project: Project, allowed: bool, setup_command: str | None) -> d
 
 def _job(job: Job) -> dict:
     """Return a job as plain values, ready for JSON."""
-    return paths_to_text(asdict(job))
+    return waiting.add_to(paths_to_text(asdict(job)))
 
 
 def _read_diff(job_id: str) -> str:

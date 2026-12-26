@@ -132,6 +132,26 @@ def state_name(state: str) -> str:
     return clean(state).replace("_", " ")
 
 
+def job_state(job: dict, now: float) -> str:
+    """Return what to call the state of a job as the daemon sends it, such as "running"."""
+    if job.get("waits_until"):
+        return "waits until " + when(job["waits_until"], now)
+    if job.get("used_up"):
+        return "plan used up"
+    return state_name(job["state"])
+
+
+def when(at: float, now: float) -> str:
+    """Return a time to come as briefly as it stays clear."""
+    then = time.localtime(at)
+    clock = time.strftime("%H:%M", then)
+    if time.localtime(now)[:3] == then[:3]:
+        return clock
+    if at - now < 6 * DAY:
+        return time.strftime("%a ", then) + clock
+    return f"{then.tm_mday} {time.strftime('%b', then)} {clock}"
+
+
 def add_jobs_and_processes(parts: list, view: dict, failed: set, now: float) -> None:
     """Add NEEDS YOU and READY TO REVIEW, then RUNNING with its jobs ahead of other processes."""
     names = view["project_names"]
@@ -448,7 +468,7 @@ def _job_progress(job: dict, attempt: dict | None, now: float) -> str:
         agent = attempt["agent"]
         parts.append(_duration(attempt["started_at"], now))
     else:
-        parts.append(state_name(job["state"]))
+        parts.append(job_state(job, now))
     return " · ".join([clean(agent), *parts, first_line(job["prompt"])])
 
 

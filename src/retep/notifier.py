@@ -10,7 +10,7 @@ import threading
 import time
 from collections.abc import Callable
 
-from retep import agentsview, usage
+from retep import agentsview, usage, waiting
 from retep.config import Config
 from retep.evening import Evening
 from retep.jobstore import JobStore
@@ -135,7 +135,8 @@ class Notifier:
 
     def _tell_job(self, job: Job) -> None:
         if job.state in TOLD:
-            text = f"{first_line(job.prompt, 60)}: {TOLD[job.state].format(id=job.id)}"
+            said = waiting.told(job) or TOLD[job.state].format(id=job.id)
+            text = f"{first_line(job.prompt, 60)}: {said}"
             self.tell(f"Retep · {clean(job.project_name)}", text)
 
     def _look_at_sessions(self) -> None:

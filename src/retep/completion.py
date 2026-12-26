@@ -78,7 +78,7 @@ OPTIONS = {
     "mail": {"--all": [], "--refresh": []},
     "sessions": {"--days": ["90", "365"]},
     "logs": {"--follow": [], "--raw": []},
-    "resume": {"--agent": ["codex", "claude"]},
+    "resume": {"--agent": ["codex", "claude"], "--after-reset": []},
     "projects": {"--setup": None, "--no-setup": []},
 }
 NAMED_PROJECT = ("relink", "allow", "disallow")

@@ -773,7 +773,7 @@ COMMANDS: dict[str, Command] = {
     "stop": Command("stop", "Stop a job: stop <id>.", jobcommands.run_stop),
     "resume": Command(
         "resume",
-        "Give a job another attempt: resume <id> [message]. Option: --agent.",
+        "Give a job another attempt: resume <id> [message]. Options: --agent, --after-reset.",
         jobcommands.run_resume,
     ),
     "approve": Command(

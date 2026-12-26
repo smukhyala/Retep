@@ -136,6 +136,10 @@ TOPICS: dict[str, Topic] = {
             ("/logs e8a40d --follow", "Watch it live. Ctrl-C ends only the watching."),
             ("/resume e8a40d Show me the smallest fix", "Ask a follow-up, or continue a stopped job."),
             ("/resume e8a40d --agent claude", "Hand it over to Claude."),
+            (
+                "/resume e8a40d --after-reset",
+                "Its agent's plan was used up: go on by itself once that has reset. Only if you ask.",
+            ),
             ("/stop e8a40d", "Cancel it. Its work is kept."),
             ("/approve e8a40d", "Answer a job that asks for more permission."),
         ],

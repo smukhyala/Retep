@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-from retep import claude_cli, codex_cli
+from retep import claude_cli, codex_cli, planlimit
 from retep.agents.base import (
     Agent,
     Launch,
@@ -162,6 +162,29 @@ class ClaudeAgent(Agent):
         except OSError:
             return None
         return found
+
+    def used_up(self, output: Path) -> planlimit.UsedUp | None:
+        """Return when the plan resets if Claude Code gave up because it is used up."""
+        words = self.failure(output)
+        if not planlimit.is_used_up(words):
+            return None
+        said_at = output.stat().st_mtime
+        resets_at = _refused_until(output) or planlimit.claude_reset(words, said_at)
+        return planlimit.UsedUp(planlimit.sensible(resets_at, said_at))
+
+
+def _refused_until(output: Path) -> float | None:
+    """Return the reset that came with the last refusal, which is more exact than the words."""
+    found = None
+    with output.open(encoding="utf-8", errors="replace") as lines:
+        for line in lines:
+            data = parse_object(line)
+            info = data.get("rate_limit_info")
+            if data.get("type") != "rate_limit_event" or type(info) is not dict:
+                continue
+            if info.get("status") == "rejected" and type(info.get("resetsAt")) in (int, float):
+                found = float(info["resetsAt"])
+    return found
 
 
 def _refuse_pattern(path: Path) -> None:

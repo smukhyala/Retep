@@ -246,6 +246,21 @@ Claude made these without asking Sanjay, on 21 and 22 December 2026. Each line s
   - Why: Several would soon be ignored. It says "still open", because Retep may not know of work handed in elsewhere.
   - If wrong: `notify evening off`.
 
+## Used-up plans
+
+- **W1** A job that stopped because its plan is used up goes on by itself only after `resume --after-reset`, and only once. If the plan is used up again, the person is asked again.
+  - Why: Going on uses the allowance that the person may want for something else.
+  - If wrong: `stop <id>` ends the wait, and `resume <id>` starts the job at once.
+- **W2** Such a job is `queued`, and a file in its folder, `plan.json`, says when it may start.
+  - Why: The queue already survives restarts, starts nothing twice and can be stopped. A new state would have to be known everywhere.
+  - If wrong: without the file, the job starts at once.
+- **W3** The reset is read from what the agent said, plus a minute. If it said none, its own program is asked when the person wants to wait, as for `usage`. If that does not know either, Retep refuses to wait.
+  - Why: A guessed time would start the job in vain.
+  - If wrong: `resume <id>` works at any time.
+- **W4** A spend limit or missing credits do not count as a used-up plan.
+  - Why: Waiting for the reset of the plan does not help there.
+  - If wrong: the words are in `planlimit.py`.
+
 ## Safety
 
 - **S4** `context` never tells of mail, calendar, courses, meeting notes, or to-dos that came from them or from a paste.

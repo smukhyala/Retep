@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-from retep import codex_cli
+from retep import codex_cli, planlimit
 from retep.agents.base import (
     Agent,
     Launch,
@@ -151,6 +151,14 @@ class CodexAgent(Agent):
         except OSError:
             return None
         return found
+
+    def used_up(self, output: Path) -> planlimit.UsedUp | None:
+        """Return when the plan resets if Codex gave up because it is used up."""
+        words = self.failure(output)
+        if not planlimit.is_used_up(words):
+            return None
+        said_at = output.stat().st_mtime
+        return planlimit.UsedUp(planlimit.sensible(planlimit.codex_reset(words, said_at), said_at))
 
 
 def _refuse_pattern(path: Path) -> None:
