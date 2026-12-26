@@ -1,0 +1,23 @@
+src/retep/status.py
+  s_cc40409b0fa6e7::t_ebe7827db51e38 177-178
+tests/test_finish_work.py
+  s_cc40409b0fa6e7::t_c4eb855e221d31 603,605,627
+tests/test_status.py
+  s_cc40409b0fa6e7::t_7e369c579e7a61 282-300
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "320dcf9627e5433c036da7433abca976ae9faa3a",
+  "prompts": {},
+  "sessions": {
+    "s_cc40409b0fa6e7": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "672c1a94-5895-4cfc-9d61-40e03d0aa4b5",
+        "model": "unknown"
+      },
+      "human_author": "smukhyala <smukhyala@gmail.com>"
+    }
+  }
+}
