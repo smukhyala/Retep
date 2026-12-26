@@ -65,6 +65,7 @@ def test_folders_are_added_skipped_and_removed(server, config, places):
     assert server.get("/folders").json() == {
         "roots": [{"path": str(places / "work"), "projects": 1, "problem": None}],
         "exclude": [],
+        "extra": [],
     }
 
 
@@ -78,8 +79,8 @@ def test_folders_are_added_skipped_and_removed(server, config, places):
         ("skip", "work", "retep folders remove"),
         ("skip", ".", "retep folders remove"),
         ("skip", "school", "does not look in"),
-        ("remove", "school", "neither list"),
-        ("remove", "work/app", "neither list"),
+        ("remove", "school", "none of the lists"),
+        ("remove", "work/app", "none of the lists"),
         ("burn", "work", "no action"),
     ],
 )
@@ -131,3 +132,22 @@ def test_the_command_shows_and_sends(monkeypatch, server, places):
     assert f"{places / 'work'}  (1 project)" in result.output
     for words in (["add"], ["nope", "x"], ["add", " "], ["add", "a", "b"]):
         assert CliRunner().invoke(cli.app, ["folders", *words]).exit_code == 2
+
+
+def test_a_project_added_by_itself_is_shown_and_can_be_taken_off(server, config, places):
+    essay = places / "school" / "essay"
+    server.post("/projects", json={"path": str(essay)})
+    assert names(server) == ["app", "essay"]
+    assert server.get("/folders").json()["extra"] == [str(essay)]
+
+    assert change(server, "remove", essay).json()["extra"] == []
+    assert names(server) == ["app"] and settings.load().extra == []
+    assert (essay / "README.md").is_file()
+
+
+def test_adding_a_project_as_a_folder_to_look_in_says_what_to_do(server, places):
+    essay = places / "school" / "essay"
+    root = change(server, "add", essay).json()["roots"][1]
+    assert root["projects"] == 0 and "retep projects add" in root["problem"]
+    server.post("/projects", json={"path": str(essay)})
+    assert server.get("/folders").json()["roots"][1]["problem"] is None

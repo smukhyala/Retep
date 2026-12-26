@@ -7,8 +7,9 @@ The daemon's routes, all JSON:
                     Saves to config.toml, refreshes, and returns Folders
 
     Folders  {"roots": [{"path": str, "projects": int, "problem": str | null}],
-              "exclude": [str]}
-             projects counts those found below that folder
+              "exclude": [str], "extra": [str]}
+             projects counts those found below that folder, and extra holds the folders
+             that were added as projects by themselves
 
 A request that cannot be done answers 400 with {"detail": "<one line to show>"}.
 """
@@ -56,11 +57,17 @@ def describe(config: Config, store: Store) -> dict:
         for path in projects:
             if paths.is_inside(path, place):
                 count += 1
-        roots.append({"path": str(root), "projects": count, "problem": _problem(place)})
+        problem = _problem(place)
+        if problem is None and count == 0 and (place / ".git").exists():
+            problem = "it is one project itself, so add it with: retep projects add"
+        roots.append({"path": str(root), "projects": count, "problem": problem})
     exclude = []
     for folder in config.exclude:
         exclude.append(str(folder))
-    return {"roots": roots, "exclude": exclude}
+    extra = []
+    for folder in config.extra:
+        extra.append(str(folder))
+    return {"roots": roots, "exclude": exclude, "extra": extra}
 
 
 def _add(latest: Config, folder: Path) -> None:
@@ -102,10 +109,12 @@ def _skip(latest: Config, folder: Path) -> None:
 def _remove(latest: Config, folder: Path) -> None:
     roots = _without(latest.roots, folder)
     exclude = _without(latest.exclude, folder)
-    if len(roots) == len(latest.roots) and len(exclude) == len(latest.exclude):
-        raise ValueError(f"{folder} is on neither list. See them with: retep folders")
+    extra = _without(latest.extra, folder)
+    if roots == latest.roots and exclude == latest.exclude and extra == latest.extra:
+        raise ValueError(f"{folder} is on none of the lists. See them with: retep folders")
     latest.roots = roots
     latest.exclude = exclude
+    latest.extra = extra
 
 
 def _without(folders: list[Path], unwanted: Path) -> list[Path]:

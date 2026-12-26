@@ -315,6 +315,10 @@ def run_folders(args: list[str], as_json: bool) -> int:
         print("and skips:")
         for folder in answer["exclude"]:
             print(f"  {one_line(folder)}")
+    if answer["extra"]:
+        print("Added as projects by themselves:")
+        for folder in answer["extra"]:
+            print(f"  {one_line(folder)}")
     return 0
 
 

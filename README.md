@@ -71,8 +71,8 @@ Every command works in the shell, as `retep status`, and in the interface, as `/
 | `calendar`, `calendar <id>` | Recap the next day and week, or show one event with its description and guests. Google is asked each time |
 | `mail`, `mail <id>` | Sum up unread mail in Primary across all inboxes, and what Gradescope and Pensieve mailed, or open one message. It stays unread, and its text is not stored |
 | `banner <picture>`, `banner off` | Show your own picture and its reflection at the top of the interface, or the turtle again |
-| `folders` | Show the folders Retep looks in for projects, and those it skips |
-| `folders add <path>`, `skip <path>`, `remove <path>` | Look in another folder, leave out part of one, or take a folder off either list. Files stay as they are |
+| `folders` | Show the folders Retep looks in for projects, those it skips, and those added by themselves |
+| `folders add <path>`, `skip <path>`, `remove <path>` | Look in another folder, leave out part of one, or take a folder off the lists, also one from `projects add`. Files stay as they are |
 | `status` | Show jobs that need you, running jobs and agents, active projects, quiet projects and problems |
 | `status --refresh` | Look again now. Without it, that happens when the facts are over a minute old |
 | `status --explain` | Add a summary written by Codex, with the facts it rests on |
