@@ -89,6 +89,7 @@ class JobRequest:
     from_ref: str | None = None  # None means the commit checked out in the main folder
     origin: str = "cli"
     submission_id: str | None = None
+    model: str | None = None  # in the agent's own words; None means the agent's default
 
 
 @dataclass
@@ -135,10 +136,15 @@ class Job:
     next_profile: str | None = None
     pull_request: str | None = None  # the address of the one made of its work
     landed_at: float | None = None  # when its work was seen to be taken over
+    model: str | None = None  # the one that was asked for; None means the agent's default
 
     def has_landed(self) -> bool:
         """Say whether all its work was taken over. What a later attempt did was not."""
         return self.landed_at is not None and self.landed_at >= (self.finished_at or 0)
+
+    def is_cleared(self) -> bool:
+        """Say whether its worktree was removed because its work is merged. The branch stays."""
+        return self.worktree is None and self.branch is not None
 
 
 @dataclass

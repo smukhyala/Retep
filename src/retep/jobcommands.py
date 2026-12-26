@@ -11,6 +11,8 @@ laid out by jobrender.
 """
 
 import json
+import re
+import shlex
 import sys
 import time
 import uuid
@@ -32,7 +34,7 @@ STATES_FOR = {
     "jobs": None,
     "logs": None,
     "stop": ["queued", "running", "needs_approval", "interrupted"],
-    "resume": ["succeeded", "failed", "cancelled", "needs_approval", "interrupted"],
+    "resume": ["succeeded", "failed", "needs_approval", "interrupted"],
     "approve": ["needs_approval"],
     "review": ["succeeded", "failed", "cancelled", "needs_approval", "interrupted"],
 }
@@ -129,13 +131,13 @@ def run_disallow(args: list[str], as_json: bool) -> int:
 
 
 def run_run(args: list[str], as_json: bool, started: Callable[[str], None] | None = None) -> int:
-    """run <project> <task> [--profile P] [--from REF] [--agent A] [--follow]: start a job.
+    """run <project> <task> [--profile P] [--from REF] [--agent A] [--model M] [--follow]: start a job.
 
     started, if given, is called with the job's ID.
     With --follow, the exit code is 0 only if the job succeeds or Ctrl-C ends the watching.
     """
-    usage = "run <project> <task> [--profile P] [--from REF] [--agent A] [--follow | --async] [--json]"
-    words, options = _parse(args, ["--profile", "--from", "--agent"], ["--follow", "--async"], usage)
+    usage = "run <project> <task> [--profile P] [--from REF] [--agent A] [--model M] [--follow | --async] [--json]"
+    words, options = _parse(args, ["--profile", "--from", "--agent", "--model"], ["--follow", "--async"], usage)
     if len(words) < 2:
         raise _usage(usage)
     task = " ".join(words[1:])
@@ -150,6 +152,7 @@ def run_run(args: list[str], as_json: bool, started: Callable[[str], None] | Non
         "profile": options.get("--profile", "edit"),
         "agent": options.get("--agent"),
         "from_ref": options.get("--from"),
+        "model": options.get("--model"),
         "origin": "cli",
         "submission_id": _new_submission(),
     }
@@ -213,18 +216,24 @@ def _submit(daemon_client, body: dict) -> dict:
 
 
 def run_jobs(args: list[str], as_json: bool) -> int:
-    """jobs [<id>]: list jobs, or show one."""
-    if len(args) > 1:
-        raise _usage("jobs [<id>] [--json]")
-    if args:
-        answer = client.Client().get(_job_path(args[0]))
-    else:
-        answer = client.Client().get("/jobs")
+    """jobs [<project> | <id> | copies]: list jobs, or show one."""
+    if args and args[0] == "copies":
+        from retep import copiescommand  # It imports this module.
+
+        return copiescommand.run_copies(args[1:], as_json)
+    for arg in args:
+        if arg.startswith("--"):
+            raise _usage("jobs [<project> | <id> | copies] [--json]")
+    # A project's name with spaces may come unquoted.
+    answer = _jobs_or_job(" ".join(args)) if args else client.Client().get("/jobs")
     if as_json:
         _print_json(answer)
-    elif args:
+    elif "job" in answer:
         # Without cropping, the terminal wraps long commands, and they can be copied whole.
         Console().print(jobrender.render_job(answer["job"], time.time()), crop=False)
+    elif args and not answer["jobs"]:
+        name = render.clean(answer["project"])
+        print(f"No jobs in {name} yet. Start one: retep run {shlex.quote(name)} <task>")
     else:
         Console().print(jobrender.render_jobs(answer["jobs"], time.time()))
         if answer["jobs"]:
@@ -232,12 +241,35 @@ def run_jobs(args: list[str], as_json: bool) -> int:
     return 0
 
 
+def _jobs_or_job(name: str) -> dict:
+    """Return the job whose ID starts this way, or else the jobs of the project with this name."""
+    daemon_client = client.Client()
+    in_project = "/jobs?project=" + quote(name, safe="")
+    if re.fullmatch(r"[0-9a-f]+", name) is None:
+        return daemon_client.get(in_project)
+    try:
+        return daemon_client.get(_job_path(name))
+    except client.RequestFailed as error:
+        no_job = error
+    try:
+        return daemon_client.get(in_project)
+    except client.RequestFailed:
+        raise no_job from None
+
+
+def fits(name: str, job: dict) -> bool:
+    """Say whether a command that takes a job can be used on this one."""
+    states = STATES_FOR[name]
+    if name == "resume" and jobrender.is_cleared(job):
+        return False
+    return states is None or job["state"] in states
+
+
 def _which(name: str) -> int:
     """Without an ID, list the newest jobs that a command can be used on."""
-    states = STATES_FOR[name]
     jobs = []
     for job in client.Client().get("/jobs")["jobs"]:
-        if states is None or job["state"] in states:
+        if fits(name, job):
             jobs.append(job)
     if not jobs:
         print(f"There is no job for {name} now. All jobs: retep jobs", file=sys.stderr)
@@ -409,7 +441,7 @@ def _print_request(job: dict, report: dict, out) -> None:
 def _print_started(job: dict) -> None:
     job_id = render.clean(job["id"])
     print(f"Job {job_id} is {render.state_name(job['state'])}.")
-    print(f"Runs: {render.clean(job['agent'])}, with the profile {render.clean(job['profile'])}")
+    print(f"Runs: {jobrender.agent_name(job)}, with the profile {render.clean(job['profile'])}")
     if job["base_commit"] is not None:
         start = render.clean(job["base_commit"])[:12]
         if job["base_ref"] is not None:

@@ -35,7 +35,7 @@ def is_taken_over(folder: Path, job: Job) -> bool:
         tip = run_git(folder, ["rev-parse", "--verify", "--quiet", f"refs/heads/{job.branch}^{{commit}}"]).strip()
         if tip == job.base_commit:
             return False  # Its commit was undone, perhaps to make another of the changes.
-        if _is_on_own_branch(folder, tip):
+        if is_on_own_branch(folder, tip):
             return True
         # A commit that changes nothing would be the same everywhere.
         names = []
@@ -43,7 +43,7 @@ def is_taken_over(folder: Path, job: Job) -> bool:
             names.append(":(top,literal)" + name)
         refs = ["origin/HEAD"]
         # The person may have checked out the job's own commit, only to look at it.
-        if _is_on_own_branch(folder, "HEAD"):
+        if is_on_own_branch(folder, "HEAD"):
             refs.insert(0, "HEAD")
         for ref in refs:
             if _differs(folder, job.base_commit, tip, names) and not _differs(folder, ref, tip, names):
@@ -54,7 +54,7 @@ def is_taken_over(folder: Path, job: Job) -> bool:
     return False
 
 
-def _is_on_own_branch(folder: Path, commit: str) -> bool:
+def is_on_own_branch(folder: Path, commit: str) -> bool:
     """Say whether a commit is on a branch that is not Retep's."""
     own = ["--exclude=retep/*", "--branches", "--exclude=*/retep/*", "--remotes"]
     return run_git(folder, ["rev-list", "--max-count=1", commit, "--not", *own]).strip() == ""

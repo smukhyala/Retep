@@ -169,9 +169,21 @@ def has_landed(job: dict) -> bool:
     return job.get("landed_at") is not None and job["landed_at"] >= (job["finished_at"] or 0)
 
 
+def is_cleared(job: dict) -> bool:
+    """Say of a job as the daemon gives it what models.Job.is_cleared says."""
+    return job.get("worktree") is None and job.get("branch") is not None
+
+
+def agent_name(job: dict) -> str:
+    """Name a job's agent, with the model if one was chosen."""
+    if job.get("model"):
+        return f"{clean(job['agent'])} ({clean(job['model'])})"
+    return clean(job["agent"])
+
+
 def _fact_lines(job: dict, now: float) -> list[Text]:
     """Say who runs the job, when, and where its work is."""
-    summary = [clean(job["agent"]), clean(job["profile"])]
+    summary = [agent_name(job), clean(job["profile"])]
     if job["origin"] == "icloud":
         summary.append("from phone")
     summary.append("submitted " + age(job["created_at"], now))
@@ -245,8 +257,9 @@ def _next_steps(job: dict, now: float) -> list[tuple[str, str]]:
     elif state in ("failed", "succeeded"):
         if state == "failed":
             steps.append(("See all output, with setup:", f"retep logs {job_id} --raw"))
-            steps.append(("Try again, with a message if you like:", f"retep resume {job_id}"))
-        else:
+            if not is_cleared(job):
+                steps.append(("Try again, with a message if you like:", f"retep resume {job_id}"))
+        elif not is_cleared(job):
             steps.append(("Ask for more:", f'retep resume {job_id} "<message>"'))
     return steps
 

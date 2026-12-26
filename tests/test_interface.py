@@ -158,7 +158,7 @@ class Known:
     """What a LiveState would have heard."""
 
     def jobs(self):
-        return [job("7f3a01", "running"), job("81c004", "needs_approval"), job("99dd05", "succeeded")]
+        return [job("7f3a01", "running"), job("81c004", "needs_approval"), job("99dd05", "succeeded"), job("9a0b1c", "cancelled")]
 
     def projects(self):
         return ["engine", "My App", "bad\x1bname"]
@@ -189,6 +189,10 @@ def complete(text):
         ("/approve ", ["81c004"]),
         ("/stop ", ["7f3a01", "81c004"]),
         ("/resume 9", ["99dd05"]),
+        ("/review 9", ["99dd05", "9a0b1c"]),
+        ("/jobs c", ["copies"]),
+        ("/jobs e", ["engine"]),
+        ("/run engine fix --model ", []),
         ("/projects al", ["allow"]),
         ("/projects allow e", ["engine"]),
         ("/daemon re", ["restart"]),

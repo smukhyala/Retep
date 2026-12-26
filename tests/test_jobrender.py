@@ -202,3 +202,14 @@ def test_a_phone_job_says_so():
 def test_failed_job_can_be_tried_again_without_a_message():
     text = show(render_job(job(state="failed"), NOW))
     assert "\n    retep resume 7f3a01\n" in text and "Ask for more" not in text
+
+
+def test_a_job_whose_copy_was_cleared_is_not_said_to_go_on():
+    text = show(render_job(job(worktree=None), NOW))
+    assert "branch retep/7f3a01" in text and "retep resume" not in text
+    # In a folder without a repository there never was a copy.
+    assert "retep resume" in show(render_job(job(worktree=None, branch=None), NOW))
+
+
+def test_a_chosen_model_is_shown():
+    assert "codex (opus) · edit" in show(render_job(job(model="opus"), NOW))

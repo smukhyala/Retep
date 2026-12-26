@@ -49,7 +49,7 @@ Every command works in the shell, as `retep status`, and in the interface, as `/
 |---|---|
 | `guide`, `guide <topic>`, `guide all` | Show how to begin, or explain one part or everything with examples |
 | `help`, `help <command>` | List all commands, or explain one with its examples |
-| `init` | Approve the folders to look in |
+| `init` | Approve the folders to look in. It suggests only usual ones that are there |
 | `connect canvas`, `connect canvas off` | Connect Canvas for reading, after asking for a token, or disconnect it. `connect canvas <site>` is for a Canvas other than bCourses |
 | `assignments` | List what is not handed in on Canvas. Canvas is slow, so an answer under two minutes old is shown again. `--refresh` asks in any case |
 | `connect google` | Connect Gmail and Google Calendar for reading, with a Google client of your own. It explains the steps. `connect google add` adds another account, such as a school one, which needs a client of its own. `connect google <address>` signs in again. With `--mail-only`, Retep asks for no access to that account's calendar |
@@ -84,8 +84,9 @@ Every command works in the shell, as `retep status`, and in the interface, as `/
 | `projects relink <name> <path>` | Reconnect a project that moved |
 | `projects allow <name>` | Let agents run in a project, after showing its folder and setup command. `--setup CMD` or `--no-setup` replaces the proposed command |
 | `projects disallow <name>` | Refuse new jobs there |
-| `run <project> <task>` | Start a job. Options: `--profile read`, `edit` (the default) or `edit+network`, `--from REF`, `--agent codex` (the default) or `claude`, `--follow`. With `--follow` it exits with 1 unless the job succeeds |
-| `jobs`, `jobs <id>` | List jobs, newest first, or show one with its report, branch, changed files and next step |
+| `run <project> <task>` | Start a job. Options: `--profile read`, `edit` (the default) or `edit+network`, `--from REF`, `--agent codex` (the default) or `claude`, `--model NAME` in that agent's own words, `--follow`. With `--follow` it exits with 1 unless the job succeeds |
+| `jobs`, `jobs <project>`, `jobs <id>` | List jobs, newest first, also those of one project alone, or show one with its report, branch, changed files and next step |
+| `jobs copies` | Show the copies that finished jobs left, with their sizes, and clear those whose work is merged, after asking. One with uncommitted or unmerged work stays. `--json` only lists |
 | `review`, `review <id>` | List the jobs whose changes wait for you, or show what one changed, then run the tests, open a pull request, ask for a fix or discard the work. Each asks first. `--diff` prints the changes at once |
 | `handoff <project or id>` | Go on with a Claude session in Codex, or the other way, in the same folder. `--show` prints what the other agent would be told, `--to` chooses it |
 | `remember <project> <note>`, `remember` | Keep a note that every new agent job there gets, or list the notes. `--everywhere` is for all projects |

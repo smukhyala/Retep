@@ -350,3 +350,14 @@ def test_a_failed_run_says_why(agent, tmp_path):
     assert agent.failure(output) == "You are not signed in."
     output.write_text(result() + "\n")
     assert agent.failure(output) is None
+
+
+def test_a_model_is_the_value_of_its_option(program, agent, request_for):
+    request = request_for(session_id="s-1")
+    assert "--model" not in agent.launch(request).command
+    request.model = "opus[1m]"
+    command = agent.launch(request).command
+    assert value(command, "--model") == "opus[1m]" and value(command, "--resume") == "s-1"
+    request.model = "--settings"
+    with pytest.raises(ValueError, match="not the name of a model"):
+        agent.launch(request)

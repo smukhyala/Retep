@@ -634,3 +634,34 @@ def test_each_attempt_has_an_empty_mark_before_its_command_is_made(world, monkey
         # Where the supervisor looks for it.
         marks.append((world.folder(job.id, number) / processes.SANDBOX_MARK, []))
     assert found == marks
+
+
+def test_a_model_reaches_the_agent_and_stays_for_the_next_attempt(running):
+    job = running.wait(running.submit("fake:edit", model="opus[1m]").id)
+    assert job.model == "opus[1m]" and running.agent.requests[-1].model == "opus[1m]"
+    assert "fake (opus[1m])" in running.runner.events(job.id)[0].text
+    running.runner.resume(job.id, "more")
+    running.agent.wait_for_launches(2)
+    running.wait(job.id)
+    assert running.agent.requests[-1].model == "opus[1m]"
+    assert running.wait(running.submit("fake:edit").id).model is None
+    assert running.agent.requests[-1].model is None
+
+
+def test_a_model_does_not_go_to_another_agent(running):
+    other = FakeAgent(running.agent.control)
+    other.name = "other"
+    agents_base.register(other)
+    job = running.wait(running.submit("fake:edit", model="opus").id)
+    queued = running.runner.resume(job.id, "more", "other")
+    assert queued.model is None and "model opus" in queued.note
+    running.agent.wait_for_launches(2)
+    running.wait(job.id)
+    assert other.requests[-1].model is None
+
+
+@pytest.mark.parametrize("model", ["", "--yolo", "-m", "a b", 'x"y', "a\nb", "x" * 101])
+def test_what_cannot_be_a_model_is_refused_before_there_is_a_job(running, model):
+    with pytest.raises(ValueError, match="not the name of a model"):
+        running.submit("fake:edit", model=model)
+    assert running.jobs.jobs() == []

@@ -248,6 +248,13 @@ Claude made these without asking Sanjay, on 21 and 22 December 2026. Each line s
 - **I48** A pull request that asks for the person's review can come first in `today`, unless it is a draft or untouched for a month. Issues assigned to them are shown, but not put first.
   - Why: Somebody waits for a review. An issue has no date, and people often assign themselves more than a day's work.
   - If wrong: change `first_items` in `today.py`. A review asked of a team they are in counts too: `user-review-requested` in `github.py` would leave those out.
+- **I49** `jobs copies` removes only a finished job's worktree, and keeps its branch, record and diff. Such a job cannot be resumed.
+  - Why: The worktree is what takes the space, and with the branch no commit can be lost. What git ignores in it goes too, and the question says so.
+  - It decides by what git finds on this Mac at that moment, and not by an earlier note that the work was merged: somebody may have committed since. Work merged only on GitHub counts after a `git pull`.
+  - If wrong: `git worktree add <folder> retep/<id>` makes the copy again.
+- **I50** Retep checks only the form of a model's name, and hands it to the agent as one value. It stays with the job, but not when another agent takes over.
+  - Why: The vendors change their models too often for a list here.
+  - If wrong: a name that does not exist makes the job fail with what the agent says.
 
 ## Used-up plans
 

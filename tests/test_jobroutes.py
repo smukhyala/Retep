@@ -325,3 +325,12 @@ def test_hidden_project_cannot_be_allowed(client, jobs, store, app_folder):
     detail = refused(client.post("/projects/allow", json={"name": "app", "setup_command": None}))
     assert detail == "There is no project named app."
     assert jobs.permission(store.projects()[0].id) == (False, None)
+
+
+def test_jobs_of_one_project(client, app_folder):
+    body = {"project": "app", "prompt": "x", "model": "opus"}
+    made = client.post("/jobs", json=body).json()["job"]
+    assert made["model"] == "opus"
+    answer = client.get("/jobs", params={"project": "APP"}).json()
+    assert answer["project"] == "app" and [one["id"] for one in answer["jobs"]] == [made["id"]]
+    assert "no job or project nope" in refused(client.get("/jobs", params={"project": "nope"}))

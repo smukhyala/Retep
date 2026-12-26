@@ -66,3 +66,12 @@ def test_the_picture_fits_its_width(width):
     for line in lines:
         assert len(line) <= portrait.WIDTH
         assert line.rstrip() == line.ljust(portrait.WIDTH)[::-1].rstrip()
+
+
+def test_help_for_one_command_explains_only_that():
+    for name, command in commands.COMMANDS.items():
+        output = " ".join(shell("help", name).output.split())
+        assert output.startswith(f"/{name} {command.help}"), name
+        for line in shell("help", name).output.splitlines():
+            if line.startswith("  /"):
+                assert line.split()[0] == "/" + name

@@ -229,7 +229,7 @@ def _choose(daemon: client.Client, path: str, job: dict, diff: str) -> int:
                 choices[2] = ("pr", "send the latest changes to the pull request")
         if job["state"] == "needs_approval":
             choices.append(("approve", "answer what it asks for"))
-        elif job["state"] != "cancelled":
+        elif job["state"] != "cancelled" and not jobrender.is_cleared(job):
             choices.append(("fix <what>", "ask the agent for a change"))
         if job["worktree"]:
             choices.append(("discard", "remove its branch and copy"))

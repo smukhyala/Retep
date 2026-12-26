@@ -9,6 +9,7 @@ from retep.agents.base import (
     LaunchRequest,
     ParsedEvent,
     base_environment,
+    check_model,
     register,
 )
 from retep.agents.output import bounded, clean, message_text, parse_object, parse_report
@@ -44,6 +45,7 @@ class ClaudeAgent(Agent):
             raise ValueError(problem)
         if request.profile not in PROFILES:
             raise ValueError(f"There is no profile named {request.profile}.")
+        check_model(request.model)
         if request.common_dir is None:
             raise ValueError(
                 "Claude Code leaves a folder where it works, so it takes no jobs in a project"
@@ -83,7 +85,7 @@ class ClaudeAgent(Agent):
         )
         schema = request.schema.read_text(encoding="utf-8")
         command = claude_cli.build_command(
-            claude_cli.find_claude(), writes, settings, schema, request.session_id
+            claude_cli.find_claude(), writes, settings, schema, request.session_id, request.model
         )
         environment = base_environment()
         environment["CLAUDE_CODE_TMPDIR"] = str(temporary)
