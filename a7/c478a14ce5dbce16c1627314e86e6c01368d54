@@ -1,0 +1,21 @@
+src/retep/yesterday.py
+  s_cc40409b0fa6e7::t_60af43152ea569 74,76,98
+tests/test_projectpage.py
+  s_cc40409b0fa6e7::t_76d919a6bb04b8 236-244
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "a7c478a14ce5dbce16c1627314e86e6c01368d54",
+  "prompts": {},
+  "sessions": {
+    "s_cc40409b0fa6e7": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "672c1a94-5895-4cfc-9d61-40e03d0aa4b5",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "smukhyala <smukhyala@gmail.com>"
+    }
+  }
+}
