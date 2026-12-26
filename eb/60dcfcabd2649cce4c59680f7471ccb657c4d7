@@ -1,0 +1,23 @@
+src/retep/projectpage.py
+  s_cc40409b0fa6e7::t_bac860aeb4399c 16,20,62,89,95-97
+tests/test_daemon.py
+  s_cc40409b0fa6e7::t_1768cbf2a56870 554
+tests/test_projectpage.py
+  s_cc40409b0fa6e7::t_af689b94098a0e 12,19,156-163
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "eb60dcfcabd2649cce4c59680f7471ccb657c4d7",
+  "prompts": {},
+  "sessions": {
+    "s_cc40409b0fa6e7": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "672c1a94-5895-4cfc-9d61-40e03d0aa4b5",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "smukhyala <smukhyala@gmail.com>"
+    }
+  }
+}
