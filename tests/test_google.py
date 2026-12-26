@@ -376,6 +376,7 @@ def test_signing_in_from_the_file_to_the_calendar(monkeypatch, capsys, person, r
     assert scopes == [google.SCOPES, [google.MAIL_SCOPE]]
     assert unpack(secrets["google:school@example.edu"])["mail_only"] is True
     answer = server.get("/google").json()
+    assert titles(answer, "accounts", "mail_only") == [False, True]
     assert titles(answer, "events", "account") and "school@example.edu" not in titles(answer, "events", "account")
     assert "school@example.edu" in titles(answer, "mail", "account")
     exchange = parse_qs(servers.requests[before].content.decode())

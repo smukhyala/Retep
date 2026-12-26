@@ -199,8 +199,8 @@ def add_personal(parts: list, view: dict, now: float) -> None:
             parts.append(Text("  All of it: retep mail", style="dim"))
 
 
-def next_day(events: list[dict], now: float) -> list[dict]:
-    """Return what is on now or starts within 24 hours, in order, each event once."""
+def next_day(events: list[dict], now: float, seconds: float = DAY) -> list[dict]:
+    """Return what is on now or starts within 24 hours, or seconds, in order, each event once."""
 
     def begin(event: dict) -> float:
         return event["start"]
@@ -210,7 +210,7 @@ def next_day(events: list[dict], now: float) -> list[dict]:
     for event in sorted(events, key=begin):
         # Somebody invited at two addresses has it in both accounts.
         same = (event["title"], event["start"], event["end"])
-        if event["end"] > now and event["start"] < now + DAY and same not in seen:
+        if event["end"] > now and event["start"] < now + seconds and same not in seen:
             seen.add(same)
             ahead.append(event)
     return ahead

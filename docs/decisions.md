@@ -245,6 +245,9 @@ Claude made these without asking Sanjay, on 21 and 22 December 2026. Each line s
 - **I47** One reminder an evening, only with notifications on, and none if nothing is due.
   - Why: Several would soon be ignored. It says "still open", because Retep may not know of work handed in elsewhere.
   - If wrong: `notify evening off`.
+- **I48** `week` shows free time only from 09:00 to 21:00, in stretches of an hour or more, and none if a calendar is missing or was last read over a day ago.
+  - Why: An empty day in a calendar that was not read is not a free day. All-day events are often reminders, so they do not count as busy, and the screen says so.
+  - If wrong: change `FROM_HOUR`, `TO_HOUR` and `FREE_SECONDS` in `week.py`.
 
 ## Safety
 

@@ -198,6 +198,7 @@ def complete(text):
         ("/todo auto ", ["mail", "granola", "jobs"]),
         ("/todo auto mail o", ["on", "off"]),
         ("/help fol", ["folders"]),
+        ("/we", ["/week"]),
         ("plain words", []),
     ],
 )
