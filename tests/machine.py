@@ -39,9 +39,9 @@ import os
 import sys
 
 prompt = sys.stdin.read()
-with open(os.environ["RETEP_TEST_PROMPT"], "w") as handle:
+with open(PROMPT_FILE, "w") as handle:
     handle.write(prompt)
-if os.path.exists(os.environ["RETEP_TEST_PROMPT"] + ".fail"):
+if os.path.exists(PROMPT_FILE + ".fail"):
     sys.exit(7)
 data = prompt.split("<facts>")[-1].split("</facts>")[0]
 cited = None
@@ -85,7 +85,6 @@ class Machine:
             "COLUMNS": "200",
             "LANG": "en_US.UTF-8",
             "RETEP_TEST_PID": str(os.getpid()),
-            "RETEP_TEST_PROMPT": str(self.prompt),
         }
 
     def _make_programs(self) -> None:
@@ -95,7 +94,9 @@ class Machine:
         (self.base / "guard" / "sitecustomize.py").write_text(PROCESS_GUARD)
         # PATH holds only these two programs, so a real Codex can never be found.
         codex = self.base / "bin" / "codex"
-        codex.write_text(f"#!{sys.executable}\n{FAKE_CODEX}")
+        # Codex gets few variables from the daemon, so the path is written into the script.
+        prompt_file = f"PROMPT_FILE = {str(self.prompt)!r}"
+        codex.write_text(f"#!{sys.executable}\n{prompt_file}\n{FAKE_CODEX}")
         codex.chmod(0o755)
         wrapper = self.base / "bin" / "git"
         wrapper.write_text(f'#!/bin/sh\nexec "{which("git")}" "$@"\n')
