@@ -1,0 +1,31 @@
+README.md
+  s_cc40409b0fa6e7::t_a4f0e58af78022 57
+src/retep/askcommand.py
+  s_cc40409b0fa6e7::t_49f2f8549b5445 30,36-40,64-65,76
+src/retep/commands.py
+  s_cc40409b0fa6e7::t_d9ac4332feea0f 138-139
+src/retep/explain.py
+  s_cc40409b0fa6e7::t_46bf0f00d4380b 7,49,53,68-69,74-78
+src/retep/guide.py
+  s_cc40409b0fa6e7::t_ed2e1642eff65f 31,35
+src/retep/reasoner/codex.py
+  s_cc40409b0fa6e7::t_4dbd242e758f2c 50,77,82,165-169
+tests/test_reasoner.py
+  s_cc40409b0fa6e7::t_9b9d887e2e334c 180
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "3b3a7d25918cb60d24f9861626b8bab3477a53d1",
+  "prompts": {},
+  "sessions": {
+    "s_cc40409b0fa6e7": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "672c1a94-5895-4cfc-9d61-40e03d0aa4b5",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "smukhyala <smukhyala@gmail.com>"
+    }
+  }
+}
