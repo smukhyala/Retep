@@ -1,0 +1,25 @@
+src/retep/runner.py
+  s_cc40409b0fa6e7::t_4a1cf40036e164 187-188,197-199,422-426,430-431,433,580-582,803-807,840-846
+src/retep/supervisor.py
+  s_cc40409b0fa6e7::t_024e6d60dfc82c 13-15
+src/retep/waiting.py
+  s_cc40409b0fa6e7::t_ed7e64e8bec6f0 4,6-7,37,54-58,62-74
+tests/test_waiting.py
+  s_cc40409b0fa6e7::t_cc2e9be50f4751 150-191
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "17f38758e6c7a102cb319d4a643ed3a943a40726",
+  "prompts": {},
+  "sessions": {
+    "s_cc40409b0fa6e7": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "672c1a94-5895-4cfc-9d61-40e03d0aa4b5",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "smukhyala <smukhyala@gmail.com>"
+    }
+  }
+}
