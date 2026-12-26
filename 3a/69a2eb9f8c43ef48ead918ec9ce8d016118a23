@@ -1,0 +1,45 @@
+src/retep/canvascommands.py
+  s_cc40409b0fa6e7::t_369d2fdf0d2e94 107,123-124
+src/retep/commands.py
+  s_cc40409b0fa6e7::t_9478c2130c03f9 137,145,159-163,169-170,209,607-612
+src/retep/completion.py
+  s_cc40409b0fa6e7::t_79830a6a70daf7 14,115-116
+src/retep/connectcommands.py
+  s_cc40409b0fa6e7::t_e00ac0e7ce6860 141
+src/retep/github.py
+  s_cc40409b0fa6e7::t_f1ae3a4a743337 43-46,84
+src/retep/googlecommands.py
+  s_cc40409b0fa6e7::t_236c1a07079db7 199,234-237
+src/retep/jobcommands.py
+  s_cc40409b0fa6e7::t_0fff528a75bd1e 30-39,230-231,235-249,254-255,276-277,296-297,314-315
+src/retep/jobrender.py
+  s_cc40409b0fa6e7::t_578af6dd5df0a8 21-27,84-85
+src/retep/livestate.py
+  s_cc40409b0fa6e7::t_28bc221cbdd703 7,108-109,117
+src/retep/today.py
+  s_cc40409b0fa6e7::t_82fd95f9b13108 48-49,253
+src/retep/usage.py
+  s_cc40409b0fa6e7::t_62081e6870065e 403
+tests/test_interface.py
+  s_cc40409b0fa6e7::t_7191ecefa77d6d 261
+tests/test_jobcommands.py
+  s_cc40409b0fa6e7::t_7e038b79511c2b 209,214-226,433,435-437
+tests/test_today.py
+  s_cc40409b0fa6e7::t_39c4d0ae770792 208-224
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "3a69a2eb9f8c43ef48ead918ec9ce8d016118a23",
+  "prompts": {},
+  "sessions": {
+    "s_cc40409b0fa6e7": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "672c1a94-5895-4cfc-9d61-40e03d0aa4b5",
+        "model": "unknown"
+      },
+      "human_author": "smukhyala <smukhyala@gmail.com>"
+    }
+  }
+}
