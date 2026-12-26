@@ -58,7 +58,7 @@ Every command works in the shell, as `retep status`, and in the interface, as `/
 | `ask <question>` | Codex answers from facts about projects and jobs, and says which. Only with `--personal` do calendar, assignments, mail subjects, course file names and note titles go along, for that one question |
 | `connect school <folder>`, `connect school off` | Choose a folder with a folder per term in it, such as `Fall2026`. Nothing else in it is looked at |
 | `work <what you need to do>` | Sort what you say into your to-do list, with dates and categories |
-| `todo`, `todo all` | What is due and new, or everything by category. Also `complete`, `assign date`, `move`, `delete`, `run`, `week` and `auto` |
+| `todo`, `todo all` | What is due and new, or everything by category. `todo <number>` shows one. Also `add`, `complete`, `assign date`, `move`, `delete`, `run`, `week` and `auto` |
 | `harvest`, `harvest mail <id>` | Find to-dos in notes you copied, or in one mail |
 | `do <number>` | Act on one of the things `today` put first. It opens it, or suggests a job and asks before starting it |
 | `school` | List courses by term, and the documents changed last. Only names and dates are read |

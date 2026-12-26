@@ -215,6 +215,15 @@ Claude made these without asking Sanjay, on 21 and 22 December 2026. Each line s
 - **I37** `--async` runs a normal job that is told the person is away. Tasks for Skydive wait in the to-do list.
   - Why: Skydive takes no task from other programs, and OpenAI does not say that it works on a locked Mac.
   - If wrong: replace `skydive.py` when it has an official way in.
+- **I38** When no model answers, `work` keeps each line as it was typed, under Personal.
+  - Why: What somebody wants to remember must not be lost because Codex is away.
+  - If wrong: `todo move` and `todo assign date` sort it by hand.
+- **I39** A name with a typing mistake is only guessed at. A number in a name has to be the same.
+  - Why: Finishing "HW 15" for "hw 1" would go unnoticed.
+  - If wrong: the item's number always works.
+- **I40** A new due date from Canvas replaces the old one, unless the person chose another day. In the short list, Canvas work leaves a week after its day.
+  - Why: Canvas often cannot tell that something was done elsewhere, so such work would stay at the top all term.
+  - If wrong: `todo all` and `assignments` still show it.
 
 ## Safety
 

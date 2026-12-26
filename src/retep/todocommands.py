@@ -1,5 +1,7 @@
 """The commands work, todo and harvest."""
 
+import difflib
+import shlex
 import subprocess
 import sys
 import time
@@ -9,20 +11,26 @@ from rich.console import Console, Group
 from rich.text import Text
 
 from retep import client, jobcommands, todo
-from retep.render import add_section, ago, clean, grid
+from retep.render import add_section, ago, clean, first_line, grid
 
 WORK_USAGE = "work <what you need to do, in your own words> [--json]"
 TODO_USAGE = (
-    "todo [all | done | week | read | complete <item> | delete <item> | reopen <number>"
+    "todo [all | <number> | add <text> | done | week | read | complete <item> | delete <item> | reopen <number>"
     " | assign date <item> <date> | move <item> <category> | run <item>"
     " | auto [mail | granola | jobs] [on | off] | block <sender> | unblock <sender>] [--json]"
 )
 HARVEST_USAGE = "harvest [mail <id> | note <id>] [--json]"
-THINK_TIMEOUT = 150
+VERBS = [
+    "all", "add", "done", "week", "read", "complete", "delete", "reopen", "assign", "move", "run", "auto",
+    "block", "unblock",
+]
+MAX_LENGTH = 60_000  # characters of a text that the daemon takes
 READ_TIMEOUT = 600
 SOON_DAYS = 7
+LATE_DAYS = 7  # Canvas often cannot tell that something was done, so older work leaves the short list
 MAX_SHORT = 15
-FROM = {"mail": "mail", "granola": "Granola", "canvas": "Canvas", "paste": "pasted"}
+MAX_DONE = 40
+FROM = {"mail": "mail", "granola": "Granola", "canvas": "Canvas", "paste": "pasted text"}
 AUTO = {
     "mail": "The text of Primary mail goes to Codex (OpenAI) to find to-dos",
     "granola": "The text of new Granola notes goes to Codex (OpenAI) to find to-dos",
@@ -47,6 +55,14 @@ def due_words(due: float | None, now: float) -> str:
     return f"{day.day} {day.strftime('%b')}" + ("" if day.year == date.fromtimestamp(now).year else f" {day.year}")
 
 
+def day_words(due: float, now: float) -> str:
+    """Say when something is due, always with the date, so that a wrong day is noticed."""
+    words = due_words(due, now)
+    day = date.fromtimestamp(due)
+    short = f"{day.day} {day.strftime('%b')}"
+    return words if words.startswith(short) else f"{words}, {short}"
+
+
 def order(item: dict) -> tuple:
     """Sort by day, those without one last."""
     return (item["due"] is None, item["due"] or 0, item["id"])
@@ -56,7 +72,7 @@ def rows_of(items: list[dict], now: float) -> list[tuple[str, ...]]:
     """Return number, day and title of each item, with where it came from."""
     rows = []
     for item in sorted(items, key=order):
-        text = clean(item["title"])
+        text = first_line(item["title"], todo.MAX_TITLE)
         notes = []
         if item["source"] in FROM:
             notes.append("from " + FROM[item["source"]])
@@ -77,17 +93,27 @@ def render_todos(items: list[dict], now: float, everything: bool) -> Group:
         return Group(Text("Nothing to do. Add something: retep work <what you need to do>"))
     if not everything:
         pressing = []
+        later = []
         rest = 0
         for item in sorted(items, key=order):
             soon = item["due"] is not None and item["due"] < now + SOON_DAYS * 86400
-            if (soon or item["is_new"]) and len(pressing) < MAX_SHORT:
+            if item["source"] == "canvas" and soon and item["due"] < now - LATE_DAYS * 86400:
+                rest += 1
+            elif soon or item["is_new"]:
                 pressing.append(item)
             else:
-                rest += 1
+                later.append(item)
+        # A short list shows whole. Of a long one, only what presses.
+        if len(pressing) + len(later) > MAX_SHORT:
+            rest += len(later) + len(pressing[MAX_SHORT:])
+            pressing = pressing[:MAX_SHORT]
+            later = []
         if pressing:
             add_section(parts, "TO DO, THIS WEEK AND NEW", grid(rows_of(pressing, now)))
         else:
             parts.append(Text("Nothing is due this week."))
+        if later:
+            add_section(parts, "LATER, OR WITHOUT A DATE", grid(rows_of(later, now)))
         if rest:
             parts.append(Text(f"\n{rest} more: retep todo all", style="dim"))
     else:
@@ -113,7 +139,7 @@ def show_added(added: list[dict], as_json: bool, nothing: str) -> int:
         print(f"Added {len(added)}:")
         rows = []
         for item in added:
-            rows.append((str(item["id"]), clean(item["category"]), due_words(item["due"], now), clean(item["title"])))
+            rows.append((str(item["id"]), clean(item["category"]), due_words(item["due"], now), first_line(item["title"], todo.MAX_TITLE)))
         Console().print(grid(rows))
         print("Not right? retep todo delete <number>, or: retep todo assign date <number> <date>")
     return 0
@@ -125,9 +151,18 @@ def run_work(args: list[str], as_json: bool) -> int:
     text = " ".join(words).strip()
     if not text:
         raise jobcommands._usage(WORK_USAGE)
+    if len(text) > MAX_LENGTH:
+        print(f"That is too long for one go: {len(text):,} characters. Give at most {MAX_LENGTH:,}.", file=sys.stderr)
+        return 1
     _say("Sorting that into your list…")
-    answer = client.Client().post("/todos/work", {"text": text}, timeout=THINK_TIMEOUT)
-    return show_added(answer["added"], as_json, "Nothing new in that: it is on your list already, or holds no task.")
+    answer = client.Client().post("/todos/work", {"text": text}, timeout=READ_TIMEOUT)
+    if answer["note"]:
+        print(clean(answer["note"]), file=sys.stderr)
+    nothing = (
+        "Nothing new in that: it is on your list already, or holds no task."
+        " To change a day: retep todo assign date <item> <date>"
+    )
+    return show_added(answer["added"], as_json, nothing)
 
 
 def run_harvest(args: list[str], as_json: bool) -> int:
@@ -166,9 +201,9 @@ def run_harvest(args: list[str], as_json: bool) -> int:
         print("There is no text. Copy your notes first, then: retep harvest", file=sys.stderr)
         return 1
     _say("Looking for to-dos…")
-    answer = daemon.post("/todos/harvest", {"text": text[:60_000], "about": about}, timeout=READ_TIMEOUT)
-    if len(text) > 60_000:
-        print("Only the first 60,000 characters were looked through.", file=sys.stderr)
+    answer = daemon.post("/todos/harvest", {"text": text[:MAX_LENGTH], "about": about}, timeout=READ_TIMEOUT)
+    if len(text) > MAX_LENGTH:
+        print(f"Only the first {MAX_LENGTH:,} characters were looked through.", file=sys.stderr)
     return show_added(answer["added"], as_json, "No new to-dos in that.")
 
 
@@ -188,6 +223,12 @@ def run_todo(args: list[str], as_json: bool) -> int:
         if verb == "all":
             daemon.post("/todos/seen")
         return 0
+    if verb == "add" and rest:
+        return run_work(rest, as_json)
+    if verb == "done" and rest:
+        verb = "complete"
+    if verb.lstrip("#").isdecimal() and not rest:
+        return _details(daemon, int(verb.lstrip("#")), as_json)
     if verb in ("done", "week") and not rest:
         return _finished(daemon, verb == "week", as_json)
     if verb == "read" and not rest:
@@ -197,6 +238,8 @@ def run_todo(args: list[str], as_json: bool) -> int:
             return 1
         _say("Looking through new mail and notes…")
         answer = daemon.post("/todos/read", timeout=READ_TIMEOUT)
+        if answer["error"]:
+            print("Problem: " + clean(answer["error"]), file=sys.stderr)
         return show_added(answer["added"], as_json, "No new to-dos.")
     if verb == "auto" and len(rest) in (0, 2):
         return _auto(daemon, rest, as_json)
@@ -215,19 +258,60 @@ def run_todo(args: list[str], as_json: bool) -> int:
         except ValueError as error:
             print(error, file=sys.stderr)
             return 1
+    if verb not in VERBS:
+        close = difflib.get_close_matches(verb, VERBS, 1)
+        hint = f"Did you mean: retep todo {close[0]}" if close else "To add something: retep todo add <text>. All of it: retep guide todo"
+        print(f'There is no "todo {clean(verb)}". {hint}', file=sys.stderr)
+        return 2
     raise jobcommands._usage(TODO_USAGE)
+
+
+def _details(daemon, number: int, as_json: bool) -> int:
+    """todo <number>: show all that is known about one item."""
+    for item in daemon.get("/todos?done=1")["items"]:
+        if item["id"] != number:
+            continue
+        if as_json:
+            jobcommands._print_json({"item": item})
+            return 0
+        now = time.time()
+        rows = [("In", clean(item["category"]))]
+        if item["due"] is not None:
+            rows.append(("Due", day_words(item["due"], now)))
+        if item["project"]:
+            rows.append(("Project", clean(item["project"])))
+        if item["source"] in FROM:
+            about = f": {clean(item['about'])}" if item["about"] else ""
+            rows.append(("From", FROM[item["source"]] + about))
+        if item["source"] == "canvas":
+            rows.append(("Page", clean(item["source_key"])))
+        if item["job_id"] and item["job_id"] != "refused":
+            rows.append(("Job", clean(item["job_id"])))
+        rows.append(("Added", ago(item["created_at"], now)))
+        if item["state"] == "done":
+            rows.append(("Done", ago(item["finished_at"], now)))
+        parts = []
+        add_section(parts, f"{number}  {clean(item['title'])}", grid(rows))
+        Console().print(Group(*parts))
+        return 0
+    print(f"There is no item {number}. See them: retep todo all", file=sys.stderr)
+    return 1
 
 
 def _change(daemon, verb: str, rest: list[str], as_json: bool) -> int:
     items = daemon.get("/todos")["items"]
     if verb in ("complete", "delete"):
-        item = todo.find(items, " ".join(rest))
         state = {"complete": "done", "delete": "deleted"}[verb]
-        item = daemon.post(f"/todos/{item['id']}/move", {"state": state})["item"]
-        code = _show(item, {"done": "Done", "deleted": "Deleted"}[state], as_json)
-        if not as_json:
-            print(f"To take that back: retep todo reopen {item['id']}")
-        return code
+        moved = []
+        for item in todo.find_all(items, " ".join(rest)):
+            moved.append(daemon.post(f"/todos/{item['id']}/move", {"state": state})["item"])
+        if as_json:
+            jobcommands._print_json({"item": moved[0]} if len(moved) == 1 else {"items": moved})
+            return 0
+        for item in moved:
+            _show(item, {"done": "Done", "deleted": "Deleted"}[state], False)
+        print(f"To take {'that' if len(moved) == 1 else 'one'} back: retep todo reopen {moved[-1]['id']}")
+        return 0
     if verb == "assign":
         if rest[0] == "date":
             rest = rest[1:]
@@ -237,7 +321,7 @@ def _change(daemon, verb: str, rest: list[str], as_json: bool) -> int:
             raise ValueError("Which day? For example: retep todo assign date hw5 Jan 3 (or friday, 2027-01-03, none)")
         item = todo.find(items, split[0])
         item = daemon.post(f"/todos/{item['id']}/change", {"due": split[1], "no_due": split[1] is None})["item"]
-        return _show(item, "Due " + due_words(item["due"], time.time()) if item["due"] else "No date", as_json)
+        return _show(item, "Due " + day_words(item["due"], time.time()) if item["due"] else "No date", as_json)
     if verb == "move":
         for category in todo.CATEGORIES:
             size = len(category.split())
@@ -259,14 +343,18 @@ def _run(item: dict) -> int:
         print("Retep starts no agent on coursework. See the assignment: retep assignments")
         return 1
     if item["project"] is None:
-        print("It belongs to no project. Start it yourself: retep run <project> " + clean(item["title"]))
+        print("It belongs to no project. Start it yourself: retep run <project> " + shlex.quote(clean(item["title"])))
         return 1
-    if item["source"] not in ("you", "paste"):
+    if item["source"] != "you":
         print(f"This came from {FROM[item['source']]}, so somebody else may have worded it. Read it before you start.")
     return docommand._start(item["project"], item["title"], [])
 
 
 def _finished(daemon, week: bool, as_json: bool) -> int:
+
+    def finished(item: dict) -> float:
+        return item["finished_at"]
+
     now = time.time()
     done = []
     slipped = []
@@ -279,14 +367,17 @@ def _finished(daemon, week: bool, as_json: bool) -> int:
             slipped.append(item)
         elif item["due"] is None and item["created_at"] < now - 14 * 86400:
             stale.append(item)
+    done.sort(key=finished, reverse=True)
     if as_json:
         jobcommands._print_json({"done": done, "slipped": slipped, "stale": stale} if week else {"done": done})
         return 0
     parts = []
     rows = []
-    for item in done[-40:]:
-        rows.append((str(item["id"]), ago(item["finished_at"], now), clean(item["title"])))
+    for item in done[:MAX_DONE]:
+        rows.append((str(item["id"]), ago(item["finished_at"], now), first_line(item["title"], todo.MAX_TITLE)))
     add_section(parts, "DONE THIS WEEK" if week else "DONE", grid(rows) if rows else Text("  Nothing yet."))
+    if len(done) > MAX_DONE:
+        parts.append(Text(f"  and {len(done) - MAX_DONE} more: retep todo done --json", style="dim"))
     if week and slipped:
         add_section(parts, "SLIPPED", grid(rows_of(slipped, now)))
     if week and stale:
@@ -319,7 +410,7 @@ def _show(item: dict, what: str, as_json: bool) -> int:
     if as_json:
         jobcommands._print_json({"item": item})
     else:
-        print(f"{what}: {clean(item['title'])}")
+        print(f"{what}: {first_line(item['title'], todo.MAX_TITLE)}")
     return 0
 
 

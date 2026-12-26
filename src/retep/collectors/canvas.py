@@ -33,6 +33,11 @@ class CanvasCollector(MachineCollector):
         with self._lock:
             self._site = None
 
+    def answered_at(self, site: str) -> float | None:
+        """Return when a site last answered this process, or None if it has not."""
+        # Without the lock, which is held for as long as Canvas takes to answer.
+        return self._asked_at if self._site == site else None
+
     def collect(self, context: Context) -> list[Fact]:
         """Return the facts of the last half hour, or ask Canvas."""
         site = context.config.canvas
@@ -55,9 +60,9 @@ class CanvasCollector(MachineCollector):
                 facts.append(self._fact("canvas.assignment", number, assignment, site, now))
             if closed:
                 facts.append(self._fact("canvas.closed", 0, {"courses": closed}, site, now))
-            self._site = site
             self._facts = facts
             self._asked_at = now
+            self._site = site
             return list(facts)
 
     def _fact(self, kind: str, number: int, value: dict, site: str, now: float) -> Fact:

@@ -1,9 +1,10 @@
 """The daemon's routes for the to-do list, all JSON.
 
     GET  /todos?done=        Todos. With done=1, finished ones too
-    POST /todos/work         body {"text"}: what the person has to do, in their words; Added
+    POST /todos/work         body {"text"}: what the person has to do, in their words; Added, and
+                             "note": str | null if no model could be asked
     POST /todos/harvest      body {"text", "about"}: a paste, a mail or a note the person chose; Added
-    POST /todos/read         looks through new mail and notes now; Added
+    POST /todos/read         looks through new mail and notes now; Added and "error"
     POST /todos/seen         {"ok": true}: nothing is new any more
     POST /todos/later        body {"text"}: a task to do in Skydive later; {"item": Todo}
     POST /todos/{id}/change  body {"category"?, "due"?, "no_due"?, "title"?, "job_id"?}; {"item": Todo}
@@ -80,20 +81,31 @@ def add_todo_routes(app: FastAPI, harvester: Harvester, config: Config) -> None:
 
     @app.post("/todos/work")
     def add_work(body: TextRequest):
-        text = {"id": "typed", "kind": "you", "about": "", "text": body.text}
-        return answer(lambda: {"added": harvester.harvest([text], time.time())})
+        def work() -> dict:
+            now = time.time()
+            try:
+                return {"added": harvester.harvest_long("you", "", body.text, now), "note": None}
+            except ReasonerError as error:
+                # What somebody wants to remember must not be lost because a model is away.
+                added = []
+                # Of a long text, a part may have been sorted already.
+                lines = todo.as_typed(body.text, now) if len(body.text) <= todo.MAX_TEXT else []
+                for title, due in lines:
+                    item = todos.add(title, todo.OTHER, now, due)
+                    if item is not None:
+                        added.append(item)
+                if not added:
+                    raise
+                return {"added": added, "note": f"{error} So this was kept as you typed it."}
+
+        return answer(work)
 
     @app.post("/todos/harvest")
     def harvest(body: HarvestRequest):
         def work() -> dict:
             if not (body.text or "").strip():
                 raise ValueError("There is no text to look through.")
-            added = []
-            # Long notes go in parts, so nothing is left out unseen.
-            for start in range(0, len(body.text), todo.MAX_TEXT):
-                part = body.text[start : start + todo.MAX_TEXT]
-                added += harvester.harvest([{"id": "paste", "kind": "paste", "about": body.about, "text": part}], time.time())
-            return {"added": added}
+            return {"added": harvester.harvest_long("paste", body.about, body.text, time.time())}
 
         return answer(work)
 
@@ -103,7 +115,7 @@ def add_todo_routes(app: FastAPI, harvester: Harvester, config: Config) -> None:
             added = harvester.read_new(time.time())
             if harvester.error is not None and not added:
                 raise ValueError(harvester.error)
-            return {"added": added}
+            return {"added": added, "error": harvester.error}
 
         return answer(work)
 
@@ -115,7 +127,10 @@ def add_todo_routes(app: FastAPI, harvester: Harvester, config: Config) -> None:
     @app.post("/todos/later")
     def later(body: TextRequest):
         def work() -> dict:
-            title = todo.tidy_title(body.text)
+            # Skydive gets these words, so they are kept whole or not at all.
+            title = todo.tidy_title(body.text, len(body.text))
+            if not title or len(title) > todo.MAX_TASK:
+                raise ValueError(f"A task for later needs 1 to {todo.MAX_TASK:,} characters.")
             item = todos.add(title, todo.CATEGORIES[-1], time.time())
             if item is None:
                 raise ValueError("That is on the list already.")
@@ -130,13 +145,15 @@ def add_todo_routes(app: FastAPI, harvester: Harvester, config: Config) -> None:
     @app.post("/todos/settings")
     def change_settings(body: SettingsRequest):
         def apply(latest: Config) -> None:
-            blocked = list(latest.todo_block)
+            blocked = []
+            for sender in latest.todo_block:
+                if sender.casefold() != (body.unblock or "").strip().casefold():
+                    blocked.append(sender)
             if body.name is not None:
                 setattr(latest, SWITCHES[body.name], body.on)
-            if body.block and body.block not in blocked:
-                blocked.append(body.block)
-            if body.unblock in blocked:
-                blocked.remove(body.unblock)
+            sender = (body.block or "").strip()
+            if sender and sender not in blocked:
+                blocked.append(sender)
             latest.todo_block = blocked
 
         def work() -> dict:

@@ -1,11 +1,14 @@
 """The to-do list. All mails, notes and tasks here are made up."""
 
+import io
 import time
+from datetime import date
 
 import pytest
 from conftest import git
 from fastapi.testclient import TestClient
 from job_world import World
+from rich.console import Console
 
 from retep import client, commands, daemon, harvester, todo, todocommands
 from retep.models import Fact
@@ -229,8 +232,6 @@ def test_settings_are_switched_and_kept(shell, world, capsys):
 
 
 def test_harvest_reads_what_is_piped_in(shell, thinker, todos, monkeypatch):
-    import io
-
     thinker.items = [task("Book a room", source="paste")]
     monkeypatch.setattr("sys.stdin", io.StringIO("Notes: Pat books a room\n" * 900))
     assert shell("harvest", []) == 0
@@ -264,6 +265,229 @@ def test_days_are_read_as_people_write_them(text, day):
     now = time.mktime((2026, 5, 28, 12, 0, 0, 0, 0, -1))
     due = todo.parse_date(text, now)
     assert (None if due is None else time.strftime("%Y-%m-%d", time.localtime(due))) == day
+
+
+@pytest.mark.parametrize(
+    "text, day",
+    [("in 3 days", "2026-05-31"), ("in two weeks", "2026-06-11"), ("tmrw", "2026-05-29"), ("this friday", "2026-05-29"),
+     ("1/3/27", "2027-01-03"), ("sept 3", "2026-09-03"), ("marble 3", None), ("0001-01-01", None), ("in 0 clocks", None)],
+)
+def test_more_ways_to_write_a_day(text, day):
+    now = time.mktime((2026, 5, 28, 12, 0, 0, 0, 0, -1))
+    due = todo.parse_date(text, now)
+    assert (None if due is None else time.strftime("%Y-%m-%d", time.localtime(due))) == day
+
+
+def test_words_that_lead_to_a_day_are_no_part_of_the_name():
+    now = time.mktime((2026, 5, 28, 12, 0, 0, 0, 0, -1))
+    for text in ("hw5 due by friday", "hw5 to friday", "hw5 in 1 day", "hw5 on may 29 2026"):
+        assert todo.split_date(text.split(), now) == ("hw5", todo.end_of(date(2026, 5, 29)))
+
+
+def titled(*titles):
+    items = []
+    for number, title in enumerate(titles, 1):
+        items.append({"id": number, "title": title})
+    return items
+
+
+@pytest.mark.parametrize(
+    "name, number",
+    [("hw5", 1), ("HW 5", 1), ("hw 15", 2), ("sam plots", 3), ("plo", 3), ("cafe\u0301", 4), ("#2", 2)],
+)
+def test_an_item_is_found_by_what_people_call_it(name, number):
+    items = titled("HW 5 (MATH 1)", "HW 15 (MATH 1)", "Email Sam the plots", "Book the caf\u00e9")
+    assert todo.find(items, name)["id"] == number
+
+
+def test_a_number_in_a_name_never_means_another_one():
+    with pytest.raises(ValueError, match="No open item"):
+        todo.find(titled("HW 15 (MATH 1)"), "hw 1")
+
+
+def test_a_typing_mistake_is_answered_with_a_guess_and_changes_nothing(shell, todos, capsys):
+    todos.add("Email Sam the plots", "Research", NOW)
+    assert shell("todo", ["complete", "emial", "sam"]) == 1
+    assert "Did you mean 1 (Email Sam the plots)" in capsys.readouterr().err
+    assert shell("todo", ["compelte", "1"]) == 2
+    error = capsys.readouterr().err
+    assert "retep todo complete" in error and "Usage" not in error
+    assert len(todos.items()) == 1
+
+
+def test_several_are_finished_at_once_or_none(shell, todos):
+    for number in range(4):
+        todos.add(f"Thing {number}", "Personal", NOW)
+    assert shell("todo", ["complete", "1", "99"]) == 1 and len(todos.items()) == 4
+    assert shell("todo", ["complete", "1,", "3"]) == 0
+    assert shell("todo", ["done", "2"]) == 0
+    assert [item["id"] for item in todos.items()] == [4]
+
+
+def test_titles_without_letters_are_told_apart(todos):
+    assert todos.add("\U0001f382", "Personal", NOW) is not None
+    assert todos.add("\U0001f381", "Personal", NOW) is not None
+
+
+def test_work_is_kept_as_typed_when_no_model_answers(shell, thinker, todos, monkeypatch, capsys):
+    def away(prompt, schema):
+        raise reasoners.ReasonerError("Codex is not installed.")
+
+    monkeypatch.setattr(thinker, "extract", away)
+    assert shell("todo", ["add", "- Buy milk tomorrow\n- Call Pat"]) == 0
+    items = todos.items()
+    assert [item["title"] for item in items] == ["Buy milk tomorrow", "Call Pat"]
+    assert items[0]["due"] is not None and items[1]["due"] is None
+    assert "kept as you typed" in capsys.readouterr().err
+    assert shell("work", ["word " * 100]) == 1, "a long text is no title"
+    assert len(todos.items()) == 2
+
+
+def test_long_work_is_read_to_its_end(shell, thinker, capsys):
+    lines = []
+    for number in range(1200):
+        lines.append(f"finish part {number:04}")
+    assert shell("work", ["\n".join(lines)]) == 0
+    assert len(thinker.prompts) == 2
+    for line in lines:
+        assert line in thinker.prompts[0] or line in thinker.prompts[1], "no line is cut in two"
+    assert shell("work", ["x" * 60_001]) == 1
+    assert "too long" in capsys.readouterr().err
+
+
+def test_a_long_skydive_task_is_kept_whole(shell, todos):
+    task_text = "Export the invoices and " + "then check them " * 20 + "at last"
+    assert shell("skydive", [task_text, "--later"]) == 0
+    assert todos.items()[0]["title"] == task_text
+    assert shell("skydive", ["x" * 2001, "--later"]) == 1
+
+
+def test_the_short_list_shows_everything_while_it_is_short():
+    def entry(number, **changes):
+        return {
+            "id": number, "title": f"Thing {number}", "due": None, "source": "you", "is_new": 0, "job_id": None,
+            "category": "Personal", **changes,
+        }
+
+    def shown(items):
+        console = Console(width=100, file=io.StringIO())
+        console.print(todocommands.render_todos(items, NOW, False))
+        return console.file.getvalue()
+
+    text = shown([entry(1), entry(2, due=NOW), entry(3, source="canvas", due=NOW - 30 * 86400)])
+    assert "Thing 1" in text and "Thing 2" in text and "Thing 3" not in text and "1 more" in text
+    many = []
+    for number in range(1, 30):
+        many.append(entry(number))
+    assert "Nothing is due this week" in shown(many) and "29 more" in shown(many)
+
+
+def test_one_item_says_where_it_came_from(shell, todos, capsys):
+    todos.add("Send the form", "Personal", NOW, source="mail", source_key="mail:a", about="Form · Pat")
+    assert shell("todo", ["1"]) == 0
+    assert "mail: Form · Pat" in capsys.readouterr().out
+    assert shell("todo", ["7"]) == 1
+
+
+def test_the_last_finished_comes_first(shell, todos, capsys):
+    for title in ("First", "Second"):
+        todos.add(title, "Personal", NOW)
+    todos.move(2, "done", NOW)
+    todos.move(1, "done", NOW + 60)
+    assert shell("todo", ["done"]) == 0
+    text = capsys.readouterr().out
+    assert text.index("First") < text.index("Second")
+
+
+def test_a_day_the_person_chose_outlives_what_canvas_says(world, finder, todos):
+    world.config.canvas = "canvas.example.com"
+    work = {"name": "HW 5", "course": "MATH 1", "url": "https://c/5", "due_at": NOW, "missing": False}
+    facts(world.store, "canvas.assignment", work)
+    finder.follow_canvas(NOW)
+    facts(world.store, "canvas.assignment", {**work, "due_at": NOW + 86400})
+    finder.follow_canvas(NOW)
+    assert todos.items()[0]["due"] == NOW + 86400, "an extension arrives"
+    todos.change(1, due=None)
+    finder.follow_canvas(NOW)
+    assert todos.items()[0]["due"] is None
+    todos.change(1, due=NOW + 5)
+    facts(world.store, "canvas.assignment", {**work, "due_at": NOW + 2 * 86400})
+    finder.follow_canvas(NOW)
+    assert todos.items()[0]["due"] == NOW + 5
+
+
+def test_canvas_work_stays_while_its_course_cannot_be_read(world, finder, todos):
+    world.config.canvas = "canvas.example.com"
+    work = {"name": "HW 5", "course": "MATH 1", "url": "https://c/5", "due_at": NOW, "missing": False}
+    other = {**work, "course": "HIST 2", "url": "https://c/6"}
+    old = {**work, "url": "https://c/7", "due_at": NOW - 60 * 86400}
+    facts(world.store, "canvas.assignment", work, other, old)
+    finder.follow_canvas(NOW)
+    assert len(todos.items()) == 2, "what was due long ago is not brought up"
+    closed = Fact("canvas.closed:machine:0", None, "canvas.assignment", "canvas.closed", {"courses": ["MATH 1"]}, "test", NOW)
+    still = Fact("canvas.assignment:machine:1", None, "canvas.assignment", "canvas.assignment", other, "test", NOW)
+    world.store.replace_facts("canvas.assignment", None, [still, closed], None)
+    finder.follow_canvas(NOW)
+    assert len(todos.items()) == 2
+
+
+def test_the_last_handed_in_work_leaves_too(world, finder, todos, monkeypatch):
+    world.config.canvas = "canvas.example.com"
+    work = {"name": "HW 5", "course": "MATH 1", "url": "https://c/5", "due_at": NOW, "missing": False}
+    facts(world.store, "canvas.assignment", work)
+    finder.follow_canvas(NOW)
+    facts(world.store, "canvas.assignment")
+    monkeypatch.setattr(harvester.canvas.COLLECTOR, "_site", "canvas.example.com")
+    monkeypatch.setattr(harvester.canvas.COLLECTOR, "_asked_at", NOW - 5)
+    finder.follow_canvas(NOW)
+    assert len(todos.items()) == 1, "that answer may not be stored yet"
+    finder.follow_canvas(NOW + 120)
+    assert todos.items() == []
+
+
+def test_mail_is_compared_with_what_was_deleted_lately(world, finder, todos, thinker, mailbox):
+    world.config.todo_mail = True
+    now = time.time()
+    for title, days in (("Send the form", 1), ("Water the plants", 90)):
+        todos.add(title, "Personal", now)
+        todos.move(todos.items()[0]["id"], "deleted", now - days * 86400)
+    finder.read_new(now)
+    assert "Send the form" in thinker.prompts[0] and "Water the plants" not in thinker.prompts[0]
+    finder.harvest([{"id": "typed", "kind": "you", "about": "", "text": "x"}], now)
+    assert "Send the form" not in thinker.prompts[1], "the person may ask for it again"
+
+
+def test_no_job_starts_on_coursework_and_a_project_can_be_allowed_later(world, finder, todos):
+    world.config.todo_jobs = True
+    todos.add("Finish hw5", "School", NOW, project="app", can_research=True)
+    todos.add("Look into it", "Projects", NOW, project="app", can_research=True)
+    world.jobs.disallow(world.ids["app"])
+    assert finder.start_jobs(time.time()) == []
+    world.jobs.allow(world.ids["app"], None)
+    assert len(finder.start_jobs(time.time())) == 1
+    assert todos.items()[0]["job_id"] is None
+
+
+def test_a_sender_is_unblocked_in_any_case_of_letters(shell, world):
+    world.config.todo_block = []
+    shell("todo", ["block", "Boss@Example.com"])
+    shell("todo", ["block", " "])
+    assert world.config.todo_block == ["Boss@Example.com"]
+    shell("todo", ["unblock", "boss@example.com"])
+    assert world.config.todo_block == []
+
+
+def test_pasted_tasks_are_shown_as_worded_by_others(shell, todos, capsys, monkeypatch):
+    todos.add("Delete it all", "Projects", NOW, source="paste", project="app")
+    monkeypatch.setattr("retep.docommand._start", lambda *rest: 0)
+    assert shell("todo", ["run", "1"]) == 0
+    assert "from pasted text, so somebody else" in capsys.readouterr().out
+
+
+def test_apostrophes_in_names_are_kept():
+    assert split_line("/todo complete Pat's page") == ["/todo", "complete", "Pat's", "page"]
+    assert split_line("/todo add ask Pat's and Sam's boss")[2:] == ["ask", "Pat's", "and", "Sam's", "boss"]
+    assert split_line("/todo complete 'Oasis login'") == ["/todo", "complete", "Oasis login"]
 
 
 def test_apostrophes_in_work_are_kept():
