@@ -278,3 +278,20 @@ def test_only_the_ends_of_a_long_conversation_are_read_for_the_list(talks, tmp_p
         more.append(json.dumps({"type": "user", "message": {"role": "user", "content": f"request {number}"}}))
     file.write_text(file.read_text() + "\n".join(more) + "\n")
     assert sessionscommand.ends("claude", file) == ("Fix the Login redirect", "request 49")
+
+
+def test_a_job_whose_task_somebody_else_worded_is_not_told(world, monkeypatch, capsys):
+    project = the_project(world)
+    todos = TodoStore(paths.db_path())
+    for source in ("mail", "paste"):
+        title = f"fake:edit what {source} says"
+        item = todos.add(title, "Projects", 1.0, None, source, None, "x", project=project.name)
+        world.wait(world.submit(title).id)
+        if source == "mail":
+            todos.move(item["id"], "deleted", 2.0)
+    todos.close()
+    world.wait(world.submit("fake:edit my own words").id)
+    monkeypatch.chdir(project.path)
+    assert commands.dispatch("context", []) == 0
+    said = capsys.readouterr().out
+    assert "my own words" in said and "says" not in said

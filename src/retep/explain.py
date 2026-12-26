@@ -2,6 +2,7 @@
 
 import re
 
+from retep import todo
 from retep.models import Fact, Job
 from retep.redact import redact, redact_value
 from retep.render import primary
@@ -47,10 +48,12 @@ def ask_input(
     personal: bool,
     notes: list[dict] | None = None,
     todos: list[dict] | None = None,
+    blocked: list[str] | None = None,
 ) -> tuple[list[Fact], dict[str, str]]:
     """Return what a question is answered from: explain_input, projects it names, and jobs.
 
     With personal, also open to-dos, and titles, times and senders from the person's accounts and courses.
+    Mail from blocked senders and subjects with a sign-in code stay here.
     """
     facts, names = explain_input(view)
     asked = question.casefold()
@@ -67,6 +70,9 @@ def ask_input(
         wanted = fact.project_id in named or (personal and fact.kind in PERSONAL)
         if fact.kind == "google.mail" and not primary([fact.value]):
             wanted = False  # Advertisements would take the place of mail that matters.
+        if wanted and fact.kind == "google.mail":
+            wanted = not todo.is_blocked(fact.value.get("from", ""), blocked or [])
+            wanted = wanted and todo.CODE.search(fact.value["subject"]) is None
         group = (fact.project_id, fact.kind)
         if wanted and fact.id not in seen and counts.get(group, 0) < MOST_OF_A_KIND:
             counts[group] = counts.get(group, 0) + 1
@@ -78,7 +84,7 @@ def ask_input(
             facts.append(_redacted(Fact(item_id, None, "todos", "retep.todo", value, "Retep", item["created_at"])))
     for job in jobs[:MOST_JOBS]:
         value = {
-            "project": job.project_name, "task": job.prompt[:500], "state": job.state, "agent": job.agent,
+            "project": job.project_name, "task": redact(job.prompt)[:500], "state": job.state, "agent": job.agent,
             "submitted_at": job.created_at, "finished_at": job.finished_at,
             "report": None if job.report is None else job.report.summary[:1500],
         }

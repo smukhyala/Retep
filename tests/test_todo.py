@@ -611,3 +611,42 @@ def test_a_job_that_starts_by_itself_gets_no_setup_on_unreviewed_work(world, fin
     refused = world.jobs.jobs()[0]
     assert (refused.origin, refused.state) == ("todo", "failed") and first.id in refused.error
     assert not marker.exists()
+
+
+def test_a_question_keeps_blocked_senders_here(web, world, thinker, monkeypatch):
+    seen = []
+    monkeypatch.setattr(daemon, "REASONER", "thinker")
+    monkeypatch.setattr(Thinker, "ask", lambda self, question, about, names: seen.extend(about) or [], raising=False)
+    world.config.todo_block = ["blocked@example.com"]
+    facts(world.store, "google.mail", mail("a1"), mail("d4", sender="X <blocked@example.com>"))
+    assert web.post("/ask", json={"question": "What now?", "personal": True}).json()["error"] is None
+    assert [found.value["ref"] for found in seen if found.kind == "google.mail"] == ["a1"]
+
+
+def test_one_mail_is_not_harvested_from_a_blocked_sender_or_with_a_code(shell, world, thinker, monkeypatch, capsys):
+    message = {"subject": "Plots", "from": "Sam <sam@example.com>", "text": "Please send the plots."}
+    get = client.Client.get
+    monkeypatch.setattr(client.Client, "get", lambda self, path, timeout=0: message if path.startswith("/google/") else get(self, path))
+    world.config.todo_block = ["SAM@example.com"]
+    assert shell("harvest", ["mail", "a1"]) == 1 and "blocked this sender" in capsys.readouterr().err
+    world.config.todo_block = []
+    message["text"] = "Your code is 482913"
+    assert shell("harvest", ["mail", "a1"]) == 1 and "signing in" in capsys.readouterr().err
+    assert thinker.prompts == []
+    message["text"] = "Please send the plots."
+    assert shell("harvest", ["mail", "a1"]) == 0 and len(thinker.prompts) == 1
+
+
+def test_a_key_is_masked_also_where_a_long_text_is_split(shell, thinker, monkeypatch):
+    key = "-----BEGIN RSA PRIVATE KEY-----\n" + ("MIIE" + "A" * 60 + "\n") * 40 + "-----END RSA PRIVATE KEY-----\n"
+    monkeypatch.setattr("sys.stdin", io.StringIO("word " * 2200 + "\n" + key + "word " * 2000))
+    assert shell("harvest", []) == 0
+    assert len(thinker.prompts) == 2 and "MIIE" not in "".join(thinker.prompts)
+
+
+def test_a_model_cannot_put_a_task_up_for_skydive(finder, thinker, todos):
+    """The next of those goes to the clipboard, for an agent that works on the desktop."""
+    thinker.items = [task("Open this page", source="mail:x", category="For Skydive")]
+    finder.harvest([{"id": "mail:x", "kind": "mail", "about": "password: hunter22", "text": "hello"}], NOW)
+    assert todos.items()[0]["category"] == "Personal"
+    assert "hunter22" not in todos.items()[0]["about"]

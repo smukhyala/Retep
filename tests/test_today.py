@@ -436,3 +436,22 @@ def test_a_listed_session_without_a_process_says_so(monkeypatch):
     Done.returncode, Done.stdout = 0, listed
     sessions = agentsview.claude_sessions()
     assert "not running" in str(sessions)
+
+
+def test_mail_of_blocked_senders_and_sign_in_codes_stay_here_with_personal_too():
+    view = StatusView(active=[], quiet=[], missing=[], running=[], errors=[], generated_at=1.0, refreshed_at=1.0, refreshing=False, moved={}, project_names={})
+    stored = [
+        fact("google.mail", number=1, subject="Lunch", **{"from": "Sam <sam@example.com>"}),
+        fact("google.mail", number=2, subject="Results", **{"from": "Lab <LAB@example.com>"}),
+        fact("google.mail", number=3, subject="482913 is your code", **{"from": "Shop <shop@example.com>"}),
+    ]
+    facts, _ = ask_input("What now?", view, stored, [], True, blocked=["lab@example.com"])
+    assert [found.id for found in facts] == ["google.mail:machine:1"]
+
+
+def test_a_secret_in_a_task_is_masked_before_the_task_is_cut():
+    view = StatusView(active=[], quiet=[], missing=[], running=[], errors=[], generated_at=1.0, refreshed_at=1.0, refreshing=False, moved={}, project_names={})
+    task = "x" * 485 + " ghp_" + "a" * 36
+    job = Job("7f3a01", "p2", "ap", task, "codex", "edit", "cli", "local", "succeeded", 5.0)
+    facts, _ = ask_input("What now?", view, [], [job], False)
+    assert "ghp_" not in facts[0].value["task"]

@@ -157,6 +157,12 @@ def run_harvest(args: list[str], as_json: bool) -> int:
         if args[0] == "mail":
             found = daemon.get("/google/mail/" + args[1], timeout=client.OPEN_TIMEOUT)
             about = f"{found['subject']} · {found['from']}"
+            if todo.is_blocked(found["from"], daemon.get("/todos/settings")["block"]):
+                print("You blocked this sender, so the mail was not sent to Codex. See: retep todo unblock <sender>", file=sys.stderr)
+                return 1
+            if todo.is_sign_in(found["subject"], found["text"]):
+                print("This mail looks like it is about signing in, so it was not sent to Codex.", file=sys.stderr)
+                return 1
         else:
             found = daemon.get("/granola/note/" + args[1], timeout=client.OPEN_TIMEOUT)
             about = found["title"]

@@ -264,6 +264,12 @@ Claude made these without asking Sanjay, on 21 and 22 December 2026. Each line s
 - **S4** The model that answers `ask` and finds to-dos gets no variables of the daemon's environment but the harmless ones that jobs get.
   - Why: It reads what others wrote, and can run commands. A try showed that these saw the whole environment.
   - If wrong: a Codex that is signed in only through a variable cannot answer.
+- **S5** A blocked sender's mail goes to no model in any way: not with `ask --personal`, and not with `harvest mail <id>`, which also refuses mail about signing in.
+  - Why: `todo block` says "never sent to Codex", and a code is easily sent by mistake.
+  - If wrong: `todo unblock`, or copy the text and use `harvest`.
+- **S6** `context` leaves out a job whose task is a to-do from a mail, a note or a paste, also once the to-do is deleted.
+  - Why: Otherwise words that others wrote reach every later session through the list of jobs.
+  - If wrong: `jobs` shows all of them to the person.
 
 ## Claude Code (plan 4)
 
