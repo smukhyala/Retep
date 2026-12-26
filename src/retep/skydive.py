@@ -65,7 +65,7 @@ def _keep(task: str, as_json: bool) -> int:
 
 def _next(as_json: bool) -> int:
     """Open Skydive with the oldest task that was kept."""
-    from retep import client, launcher, todo
+    from retep import client, commands, launcher, todo
 
     launcher.ensure_running()
     for item in client.Client().get("/todos")["items"]:
@@ -74,7 +74,10 @@ def _next(as_json: bool) -> int:
             if code == 0 and not as_json:
                 print(f"When it is done: retep todo complete {item['id']}")
             return code
-    print("No task is waiting for Skydive.")
+    if as_json:
+        commands._print_json({"opened": False, "copied": False})
+    else:
+        print("No task is waiting for Skydive.")
     return 0
 
 

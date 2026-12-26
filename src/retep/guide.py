@@ -138,7 +138,7 @@ TOPICS: dict[str, Topic] = {
             ("/folders", "The folders it looks in, and those it skips."),
             ("/folders add ~/Documents/school", "Look there too. Tab completes the path."),
             ("/folders skip ~/projects/archive", "Leave out a part of a chosen folder."),
-            ("/folders remove ~/Documents/school", "Take a folder off either list. Its files stay."),
+            ("/folders remove ~/Documents/school", "Take a folder off the lists. Its files stay."),
             ("/projects add ~/Desktop/essay", "Add one single folder as a project."),
         ],
         [

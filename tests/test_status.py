@@ -293,3 +293,18 @@ def test_jobs_are_json_ready(store):
     assert data["jobs"][0]["worktree"] == "/r/w"
     assert data["jobs"][0]["common_dir"] == "/r/c"
     assert data["jobs"][0]["git_dir"] is None
+
+
+def test_a_project_deleted_long_after_its_last_work_is_not_missed(store):
+    remote = "git@example.com:me/app.git"
+    moved = found("moved", last_active=NOW - 100 * DAY)
+    moved.remote_hint = remote
+    sync(store, found("finished", last_active=NOW - 100 * DAY), found("new", last_active=NOW), moved)
+    now_at = found("now-at", last_active=NOW)
+    now_at.remote_hint = remote
+    sync(store, now_at)
+
+    view = build(store)
+
+    # One whose new place is known can still be reconnected.
+    assert view.missing == ["moved", "new"]

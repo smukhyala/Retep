@@ -40,6 +40,12 @@ Claude made these without asking Sanjay, on 21 and 22 December 2026. Each line s
 - **R12** The depth limit of 7 stays.
   - Why: One orchard worktree at depth 8 is not counted.
   - If wrong: raise one constant.
+- **R13** `status` leaves out a missing project that nobody worked on in the last `active_days`, unless its new place is known.
+  - Why: A project deleted on purpose would otherwise be listed as missing forever.
+  - If wrong: after moving a quiet project without a remote, only `projects` says that it is missing.
+- **R14** Projects that are there get the short names first, then missing ones, then skipped ones.
+  - Why: A deleted or skipped `old/engine` made the only visible one `work/engine`.
+  - If wrong: a project's name can get shorter when another one of that name goes away.
 
 ## Jobs (plan 2)
 
