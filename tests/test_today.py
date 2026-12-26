@@ -6,7 +6,7 @@ import pytest
 from fastapi.testclient import TestClient
 from rich.console import Console
 
-from retep import askcommand, client, commands, connectcommands, daemon, github, granola, keychain, repl, today
+from retep import askcommand, client, commands, connectcommands, daemon, docommand, github, granola, keychain, paths, render, repl, today
 from retep.collectors import granola as notes_collector
 from retep.collectors.base import Context
 from retep.collectors.school import SchoolCollector
@@ -18,6 +18,7 @@ from retep.status import StatusView
 from retep.store import Store
 
 NOW = 1_780_000_000.0
+DAY = 86400
 KEY = "grn_SECRET-KEY"
 
 
@@ -76,6 +77,77 @@ def test_today_puts_what_presses_most_first():
     assert today.first_things(today.pick({"jobs": []}, NOW), NOW) == []
 
 
+def todo_item(number, title, due, **changes):
+    return {
+        "id": number, "title": title, "category": "Projects", "due": due, "source": "you", "source_key": None, "job_id": None,
+        "is_new": 0, "project": None, "created_at": NOW, **changes,
+    }
+
+
+def test_what_is_long_late_does_not_push_today_out():
+    items = []
+    for number in range(8):
+        items.append(todo_item(number, f"Ancient {number}", NOW - (20 + number) * DAY))
+    items.append(todo_item(8, "Send the form", NOW + 3600))
+    stale = pull(4, checks="FAILURE", updated_at=NOW - 300 * DAY)
+    chosen = today.pick({"jobs": [], "todos": items, "github": [stale, pull(5, checks="FAILURE")]}, NOW)
+    things = today.first_things(chosen, NOW)
+    assert "Send the form" in things[0] and "#5" in things[1] and "Ancient 0" in things[2]
+    text = show(today.render_today(chosen, {}, NOW))
+    assert text.index("Send the form") < text.index("TO DO") < text.rindex("Send the form") < text.rindex("Ancient 0")
+
+
+def test_an_event_in_two_accounts_shows_once():
+    one = event("Standup", NOW + 1800)
+    chosen = today.pick({"jobs": [], "google": {"events": [one, {**one, "ref": "bbbbbb"}], "mail": []}}, NOW)
+    assert len(chosen["events"]) == 1 and len(today.first_things(chosen, NOW)) == 1
+
+
+def test_work_that_seems_done_is_shown_but_not_put_first():
+    ticked = {**assignment("Essay", NOW + 3600), "url": "https://c/1"}
+    mailed = {**assignment("Homework 5", NOW + 3600), "url": "https://c/5", "elsewhere": True}
+    due = {**assignment("Quiz", NOW + 7200), "url": "https://c/9"}
+    mails = [{"subject": "Successfully submitted to Homework 5", "at": NOW - 60}]
+    found = {
+        "jobs": [], "google": {"events": [], "mail": [], "course_mail": mails},
+        "canvas": {"assignments": [ticked, mailed, due]}, "off_list": ["https://c/1"],
+    }
+    chosen = today.pick(found, NOW)
+    things = today.first_things(chosen, NOW)
+    assert "Finish Quiz" in things[0] and "Check that Homework 5" in things[1] and len(things) == 2
+    text = show(today.render_today(chosen, {}, NOW))
+    assert "Essay · off your to-do list" in text and "Homework 5 · mail says submitted" in text
+
+
+def test_a_project_without_activity_has_no_age():
+    kept = {"name": "app", "last_active": 0, "facts": []}
+    chosen = today.pick({"jobs": [], "projects": {"active": [kept]}}, NOW)
+    assert today.first_things(chosen, NOW) == []
+    text = show(today.render_today(chosen, {}, NOW))
+    assert "Nothing presses" in text and "no activity seen" in text and "years" not in text
+    assert render.project_lines(kept, {}, NOW) == ["no activity seen"]
+
+
+def test_do_knows_when_a_to_do_is_done(monkeypatch, capsys):
+    item = todo_item(5, "Send the form", time.time(), source="mail", source_key="mail:a1b2c3")
+    left = [item]
+
+    class Daemon:
+        def get(self, path):
+            return {"items": left}
+
+    monkeypatch.setattr(client, "Client", Daemon)
+    paths.home().mkdir(parents=True, exist_ok=True)
+    docommand.keep([{"text": "Send the form", "kind": "todo", "about": item}], time.time())
+    assert docommand.run_do(["1"], False) == 0
+    text = capsys.readouterr().out
+    assert "retep mail a1b2c3" in text and "retep todo complete 5" in text
+    left.clear()
+    assert docommand.run_do(["1"], False) == 0
+    text = capsys.readouterr().out
+    assert "off your to-do list already" in text and "complete" not in text
+
+
 def test_today_shows_the_rest_when_a_source_fails(monkeypatch, capsys):
     class Daemon:
         def get(self, path):
@@ -131,6 +203,36 @@ def test_a_question_takes_personal_facts_along_only_when_told():
     assert facts[1].value["report"] == "Fixed."
     facts, _ = ask_input("What about App?", view, stored, [job], True)
     assert [found.kind for found in facts] == ["git.commit", "google.mail", "canvas.assignment", "retep.job"]
+
+
+def test_a_personal_question_knows_the_to_dos_and_only_mail_that_matters():
+    view = StatusView(active=[], quiet=[], missing=[], running=[], errors=[], generated_at=1.0, refreshed_at=1.0, refreshing=False, moved={}, project_names={})
+    stored = []
+    for number in range(70):
+        stored.append(fact("google.mail", number=number, subject="Sale", group="promotions"))
+    stored.append(fact("google.mail", number=70, subject="Lunch", group="primary"))
+    todos = [todo_item(3, "Send the form", NOW)]
+    facts, _ = ask_input("What now?", view, stored, [], True, None, todos)
+    assert [found.id for found in facts] == ["google.mail:machine:70", "retep.todo:3"]
+    assert facts[1].value["title"] == "Send the form"
+    assert ask_input("What now?", view, stored, [], False, None, todos)[0] == []
+
+
+def test_a_question_is_still_asked_when_an_account_does_not_answer(monkeypatch, capsys):
+    class Daemon:
+        def get(self, path):
+            return {"refreshed_at": None}
+
+        def post(self, path, body=None, timeout=0):
+            if path == "/google/refresh":
+                raise client.NoAnswer("It did not answer.")
+            job = {"id": "retep.job:7f3a01", "project_id": None, "kind": "retep.job"}
+            return {"statements": [{"text": "Go.", "fact_ids": [job["id"]]}], "facts": [job], "project_names": {}, "error": None}
+
+    monkeypatch.setattr(client, "Client", Daemon)
+    assert askcommand.run_ask(["What", "now?", "--personal"], False) == 0
+    printed = capsys.readouterr()
+    assert "based on: job 7f3a01" in printed.out and "No news from Google" in printed.err
 
 
 @pytest.fixture

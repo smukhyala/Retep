@@ -148,6 +148,19 @@ def test_canvas_work_adds_itself_and_leaves_when_handed_in(world, finder, todos)
     assert len(todos.items()) == 1, "an empty answer finishes nothing"
 
 
+def test_status_says_which_canvas_work_was_ticked_off_here(shell, web, world, todos, capsys):
+    world.config.canvas = "canvas.example.com"
+    work = {"name": "HW 5", "course": "MATH 1", "url": "https://c/5", "due_at": time.time() + 3600, "missing": False, "elsewhere": False}
+    facts(world.store, "canvas.assignment", work, {**work, "name": "HW 6", "url": "https://c/6"})
+    assert web.get("/todos").json()["off_list"] == []
+    assert shell("todo", ["complete", "HW 5"]) == 0
+    assert web.get("/todos").json()["off_list"] == ["https://c/5"]
+    capsys.readouterr()
+    assert shell("status", []) == 0
+    text = capsys.readouterr().out
+    assert "HW 5 · off your to-do list" in text and text.count("off your") == 1
+
+
 @pytest.fixture
 def mailbox(world, secrets, monkeypatch):
     """A Google account whose messages all say the same, and which were opened."""

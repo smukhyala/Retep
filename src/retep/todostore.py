@@ -40,6 +40,17 @@ class TodoStore:
                 found.append(dict(row))
             return found
 
+    def off_list(self) -> list[str]:
+        """Return the addresses of the Canvas work that is done or deleted here."""
+        with self._lock:
+            rows = self._connection.execute(
+                "SELECT source_key FROM todos WHERE source = 'canvas' AND state != 'open'"
+            ).fetchall()
+        found = []
+        for row in rows:
+            found.append(row["source_key"])
+        return found
+
     def add(
         self, title: str, category: str, now: float, due: float | None = None, source: str = "you",
         source_key: str | None = None, about: str = "", project: str | None = None,

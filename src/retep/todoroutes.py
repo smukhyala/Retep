@@ -11,7 +11,8 @@
     GET  /todos/settings     {"mail", "granola", "jobs": bool, "block": [str], "error": str | null}
     POST /todos/settings     body {"name", "on"} or {"block" or "unblock": str}; the same
 
-    Todos  {"items": [Todo], "error": str | null}, and Todo is a row of todostore
+    Todos  {"items": [Todo], "off_list": [str], "error": str | null}, and Todo is a row of
+           todostore. off_list has the addresses of Canvas work that is done or deleted here
     Added  {"added": [Todo]}
 """
 
@@ -76,7 +77,8 @@ def add_todo_routes(app: FastAPI, harvester: Harvester, config: Config) -> None:
     @app.get("/todos")
     def list_todos(done: bool = False) -> dict:
         harvester.follow_canvas(time.time())
-        return {"items": todos.items(None if done else "open"), "error": harvester.error}
+        items = todos.items(None if done else "open")
+        return {"items": items, "off_list": todos.off_list(), "error": harvester.error}
 
     @app.post("/todos/work")
     def add_work(body: TextRequest):

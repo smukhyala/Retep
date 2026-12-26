@@ -327,7 +327,17 @@ def test_home_shows_jobs_and_projects_briefly():
     assert "job 99dd05" in text and "99dd06" not in text and "99dd07" not in text
     assert "app5" in text and "app6" not in text
     assert "2 more active, 2 quiet: /status" in text
-    assert "\x1b" not in text
+    assert "\x1b" not in text and "TO DO" not in text
+
+    todos = []
+    for number in range(7):
+        todos.append({"id": number, "title": f"Thing {number}", "due": NOW + 60, "source": "you", "job_id": None, "is_new": 0})
+    todos[1].update(source="canvas", title="Essay")
+    output = io.StringIO()
+    Console(file=output, width=100, color_system=None).print(render_home(view, jobs, NOW, todos))
+    text = output.getvalue()
+    assert text.index("NEEDS YOU") < text.index("TO DO") < text.index("FINISHED")
+    assert "Thing 0" in text and "Essay" not in text and "and 1 more: retep todo" in text
 
 
 @pytest.mark.parametrize(

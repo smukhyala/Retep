@@ -11,15 +11,18 @@ from rich.console import Console, Group
 from rich.text import Text
 
 from retep import canvascommands, client, commands, docommand, github, todocommands
+from retep.collectors.google import confirmation
 from retep.render import (
-    DAY, add_section, ago, clean, due_rows, event_rows, first_line, grid, mail_rows, primary,
-    state_name,
+    DAY, add_section, ago, clean, due_rows, event_rows, first_line, grid, last_activity, mail_rows,
+    next_day, primary, state_name,
 )
 
 GOOGLE_TIMEOUT = 60
 DUE_DAYS = 3
 MISSING_DAYS = 7
 REVIEW_DAYS = 7  # finished work older than this is no longer brought up
+LATE_DAYS = 7  # a to-do that is later than this no longer comes first
+PULL_DAYS = 30  # nor does a pull request that nobody touched for longer
 MAX_ROWS = 6
 MAX_FIRST = 3
 
@@ -34,7 +37,7 @@ def read() -> tuple[dict, dict]:
         "google": lambda: client.Client().post("/google/refresh", timeout=GOOGLE_TIMEOUT),
         "canvas": canvascommands.fresh_assignments,
         "github": github.my_pulls,
-        "todos": lambda: client.Client().get("/todos")["items"],
+        "todos": lambda: client.Client().get("/todos"),
     }
     waiting = {}
     found = {"jobs": jobs}
@@ -45,6 +48,9 @@ def read() -> tuple[dict, dict]:
         for name, answer in waiting.items():
             try:
                 found[name] = answer.result()
+                if name == "todos":
+                    found["off_list"] = found["todos"].get("off_list", [])
+                    found["todos"] = found["todos"]["items"]
             except (client.DaemonUnavailable, client.RequestFailed, github.GitHubError) as error:
                 problems[name] = str(error)
     if found.get("canvas", {}).get("error"):
@@ -57,14 +63,7 @@ def read() -> tuple[dict, dict]:
 
 def pick(found: dict, now: float) -> dict:
     """Choose what belongs on the screen, from what the sources say."""
-
-    def begin(event: dict) -> float:
-        return event["start"]
-
-    events = []
-    for event in sorted(found.get("google", {}).get("events", []), key=begin):
-        if event["end"] > now and event["start"] < now + DAY:
-            events.append(event)
+    course_mail = found.get("google", {}).get("course_mail", [])
     due = []
     for assignment in found.get("canvas", {}).get("assignments", []):
         due_at = assignment["due_at"]
@@ -72,7 +71,12 @@ def pick(found: dict, now: float) -> dict:
             continue
         late = assignment["missing"] and now - MISSING_DAYS * DAY < due_at < now
         if late or now <= due_at < now + DUE_DAYS * DAY:
-            due.append(assignment)
+            sent = confirmation(assignment["name"], course_mail) if assignment["elsewhere"] else None
+            hints = {
+                "submitted_at": None if sent is None else sent["at"],
+                "off_list": assignment.get("url") in found.get("off_list", []),
+            }
+            due.append({**assignment, **hints})
     mail = []
     for message in primary(found.get("google", {}).get("mail", [])):
         if message["important"]:
@@ -86,20 +90,42 @@ def pick(found: dict, now: float) -> dict:
             if job["finished_at"] > now - REVIEW_DAYS * DAY:
                 finished.append(job)
     jobs += finished
-    todos = []
-    for item in found.get("todos", []):
-        # Canvas has its own list here.
-        if item["source"] != "canvas" and item["due"] is not None and item["due"] < now + DUE_DAYS * DAY:
-            todos.append(item)
     return {
-        "events": events,
-        "todos": sorted(todos, key=todocommands.order),
+        "events": next_day(found.get("google", {}).get("events", []), now),
+        "todos": pressing(found.get("todos", []), now),
         "due": due,
         "mail": mail,
         "jobs": jobs,
         "pulls": found.get("github", []),
         "projects": found.get("projects", {}).get("active", []),
     }
+
+
+def pressing(items: list[dict], now: float) -> list[dict]:
+    """Return the to-dos due within days, by day, and then those that are long late."""
+    soon = []
+    late = []
+    for item in sorted(items, key=todocommands.order):
+        # Canvas has its own list beside this one.
+        if item["source"] == "canvas" or item["due"] is None or item["due"] >= now + DUE_DAYS * DAY:
+            continue
+        if _is_long_late(item, now):
+            late.insert(0, item)
+        else:
+            soon.append(item)
+    return soon + late
+
+
+def _is_long_late(item: dict, now: float) -> bool:
+    return item["due"] < now - LATE_DAYS * DAY
+
+
+def todo_rows(items: list[dict], now: float) -> list[tuple[str, ...]]:
+    """Return a row for each to-do, in the order given."""
+    rows = []
+    for item in items:
+        rows.extend(todocommands.rows_of([item], now))
+    return rows
 
 
 def first_items(chosen: dict, now: float) -> list[dict]:
@@ -122,9 +148,14 @@ def first_items(chosen: dict, now: float) -> list[dict]:
             minutes = max(1, round((event["start"] - now) / 60))
             add(things, f"Get ready for {first_line(event['title'], 60)}, in {minutes} min", "event", event)
     later = []
+    old = []
     for assignment in sorted(chosen["due"], key=when):
         text = f"{first_line(assignment['name'], 60)} for {clean(assignment['course'])}"
-        if assignment["due_at"] < now:
+        if assignment["off_list"]:
+            continue
+        if assignment["submitted_at"]:
+            add(later, f"Check that {text} is handed in, as a mail says", "assignment", assignment)
+        elif assignment["due_at"] < now:
             add(later, f"See if you can still hand in {text}", "assignment", assignment)
         elif assignment["due_at"] < now + DAY:
             add(things, f"Finish {text}, due within a day", "assignment", assignment)
@@ -133,10 +164,13 @@ def first_items(chosen: dict, now: float) -> list[dict]:
     for item in chosen["todos"]:
         words = todocommands.due_words(item["due"], now)
         text = f"{first_line(item['title'], 70)} ({words})"
-        add(things if item["due"] < now + DAY else later, text, "todo", item)
+        if _is_long_late(item, now):
+            add(old, text, "todo", item)
+        else:
+            add(things if item["due"] < now + DAY else later, text, "todo", item)
     for job in chosen["jobs"]:
         job_id = clean(job["id"])
-        verb = "Answer"
+        verb = "Answer" if job["state"] == "needs_approval" else "Look at the interrupted"
         command = "jobs"
         if job["state"] == "succeeded":
             verb = "Review"
@@ -144,14 +178,16 @@ def first_items(chosen: dict, now: float) -> list[dict]:
         add(things, f"{verb} job {job_id} in {clean(job['project_name'])}: retep {command} {job_id}", "job", job)
     for pull in chosen["pulls"]:
         name = f"{clean(pull['repository'])} #{pull['number']}"
+        to = old if pull["updated_at"] < now - PULL_DAYS * DAY else things
         if pull["checks"] in ("FAILURE", "ERROR"):
-            add(things, f"Fix the failing checks of {name}", "pull", pull)
+            add(to, f"Fix the failing checks of {name}", "pull", pull)
         elif pull["review"] == "CHANGES_REQUESTED":
-            add(things, f"Answer the review of {name}", "pull", pull)
+            add(to, f"Answer the review of {name}", "pull", pull)
         elif pull["review"] == "APPROVED":
-            add(things, f"Merge {name}, which is approved", "merge", pull)
-    things += later
-    if not things and chosen["projects"]:
+            add(to, f"Merge {name}, which is approved", "merge", pull)
+    things += later + old
+    # A project that was never worked in can still be kept active by hand.
+    if not things and chosen["projects"] and chosen["projects"][0]["last_active"] > 0:
         project = chosen["projects"][0]
         add(things, f"Go on with {clean(project['name'])}, where you worked last", "project", {"name": project["name"]})
     return things[:MAX_FIRST]
@@ -176,6 +212,8 @@ def render_today(chosen: dict, problems: dict, now: float) -> Group:
             rows.append((f"{number}.", thing))
         add_section(parts, "DO FIRST", grid(rows))
         parts.append(Text("  Act on one: retep do 1", style="dim"))
+    else:
+        parts.append(Text("\nNothing presses, as far as Retep can see."))
     pulls = []
     for pull in chosen["pulls"]:
         name = f"{clean(pull['repository'])} #{pull['number']}"
@@ -185,10 +223,10 @@ def render_today(chosen: dict, problems: dict, now: float) -> Group:
         jobs.append((clean(job["id"]), clean(job["project_name"]), state_name(job["state"])))
     projects = []
     for project in chosen["projects"]:
-        projects.append((clean(project["name"]), "last activity " + ago(project["last_active"], now)))
+        projects.append((clean(project["name"]), last_activity(project["last_active"], now)))
     sections = (
         ("NEXT 24 HOURS", event_rows(chosen["events"], now, with_day=True), "calendar"),
-        ("TO DO", todocommands.rows_of(chosen["todos"], now), "todo all"),
+        ("TO DO", todo_rows(chosen["todos"], now), "todo all"),
         ("DUE SOON", due_rows(chosen["due"], now), "assignments"),
         ("IMPORTANT MAIL", mail_rows(chosen["mail"], now), "mail"),
         ("JOBS THAT NEED YOU", jobs, "jobs"),

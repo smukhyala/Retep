@@ -17,15 +17,22 @@ from retep.render import (
     stale_notes,
     state_name,
 )
+from retep.today import pressing, todo_rows
 
 ACCENT = "#6b9e5b"  # cactus green
 MAX_PROJECTS = 6
 MAX_RECENT = 3
+MAX_TODOS = 5
 ENDED = ("succeeded", "failed")
 
 
-def render_home(view: dict, jobs: list[dict], now: float) -> RenderableType:
-    """Lay out what needs the person, what runs, what ended lately, and the active projects."""
+def render_home(
+    view: dict, jobs: list[dict], now: float, todos: list[dict] | None = None
+) -> RenderableType:
+    """Lay out what needs the person, what runs, the day, what ended lately, and projects.
+
+    todos are open ones. Those that are due within days show.
+    """
     title = Text(header(view, now), style="dim")
     title.stylize(f"not dim bold {ACCENT}", 0, len("Retep"))
     parts = [Text(""), title]
@@ -33,6 +40,11 @@ def render_home(view: dict, jobs: list[dict], now: float) -> RenderableType:
     only_jobs = dict(view)
     only_jobs["running"] = []
     add_jobs_and_processes(parts, only_jobs, set(), now)
+    due = pressing(todos or [], now)
+    if due:
+        add_section(parts, "TO DO", grid(todo_rows(due[:MAX_TODOS], now)))
+        if len(due) > MAX_TODOS:
+            parts.append(Text(f"  and {len(due) - MAX_TODOS} more: retep todo", style="dim"))
     add_personal(parts, view, now)
 
     rows = []

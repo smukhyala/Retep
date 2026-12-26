@@ -92,6 +92,16 @@ def run_do(args: list[str], as_json: bool) -> int:
     if kind == "todo":
         from retep import todocommands
 
+        still_open = False
+        for known in client.Client().get("/todos")["items"]:
+            if known["id"] == about["id"]:
+                still_open = True
+                about = known  # It may have changed since the list was shown.
+        if not still_open:
+            print("That is off your to-do list already.")
+            return 0
+        if about["source"] == "mail":
+            print(f"The mail it came from: retep mail {clean(about['source_key']).removeprefix('mail:')}")
         print(f"When it is done: retep todo complete {about['id']}")
         return todocommands._run(about) if about["project"] else 0
     if kind == "merge":

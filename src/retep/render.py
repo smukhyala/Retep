@@ -62,21 +62,23 @@ def render_project_marks(view: dict, now: float) -> RenderableType:
     rows = []
     for project in view["active"]:
         name = project["name"]
-        about = _last_activity(project["last_active"], now)
+        about = last_activity(project["last_active"], now)
         rows.append((clean(name), about + (" · kept on" if name in marks else "")))
     parts = [Text("")]
     if rows:
         add_section(parts, f"ACTIVE ({len(rows)})", grid(rows))
     rows = []
     for name in view["quiet"]:
-        rows.append((clean(name), _last_activity(view.get("quiet_last_active", {}).get(name, 0), now)))
+        about = last_activity(view.get("quiet_last_active", {}).get(name, 0), now)
+        rows.append((clean(name), about + (" · kept off" if name in marks else "")))
     if rows:
         add_section(parts, f"INACTIVE ({len(rows)})", grid(rows))
     parts.append(Text("\nChange one: retep status project <name> on, off or auto", style="dim"))
     return Group(*parts)
 
 
-def _last_activity(at: float, now: float) -> str:
+def last_activity(at: float, now: float) -> str:
+    """Say when a project was last worked on. 0 stands for not known."""
     return "last activity " + ago(at, now) if at > 0 else "no activity seen"
 
 
@@ -157,13 +159,7 @@ def add_jobs_and_processes(parts: list, view: dict, failed: set, now: float) -> 
 def add_personal(parts: list, view: dict, now: float) -> None:
     """Add what the connected accounts say: the day ahead, assignments and mail."""
 
-    def begin(event: dict) -> float:
-        return event["start"]
-
-    ahead = []
-    for event in sorted(view.get("events", []), key=begin):
-        if event["end"] > now and event["start"] < now + DAY:
-            ahead.append(event)
+    ahead = next_day(view.get("events", []), now)
     if ahead:
         rows = event_rows(ahead[:MAX_EVENTS], now, with_day=True)
         add_section(parts, "NEXT 24 HOURS", grid(rows))
@@ -180,6 +176,23 @@ def add_personal(parts: list, view: dict, now: float) -> None:
         add_section(parts, title, grid(mail_rows(important or mail, now)[:MAX_MAIL]))
         if len(mail) > MAX_MAIL:
             parts.append(Text("  All of it: retep mail", style="dim"))
+
+
+def next_day(events: list[dict], now: float) -> list[dict]:
+    """Return what is on now or starts within 24 hours, in order, each event once."""
+
+    def begin(event: dict) -> float:
+        return event["start"]
+
+    ahead = []
+    seen = set()
+    for event in sorted(events, key=begin):
+        # Somebody invited at two addresses has it in both accounts.
+        same = (event["title"], event["start"], event["end"])
+        if event["end"] > now and event["start"] < now + DAY and same not in seen:
+            seen.add(same)
+            ahead.append(event)
+    return ahead
 
 
 def primary(mails: list[dict]) -> list[dict]:
@@ -256,7 +269,10 @@ def add_due_soon(parts: list, view: dict, now: float) -> None:
 def due_rows(
     assignments: list[dict], now: float, newest_first: bool = False
 ) -> list[tuple[str, str, str]]:
-    """Return course, when it is due, and name for each, in order of the due date."""
+    """Return course, when it is due, and name for each, in order of the due date.
+
+    submitted_at and off_list, if an assignment has them, are hints and take nothing away.
+    """
 
     def when(assignment: dict) -> float:
         return assignment["due_at"] or 0.0
@@ -264,8 +280,13 @@ def due_rows(
     rows = []
     for assignment in sorted(assignments, key=when, reverse=newest_first):
         name = first_line(assignment["name"], 80)
-        if assignment["elsewhere"]:
+        if assignment.get("submitted_at"):
+            when_sent = age(assignment["submitted_at"], now)
+            name += f" · mail says submitted {when_sent}, check that it is this course"
+        elif assignment["elsewhere"]:
             name += " · not handed in through Canvas"
+        if assignment.get("off_list"):
+            name += " · off your to-do list"
         rows.append((clean(assignment["course"]), _due(assignment["due_at"], now), name))
     return rows
 
@@ -532,7 +553,7 @@ def project_lines(project: dict, notes: dict[str, str], now: float) -> list[str]
             worktrees = f"{worktrees}, {unknown_worktrees} could not be checked"
         summary.append(worktrees)
     if not summary:
-        summary.append("last activity " + age(project["last_active"], now))
+        summary.append(last_activity(project["last_active"], now))
 
     docs_note = notes.get("docs", "")
     files_note = notes.get("files", "")
