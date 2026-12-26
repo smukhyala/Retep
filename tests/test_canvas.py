@@ -300,6 +300,14 @@ def test_a_token_typed_on_the_line_is_not_kept(retep_home):
     assert "/jobs" in kept and TOKEN not in kept
 
 
+def test_a_line_with_a_password_is_not_kept(retep_home):
+    history = interface._History(str(interface._history_file()))
+    for line in ("/remember app The password: hunter22", "/run app Fix the parser"):
+        history.store_string(line)
+    kept = (retep_home / "history").read_text()
+    assert "Fix the parser" in kept and "hunter22" not in kept
+
+
 def test_the_secret_is_not_on_a_command_line(monkeypatch):
     save, load, delete = REAL_KEYCHAIN
     calls = []
