@@ -279,6 +279,25 @@ def test_status_holds_the_jobs_that_wait_or_run(store, jobs):
     assert view.job_attempts == {running.id: {"agent": "other", "started_at": NOW - 60}}
 
 
+def test_status_holds_the_finished_work_that_nobody_looked_after(store, jobs):
+    def finished(at, **changes):
+        made = submit(jobs, at)
+        jobs.move(made.id, ["queued"], "succeeded", finished_at=at)
+        jobs.update_job(made.id, **{"changed_files": ["a.py"], "branch": "retep/x", **changes})
+        return made.id
+
+    older = finished(NOW - 2 * DAY)
+    newer = finished(NOW - 60)
+    finished(NOW - 30 * DAY)
+    finished(NOW - 60, changed_files=[])
+    finished(NOW - 60, pull_request="https://x")
+
+    view = build_status(store, Config(roots=[], exclude=[]), NOW, False, jobs)
+
+    assert [job.id for job in view.to_review] == [newer, older] and view.jobs == []
+    json.dumps(to_dict(view))
+
+
 def test_status_without_a_job_store_has_no_jobs(store):
     view = build(store)
 

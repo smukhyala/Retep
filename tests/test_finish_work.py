@@ -600,11 +600,9 @@ def test_a_handoff_opens_the_other_agent_only_after_a_yes(claude_session, monkey
 def test_do_goes_by_the_list_that_was_shown(retep_home, monkeypatch, capsys):
     assert docommand.run_do(["1"], False) == 1 and "retep today" in capsys.readouterr().err
     done = {**job(), "state": "succeeded", "finished_at": NOW - 60}
-    old = {**done, "id": "old", "finished_at": NOW - 30 * 86400}
-    sent = {**done, "id": "sent", "pull_request": "https://x"}
-    chosen = today.pick({"jobs": [done, old, sent]}, NOW)
+    chosen = today.pick({"jobs": [done], "projects": {"active": [], "to_review": [done]}}, NOW)
     items = today.first_items(chosen, NOW)
-    assert [item["about"]["id"] for item in items] == ["7f3a01"] and "retep review 7f3a01" in items[0]["text"]
+    assert [item["about"]["id"] for item in items] == ["7f3a01"] and items[0]["text"].startswith("Review job 7f3a01")
     docommand.keep(items, time.time())
     assert (paths.home() / "today.json").stat().st_mode & 0o777 == 0o600
     opened = []
@@ -626,7 +624,7 @@ def test_do_suggests_a_job_for_a_failing_pull_request(monkeypatch, capsys):
     monkeypatch.setattr(docommand.review, "_run", lambda command, folder: fetched.append(command))
     monkeypatch.setattr(docommand.jobcommands, "_has_terminal", lambda: True)
     started = []
-    monkeypatch.setattr(docommand.jobcommands, "run_run", lambda args, as_json: started.append(args) or 0)
+    monkeypatch.setattr(docommand.jobcommands, "run_run", lambda args, as_json, told=None: started.append(args) or 0)
     answers = ["", "start", "Only look"]
     monkeypatch.setattr("builtins.input", lambda *_: answers.pop(0))
     assert docommand._pull(pull) == 0 and started == []
