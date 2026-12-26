@@ -14,7 +14,7 @@ import pytest
 from fastapi.testclient import TestClient
 from rich.console import Console
 
-from retep import client, daemon, google, googlecommands, home, paths, plaintext, render
+from retep import client, daemon, google, googlecommands, paths, plaintext, render
 from retep import config as settings
 from retep.collectors import google as collecting
 from retep.collectors.google import COLLECTOR, confirmation, is_course_mail, pack, unpack
@@ -274,7 +274,7 @@ def test_what_is_shown_is_clean_and_does_not_go_to_codex(server, store, config):
     now = time.time()
     facts, _ = explain_input(build_status(store, config, now, False))
     assert facts == []
-    text = show(home.render_home(server.get("/status").json(), [], now))
+    text = show(render.render_status(server.get("/status").json(), now))
     assert "Lecture · Dwinelle 155" in text and "Later" not in text
     assert "UNREAD MAIL (2, 1 important)" in text and "[red]Lunch?" in text and "Notes" not in text
     answer = server.get("/google").json()

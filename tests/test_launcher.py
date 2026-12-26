@@ -11,6 +11,7 @@ import psutil
 import pytest
 from conftest import make_repo
 from machine import RETEP, Machine, wait_until
+from test_interface import Terminal
 
 from retep import client, commands, launchd, launcher, paths, processes
 from retep import config as settings
@@ -41,6 +42,26 @@ def test_first_command_starts_the_daemon_and_later_ones_use_it(machine):
     assert pid_of(machine) == pid
     # No terminal owns it, so closing one cannot end it.
     assert os.getsid(pid) == pid
+
+
+def test_the_interface_shows_what_is_stored_while_the_daemon_starts(machine):
+    def open_and_leave(*wanted):
+        terminal = Terminal(machine)
+        try:
+            for text in wanted:
+                terminal.wait_for(text)
+            terminal.type("\x04")
+            assert terminal.exit_code() == 0
+        finally:
+            os.close(terminal.keyboard)
+
+    # The very first time, there is nothing to show before the daemon has made the database.
+    open_and_leave("Starting Retep in the background.", "Retep ·", "retep> ")
+    first = pid_of(machine)
+    assert machine.cli("status", "--refresh").returncode == 0
+    assert machine.cli("daemon", "stop").returncode == 0
+    open_and_leave("1 active project: /status", "retep> ", "Retep has started in the background")
+    assert pid_of(machine) != first
 
 
 def test_commands_at_the_same_moment_share_one_daemon(machine):

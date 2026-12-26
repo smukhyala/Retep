@@ -21,7 +21,6 @@ from rich.console import Console
 
 from retep import client, launcher, livestate, repl
 from retep.completion import OPTIONS, RetepCompleter
-from retep.home import render_home
 from retep.interface import Interface, Notices
 from retep.livestate import LiveState, news
 
@@ -302,6 +301,22 @@ def test_live_state_follows_a_daemon_that_goes_and_comes_back(monkeypatch):
     assert len(changes) == 3
 
 
+def test_live_state_begins_with_what_is_stored_and_bears_with_a_busy_daemon(monkeypatch):
+    class Daemon:
+        def get(self, path):
+            raise client.NoAnswer("busy")
+
+    monkeypatch.setattr(client, "Client", Daemon)
+    monkeypatch.setattr(launcher, "is_running", lambda: True)
+    state = LiveState(None, None)
+    state.begin([job("a1", "running")], ["engine"], True)
+    state.look(with_projects=True)
+    assert state.running() and state.projects() == ["engine"]
+    # A second overview does not hide from the next look what ended meanwhile.
+    state.begin([job("a1", "succeeded")], [], True)
+    assert state.jobs()[0]["state"] == "running"
+
+
 def test_notices_wait_while_a_command_prints(capsys):
     notices = Notices()
     notices.add("first")
@@ -313,53 +328,6 @@ def test_notices_wait_while_a_command_prints(capsys):
     notices.close()
     notices.add("third")
     assert capsys.readouterr().out == ""
-
-
-def test_home_shows_jobs_and_projects_briefly():
-    nasty = "[red]x\x1b[2J"
-    active = []
-    for number in range(8):
-        active.append({"name": f"app{number}", "last_active": NOW - 60, "facts": []})
-    active[0]["name"] = nasty
-    view = {
-        "refreshed_at": NOW - 120,
-        "refreshing": False,
-        "active": active,
-        "quiet": ["a", "b"],
-        "missing": [],
-        "errors": [],
-        "running": [{"anything": "is left to status"}],
-        "project_names": {"p1": "engine"},
-        "jobs": [job("7f3a01", "interrupted"), job("81c004", "running")],
-        "job_attempts": {"81c004": {"agent": "claude", "started_at": NOW - 360}},
-    }
-    jobs = [
-        job("99dd05", "succeeded", finished_at=NOW - 7200, prompt=nasty),
-        job("99dd06", "succeeded", finished_at=NOW - 2 * 86400),
-        job("99dd07", "cancelled", finished_at=NOW - 60),
-    ]
-    output = io.StringIO()
-    Console(file=output, width=100, color_system=None).print(render_home(view, jobs, NOW))
-    text = output.getvalue()
-    assert text.index("NEEDS YOU") < text.index("RUNNING") < text.index("FINISHED") < text.index("ACTIVE")
-    assert "claude · 6 min · Fix the parser" in text
-    assert "job 99dd05" in text and "99dd06" not in text and "99dd07" not in text
-    assert "app5" in text and "app6" not in text
-    assert "2 more active, 2 quiet: /status" in text
-    assert "\x1b" not in text and "DUE" not in text
-
-    todos = []
-    for number in range(7):
-        todos.append({"id": number, "title": f"Thing {number}", "due": NOW + 60, "source": "you", "job_id": None, "is_new": 0})
-    todos[1].update(source="canvas", title="Old essay", due=NOW - 20 * 86400)
-    view["todos"] = todos + [todos[0] | {"id": 8, "title": "Thing 8"}]
-    view["to_review"] = [jobs[0]]
-    output = io.StringIO()
-    Console(file=output, width=100, color_system=None).print(render_home(view, jobs, NOW))
-    text = output.getvalue()
-    assert text.index("NEEDS YOU") < text.index("READY TO REVIEW") < text.index("DUE THIS WEEK") < text.index("ACTIVE")
-    assert "Thing 0" in text and "Old essay" not in text and "and 1 more: retep todo" in text
-    assert text.count("job 99dd05") == 1 and "FINISHED" not in text
 
 
 @pytest.mark.parametrize(
@@ -435,7 +403,7 @@ def test_a_session_in_a_terminal(machine):
     terminal = Terminal(machine)
     try:
         terminal.wait_for("▀")
-        terminal.wait_for("ACTIVE PROJECTS")
+        terminal.wait_for("1 active project: /status")
         terminal.wait_for("retep> ")
         terminal.type("/run engine Write apples, it's quick\r")
         terminal.wait_for("is queued.")

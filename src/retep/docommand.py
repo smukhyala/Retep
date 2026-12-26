@@ -1,4 +1,4 @@
-"""do <number>: act on one of the things that `today` put first.
+"""do <number>: act on one of the things that `today` or the overview put first.
 
 It goes by the list shown last, so that a number means what the person saw. Nothing starts
 without a yes.

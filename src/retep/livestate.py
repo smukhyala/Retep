@@ -30,6 +30,15 @@ class LiveState:
         self._jobs: list[dict] | None = None
         self._projects: list[str] = []
 
+    def begin(self, jobs: list[dict], projects: list[str], running: bool) -> None:
+        """Take what is stored as what was last seen, until the daemon has answered."""
+        with self._lock:
+            if self._jobs is not None:
+                return  # Or what ended since would not be told.
+            self._jobs = jobs
+            self._projects = projects
+            self._running = running
+
     def start(self) -> None:
         """Begin to follow."""
         self._thread.start()
@@ -66,6 +75,8 @@ class LiveState:
                 for project in daemon_client.get("/projects")["projects"]:
                     if not project["missing"]:
                         names.append(project["name"])
+        except client.NoAnswer:
+            return  # It is busy, not gone.
         except (client.DaemonUnavailable, client.RequestFailed, OSError):
             with self._lock:
                 differs = self._running

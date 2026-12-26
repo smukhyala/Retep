@@ -245,6 +245,10 @@ Claude made these without asking Sanjay, on 21 and 22 December 2026. Each line s
 - **I47** One reminder an evening, only with notifications on, and none if nothing is due.
   - Why: Several would soon be ignored. It says "still open", because Retep may not know of work handed in elsewhere.
   - If wrong: `notify evening off`.
+- **I48** The opening screen reads the database itself. It shows what to do first and the to-do list, and only counts the rest, which `status` shows.
+  - Why: It opens at once, also while the daemon is busy or starting, and fits a window of 24 lines. What is wrong with the daemon is told above the prompt.
+  - It chooses by the rules of `today`, but without pull requests, which are not stored (I18). `do` goes by whichever list was shown last.
+  - If wrong: the facts can be old, so their age stands at the top. `today` asks the accounts.
 
 ## Safety
 
