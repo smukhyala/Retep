@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient
 from job_world import World
 from typer.testing import CliRunner
 
-from retep import cli, client, copies, copiescommand, daemon, notifier, paths, waiting
+from retep import cli, client, copies, copiescommand, daemon, landing, notifier, paths, status, waiting
 from retep.planlimit import UsedUp
 from retep.runner import JobError
 
@@ -94,6 +94,12 @@ def test_squashed_work_counts_also_after_the_same_file_changed_again(world, web)
     (world.repo / "fake.txt").write_text("rewritten\n")
     git(world.repo, "commit", "--quiet", "-am", "Go on")
     assert why(web, job) is None
+    landing.Landing(world.jobs, world.store, lambda url: False).look(time.time())
+    assert not world.jobs.job(job.id).has_landed()
+    assert web.post(f"/jobs/{job.id}/clear").status_code == 200
+    # Nothing is left to review.
+    assert world.jobs.job(job.id).has_landed()
+    assert status._to_review(world.jobs, time.time()) == []
 
 
 def test_a_job_that_changed_nothing_leaves_a_copy_that_can_go(world, web):

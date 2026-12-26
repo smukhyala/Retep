@@ -249,7 +249,11 @@ class Runner:
             job = self._jobs.job(job_id)
             copies.remove(job, self._project_of(job))
             note = jobwork.add_note(job.note, "Its copy of the project was cleared, because its work is merged.")
-            return self._jobs.update_job(job_id, worktree=None, note=note)
+            landed_at = job.landed_at
+            if job.changed_files and not job.has_landed():
+                # landing may not find it, and nothing is left to review.
+                landed_at = time.time()
+            return self._jobs.update_job(job_id, worktree=None, note=note, landed_at=landed_at)
 
     def events(self, job_id: str, after: int = 0) -> list[JobEvent]:
         """Return a job's events with a number above after, in order."""
