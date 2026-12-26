@@ -1,0 +1,55 @@
+src/retep/canvas.py
+  s_cc40409b0fa6e7::t_3bb260c1411a1c 62-63,85,136,138-139
+src/retep/canvascommands.py
+  s_cc40409b0fa6e7::t_d9201f928571f9 25,126-129,131-143
+src/retep/client.py
+  s_cc40409b0fa6e7::t_6bda9a97f4ce35 8,26,28
+src/retep/collectors/canvas.py
+  s_cc40409b0fa6e7::t_179030e102b895 21-24,49,53-54,61-67
+src/retep/collectors/google.py
+  s_cc40409b0fa6e7::t_b28669147042e9 17,49-51,58-60,95,100-101,103-107,115,128,130-136,139-140,142,149-155,163-169,171
+src/retep/collectors/school.py
+  s_cc40409b0fa6e7::t_1407fd9e47d9fe 55-62,90
+src/retep/connectcommands.py
+  s_cc40409b0fa6e7::t_aa699d87e9a686 6,131
+src/retep/google.py
+  s_cc40409b0fa6e7::t_53c20a51b7c990 39,56-64,68-75,278-281,283,286-297,301-302,305-315,333-335,371
+src/retep/googlecommands.py
+  s_cc40409b0fa6e7::t_df43b9c8ac7997 148-150,199,214-227,229-230,267-271,413,431,449-452,461,466-481
+src/retep/googleroutes.py
+  s_cc40409b0fa6e7::t_c06575cea29e4e 11,142,149,152-153,159
+src/retep/harvester.py
+  s_cc40409b0fa6e7::t_99f088ef173544 16,96-97,101-103,118-119,121-122,279-290
+src/retep/plaintext.py
+  s_cc40409b0fa6e7::t_ec926daa7a7e10 5,11-12,14,22,30-31,40-41,46-51,59-62,69-71
+src/retep/render.py
+  s_cc40409b0fa6e7::t_13ec3694c7d226 204,206,216-232,249
+src/retep/today.py
+  s_cc40409b0fa6e7::t_7336facb6229cd 13,34
+src/retep/todocommands.py
+  s_cc40409b0fa6e7::t_dfff40551bb2cd 175,178
+tests/test_canvas.py
+  s_cc40409b0fa6e7::t_adf70202e6a129 270,337-370
+tests/test_google.py
+  s_cc40409b0fa6e7::t_db7e30e92a3f5d 17,54-55,102-104,133-134,226,228-230,349,571-704
+tests/test_today.py
+  s_cc40409b0fa6e7::t_f3a3e6e5109495 82-86,212-215
+tests/test_todo.py
+  s_cc40409b0fa6e7::t_e6502e94772263 155-168,435-437,441-442
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "98f3472e8bfa1a4f72b1cb8e55f6674efbe1be62",
+  "prompts": {},
+  "sessions": {
+    "s_cc40409b0fa6e7": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "672c1a94-5895-4cfc-9d61-40e03d0aa4b5",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "smukhyala <smukhyala@gmail.com>"
+    }
+  }
+}
