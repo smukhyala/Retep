@@ -551,7 +551,7 @@ def test_serve_starts_the_runner_and_closes_it_without_stopping_jobs(
         assert len(fake_runner.made) == 1
         runner = fake_runner.made[0]
         assert runner.calls == ["start"]
-        assert ask("/jobs") == {"jobs": []}
+        assert ask("/jobs") == {"jobs": [], "project": None}
     finally:
         server.should_exit = True
         thread.join(10)

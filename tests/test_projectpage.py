@@ -9,13 +9,14 @@ from pathlib import Path
 import pytest
 from conftest import git, make_job, make_repo
 
-from retep import commands, paths, yesterday
+from retep import commands, paths, waiting, yesterday
 from retep.collectors.base import Context
 from retep.collectors.docs import DocsCollector
 from retep.collectors.git import GitCollector
 from retep.config import Config
 from retep.jobstore import _to_columns
 from retep.models import Checkout, FoundProject
+from retep.planlimit import UsedUp
 from retep.todostore import TodoStore
 
 DAY = 86400
@@ -150,6 +151,14 @@ def test_jobs_that_wait_are_never_crowded_out(desk, capsys):
     said = page(capsys, "engine")
     assert "retep approve dddd01" in said and "retep resume dddd02" in said
     assert said.count("Nothing to change") == 5
+
+
+def test_a_job_that_waits_for_its_plan_says_so(desk, capsys):
+    desk.job("ffff01", prompt="Go on later", state="queued")
+    paths.job_folder("ffff01").mkdir(parents=True, exist_ok=True)
+    waiting.settle("ffff01", "codex", UsedUp(desk.now + 3600))
+    waiting.set_start("ffff01", desk.now + 3660)
+    assert "waits until" in page(capsys, "engine")
 
 
 def test_old_facts_and_failed_looks_are_named(desk, capsys):

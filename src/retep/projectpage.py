@@ -13,11 +13,11 @@ from pathlib import Path
 from rich.console import Console, Group
 from rich.text import Text
 
-from retep import client, context, github, jobcommands, paths, sessionscommand, status
+from retep import client, context, github, jobcommands, paths, sessionscommand, status, waiting
 from retep.jobstore import JobStore
 from retep.models import Fact, Job, Project
 from retep.redact import redact
-from retep.render import STALE_SECONDS, add_section, age, ago, clean, first_line, grid, last_activity, state_name
+from retep.render import STALE_SECONDS, add_section, age, ago, clean, first_line, grid, job_state, last_activity
 from retep.store import Store
 from retep.todocommands import order, rows_of
 
@@ -59,7 +59,7 @@ def read(name: str, now: float) -> dict:
         "refreshed_at": refreshed_at, "last_active": status._last_active(project, facts, now),
         "head": None, "worktrees": [], "next_task": None, "commits": [], "latest": None, "changed": None,
         "pulls": pulls, "todos": sorted(known.todos, key=order), "notes": known.notes,
-        "jobs": _jobs(known.jobs), "session": _session(project, now), "problems": problems,
+        "jobs": _jobs(known.jobs, now), "session": _session(project, now), "problems": problems,
     }
     _add_facts(page, facts)
     return page
@@ -86,13 +86,15 @@ def _add_facts(page: dict, facts: list[Fact]) -> None:
                 page["changed"] = fact.value
 
 
-def _jobs(jobs: list[Job]) -> list[dict]:
+def _jobs(jobs: list[Job], now: float) -> list[dict]:
     """Return the last jobs. One that cannot go on without the person is there however old it is."""
     found = []
     for job in jobs:
         waits = job.state in ("needs_approval", "interrupted")
         if len(found) < MAX_SHOWN or waits:
-            state = "merged" if job.has_landed() else state_name(job.state).replace("succeeded", "done")
+            state = job_state(waiting.add_to({"id": job.id, "state": job.state}), now).replace("succeeded", "done")
+            if job.has_landed():
+                state = "merged"
             found.append(
                 {
                     "id": job.id, "task": _task(job), "agent": job.agent, "state": state,
