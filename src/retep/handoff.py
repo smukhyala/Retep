@@ -137,7 +137,8 @@ def changes_in(folder: Path) -> str:
         return "This folder has no repository with commits, so look at the files themselves."
     parts = [f"Branch: {branch}", "Changed and new files:\n" + (status[:4000] or "none")]
     if diff:
-        shown = diff[:DIFF_LENGTH]
+        # Masked before it is cut, which could leave half of a secret.
+        shown = redact(diff)[:DIFF_LENGTH]
         if len(diff) > DIFF_LENGTH:
             shown += "\n[the rest is left out: run git diff]"
         parts.append("Changes not committed yet:\n" + shown)
@@ -171,6 +172,7 @@ def brief(session: Session, asked: list[str], said: list[str], changes: str, not
 def _quote(messages: list[str]) -> str:
     result = []
     for text in messages:
+        text = redact(text)
         if len(text) > MESSAGE_LENGTH:
             text = text[:MESSAGE_LENGTH] + " [cut]"
         result.append("> " + text.replace("\n", "\n> "))

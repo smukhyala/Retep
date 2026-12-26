@@ -259,8 +259,10 @@ def _pull(daemon: client.Client, path: str, job: dict, diff: str, tested: str | 
         raise ReviewError("This project is not on GitHub.")
     name = "/".join(repository)
     # What the branch is sent to must be what the person is told.
-    if github.repository_of(_run(["git", "remote", "get-url", "origin"], folder)) != repository:
-        raise ReviewError(f"The remote \"origin\" of this project is not {name}. Push the branch yourself.")
+    # A remote can have other addresses for sending than for reading.
+    for address in _run(["git", "remote", "get-url", "--push", "--all", "origin"], folder).split("\n"):
+        if github.repository_of(address) != repository:
+            raise ReviewError(f"The remote \"origin\" of this project is not {name}. Push the branch yourself.")
     about = _run([_gh(), "repo", "view", name, "--json", "visibility,defaultBranchRef",
                   "--jq", ".visibility + \" \" + .defaultBranchRef.name"], folder)
     visibility, _, base = about.partition(" ")
