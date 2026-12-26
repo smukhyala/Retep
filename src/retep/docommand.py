@@ -105,8 +105,9 @@ def run_do(args: list[str], as_json: bool) -> int:
             print(f"The mail it came from: retep mail {clean(about['source_key']).removeprefix('mail:')}")
         print(f"When it is done: retep todo complete {about['id']}")
         return todocommands._run(about) if about["project"] else 0
-    if kind == "merge":
-        print(f"Merging is yours to do: https://github.com/{clean(about['repository'])}/pull/{about['number']}")
+    if kind in ("merge", "review"):
+        verb = "Merging" if kind == "merge" else "Reviewing"
+        print(f"{verb} is yours to do: https://github.com/{clean(about['repository'])}/pull/{about['number']}")
         return 0
     if kind == "pull":
         return _pull(about)

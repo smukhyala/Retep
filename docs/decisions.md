@@ -245,6 +245,9 @@ Claude made these without asking Sanjay, on 21 and 22 December 2026. Each line s
 - **I47** One reminder an evening, only with notifications on, and none if nothing is due.
   - Why: Several would soon be ignored. It says "still open", because Retep may not know of work handed in elsewhere.
   - If wrong: `notify evening off`.
+- **I48** A pull request that asks for the person's review can come first in `today`, unless it is a draft or untouched for a month. Issues assigned to them are shown, but not put first.
+  - Why: Somebody waits for a review. An issue has no date, and people often assign themselves more than a day's work.
+  - If wrong: change `first_items` in `today.py`. A review asked of a team they are in counts too: `user-review-requested` in `github.py` would leave those out.
 
 ## Used-up plans
 

@@ -25,7 +25,7 @@ TOPICS: dict[str, Topic] = {
         "START HERE",
         "Your day on one screen, and answers about your own work.",
         [
-            ("/today", "Calendar, what is due, important mail, your pull requests, and what to do first. Uses no AI."),
+            ("/today", "Calendar, what is due, important mail, pull requests, issues, and what to do first. Uses no AI."),
             ("/ask What did I leave unfinished last week?", "Codex answers from facts about your projects and jobs, and says which."),
             (
                 "/ask What should I finish before Friday? --personal",
@@ -73,7 +73,7 @@ TOPICS: dict[str, Topic] = {
             ("/status projects all", "Which projects count as active, and which do not."),
             ("/status project mint off", "Keep a project off the active list. Nothing in it changes."),
             ("/status project mint on", "Keep it active, however quiet. With auto, its activity decides again."),
-            ("/github", "Open pull requests, and what was last worked on, for each project on GitHub."),
+            ("/github", "Reviews asked of you, issues assigned to you, and open pull requests of each project on GitHub."),
             ("/github PuzzleEngine", "One project: its pull requests, failing checks and latest commits."),
             ("/agents", "Every agent at work: Retep's jobs, and Claude and Codex sessions you opened."),
             (

@@ -64,7 +64,7 @@ Every command works in the shell, as `retep status`, and in the interface, as `/
 | `school` | List courses by term, and the documents changed last. Only names and dates are read |
 | `connect granola`, `connect granola off` | Connect Granola for reading, with a personal API key, which needs its Business plan |
 | `notes`, `notes <id>` | List the meeting notes of the last 30 days, or open one. Its text is not stored |
-| `github`, `github <project>` | Open pull requests, checks and what was last worked on, read through `gh` |
+| `github`, `github <project>` | Pull requests that wait for your review and issues assigned to you, in any repository. Then each project's open pull requests, checks and what was last worked on. Read through `gh` |
 | `usage` | What is left of the Codex and Claude plans, on which accounts, when each resets, and which to use first |
 | `skydive`, `skydive <task>` | Open the Skydive app, with the task on the clipboard to paste |
 | `agents` | Every agent at work on this Mac: Retep's jobs, and Claude and Codex sessions |

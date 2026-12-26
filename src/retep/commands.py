@@ -729,7 +729,7 @@ COMMANDS: dict[str, Command] = {
     ),
     "github": Command(
         "github",
-        "Show open pull requests and what was last worked on. One project: github <project>.",
+        "Show reviews and issues that wait for you, open pull requests and what was last worked on. One project: github <project>.",
         github.run_github,
     ),
     "usage": Command(

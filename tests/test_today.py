@@ -43,6 +43,14 @@ def pull(number, **changes):
     }
 
 
+def issue(number, **changes):
+    return {"repository": "me/app", "number": number, "title": "A wish", "updated_at": NOW - 60, "author": "ann", **changes}
+
+
+def work(pulls=(), reviews=(), issues=()):
+    return {"pulls": list(pulls), "reviews": list(reviews), "issues": list(issues)}
+
+
 def test_today_puts_what_presses_most_first():
     hour = 3600
     found = {
@@ -63,7 +71,7 @@ def test_today_puts_what_presses_most_first():
             assignment("Old quiz", NOW - 24 * hour, missing=True), assignment("Open quiz", NOW - 24 * hour),
             assignment("Far away", NOW + 500 * hour), assignment("Undated", None),
         ]},
-        "github": [pull(4, checks="FAILURE"), pull(5)],
+        "github": work([pull(4, checks="FAILURE"), pull(5)]),
         "projects": {"active": [{"name": "app", "last_active": NOW - 60}]},
     }
     chosen = today.pick(found, NOW)
@@ -94,11 +102,37 @@ def test_what_is_long_late_does_not_push_today_out():
         items.append(todo_item(number, f"Ancient {number}", NOW - (20 + number) * DAY))
     items.append(todo_item(8, "Send the form", NOW + 3600))
     stale = pull(4, checks="FAILURE", updated_at=NOW - 300 * DAY)
-    chosen = today.pick({"jobs": [], "todos": items, "github": [stale, pull(5, checks="FAILURE")]}, NOW)
+    chosen = today.pick({"jobs": [], "todos": items, "github": work([stale, pull(5, checks="FAILURE")])}, NOW)
     things = today.first_things(chosen, NOW)
     assert "Send the form" in things[0] and "#5" in things[1] and "Ancient 0" in things[2]
     text = show(today.render_today(chosen, {}, NOW))
     assert text.index("Send the form") < text.index("DUE THIS WEEK") < text.rindex("Send the form") < text.rindex("Ancient 0")
+
+
+def test_a_review_that_somebody_waits_for_comes_first_and_an_issue_is_only_shown():
+    reviews = [
+        pull(6, author="ann", title="Add\x1b[2J login"), pull(7, author="ann", draft=True),
+        pull(8, author="bob", updated_at=NOW - 90 * DAY),
+    ]
+    issues = []
+    for number in range(20, 28):
+        issues.append(issue(number))
+    todos = [todo_item(1, "Send the form", NOW + 2 * DAY)]
+    chosen = today.pick({"jobs": [], "todos": todos, "github": work([], reviews, issues)}, NOW)
+    items = today.first_items(chosen, NOW)
+    assert [item["kind"] for item in items] == ["review", "todo", "review"]
+    assert items[0]["text"] == "Review me/app #6 for ann" and items[2]["about"]["number"] == 8
+    text = show(today.render_today(chosen, {}, NOW))
+    assert "PULL REQUESTS TO REVIEW" in text and "by ann, draft" in text and "YOUR OPEN PULL REQUESTS" not in text
+    assert "ISSUES ASSIGNED TO YOU" in text and "me/app #25" in text and "me/app #26" not in text
+    assert "and 2 more: retep github" in text and "\x1b" not in text
+
+
+def test_do_says_where_to_review(capsys):
+    paths.home().mkdir(parents=True, exist_ok=True)
+    docommand.keep([{"text": "Review me/app #6 for ann", "kind": "review", "about": pull(6)}], time.time())
+    assert docommand.run_do(["1"], False) == 0
+    assert "https://github.com/me/app/pull/6" in capsys.readouterr().out
 
 
 def test_an_event_in_two_accounts_shows_once():
@@ -198,11 +232,12 @@ def test_today_shows_the_rest_when_a_source_fails(monkeypatch, capsys):
 
     monkeypatch.setattr(client, "Client", Daemon)
     monkeypatch.setattr(today.canvascommands, "fresh_assignments", lambda: {"assignments": [], "error": "no token"})
-    monkeypatch.setattr(github, "my_pulls", lambda: [pull(9)])
+    monkeypatch.setattr(github, "my_work", lambda: work([pull(9)], [pull(10)], [issue(11)]))
     assert today.run_today([], True) == 0
     answer = json.loads(capsys.readouterr().out)
     assert answer["problems"] == {"google": "It did not answer.", "canvas": "no token"}
     assert answer["pulls"][0]["number"] == 9
+    assert answer["reviews"][0]["number"] == 10 and answer["issues"][0]["number"] == 11
 
 
 def test_today_is_calm_without_githubs_program(monkeypatch, capsys):
@@ -217,7 +252,7 @@ def test_today_is_calm_without_githubs_program(monkeypatch, capsys):
         raise github.NoGitHub("This needs GitHub's program.")
 
     monkeypatch.setattr(client, "Client", Daemon)
-    monkeypatch.setattr(github, "my_pulls", missing)
+    monkeypatch.setattr(github, "my_work", missing)
     assert today.run_today([], False) == 0
     assert "Problem" not in capsys.readouterr().out
 
