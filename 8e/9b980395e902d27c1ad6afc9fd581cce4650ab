@@ -1,0 +1,21 @@
+src/retep/todo.py
+  s_cc40409b0fa6e7::t_ce7021217c3cd1 35-36,38-39
+tests/test_todo.py
+  s_cc40409b0fa6e7::t_7e67ea637102be 504,521-522
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "8e9b980395e902d27c1ad6afc9fd581cce4650ab",
+  "prompts": {},
+  "sessions": {
+    "s_cc40409b0fa6e7": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "672c1a94-5895-4cfc-9d61-40e03d0aa4b5",
+        "model": "unknown"
+      },
+      "human_author": "smukhyala <smukhyala@gmail.com>"
+    }
+  }
+}
