@@ -1,0 +1,43 @@
+src/retep/client.py
+  s_cc40409b0fa6e7::t_f5876a946090a4 8,26,28
+src/retep/collectors/google.py
+  s_cc40409b0fa6e7::t_f57b50926fc8a4 17,49-51,58-60,95,100-101,103-107,115,128,130-136,139-140,142,149-155,163-169,171
+src/retep/collectors/school.py
+  s_cc40409b0fa6e7::t_54bb48833c6ca9 55-62,90
+src/retep/connectcommands.py
+  s_cc40409b0fa6e7::t_8a39d47ec32478 6,131
+src/retep/google.py
+  s_cc40409b0fa6e7::t_68a4432db48960 39,56-64,68-75,278-281,283,286-297,301-302,305-315,333-335,371
+src/retep/googlecommands.py
+  s_cc40409b0fa6e7::t_870f7df5c91c14 148-150,199,214-227,229-230,267-271,413,431,449-452,461,466-481
+src/retep/googleroutes.py
+  s_cc40409b0fa6e7::t_6b21c65ee556f0 11,142,149,152-153,159
+src/retep/plaintext.py
+  s_cc40409b0fa6e7::t_92d766bd8718c2 5,11-12,14,22,30-31,40-41,46-51,59-62,69-71
+src/retep/render.py
+  s_cc40409b0fa6e7::t_64cdce84eba666 204,206,216-232,249
+src/retep/today.py
+  s_cc40409b0fa6e7::t_820b269ff418a1 13,34
+src/retep/todocommands.py
+  s_cc40409b0fa6e7::t_540cc2c39291e6 140,143
+tests/test_google.py
+  s_cc40409b0fa6e7::t_2e21ccf365db9f 17,54-55,102-104,133-134,226,228-230,349,571-704
+tests/test_today.py
+  s_cc40409b0fa6e7::t_52ecc2ebddbde3 82-86,212-215
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "587dd6322cdfb17460a5bb3f5caa45bb70890407",
+  "prompts": {},
+  "sessions": {
+    "s_cc40409b0fa6e7": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "672c1a94-5895-4cfc-9d61-40e03d0aa4b5",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "smukhyala <smukhyala@gmail.com>"
+    }
+  }
+}
