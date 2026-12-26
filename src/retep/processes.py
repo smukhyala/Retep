@@ -415,8 +415,9 @@ def _versions(pid: int) -> tuple[int, int]:
 def _marker_of(pid: int) -> str | None:
     try:
         return psutil.Process(pid).environ().get(MARKER)
-    except (psutil.Error, OSError):
-        # It ended, or its environment is hidden.
+    except (psutil.Error, OSError, SystemError):
+        # It ended, or its environment is hidden. psutil raises SystemError for some that end
+        # during the call.
         return None
 
 
