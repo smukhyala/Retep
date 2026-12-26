@@ -179,7 +179,7 @@ def test_the_command_asks_only_what_it_shows(monkeypatch, capsys):
         raise AssertionError("GitHub was asked")
 
     monkeypatch.setattr(client, "Client", Daemon)
-    monkeypatch.setattr(github, "my_pulls", unwanted)
+    monkeypatch.setattr(github, "my_work", unwanted)
     assert week.run_week([], True) == 0
     answer = json.loads(capsys.readouterr().out)
     assert answer["notices"] == [] and len(answer["days"]) == 7

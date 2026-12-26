@@ -34,12 +34,14 @@ from retep import (
     notecommands,
     paths,
     phonecommands,
+    projectpage,
     render,
     review,
     sessionscommand,
     skydive,
     todocommands,
     usage,
+    yesterday,
 )
 
 # Adding or relinking a project waits for a refresh, like status --refresh.
@@ -49,7 +51,7 @@ NARROW = 70  # columns
 FRESH_TIMEOUT = 45  # then what is known shows, with its age
 OTHER_CODE = "it runs another version of Retep; run: retep daemon restart"
 STATUS_USAGE = (
-    "status [--refresh] [--explain] | status projects [all]"
+    "status [--refresh] [--explain] | status yesterday | status projects [all]"
     " | status project <name> on|off|auto [--json]"
 )
 MARKS = {"on": True, "off": False, "auto": None}
@@ -129,6 +131,8 @@ def run_status(args: list[str], as_json: bool) -> int:
     """Show the current state of projects, or choose which of them count as active."""
     if args and args[0] in ("projects", "project"):
         return _status_projects(args[1:], as_json)
+    if args == ["yesterday"]:
+        return yesterday.run_yesterday(as_json)
     for arg in args:
         if arg not in ("--refresh", "--explain"):
             raise UsageError(STATUS_USAGE)
@@ -281,7 +285,7 @@ def run_init(args: list[str], as_json: bool) -> int:
 
 
 def run_projects(args: list[str], as_json: bool) -> int:
-    """List projects, add or reconnect one, or say whether agents may run in one."""
+    """List projects, show, add or reconnect one, or say whether agents may run in one."""
     if args and args[0] == "allow":
         return jobcommands.run_allow(args[1:], as_json)
     if args and args[0] == "disallow":
@@ -295,9 +299,12 @@ def run_projects(args: list[str], as_json: bool) -> int:
     elif args[0] == "relink" and len(args) == 3:
         body = {"name": args[1], "path": _absolute(args[2])}
         answer = client.Client().post("/projects/relink", body, timeout=REFRESH_TIMEOUT)
+    elif args[0] not in ("add", "relink") and not args[0].startswith("-"):
+        # A name with spaces may come unquoted.
+        return projectpage.run_page(" ".join(args), as_json)
     else:
         raise UsageError(
-            "projects [add <path> | relink <name> <path> | allow <name> [--setup CMD | --no-setup]"
+            "projects [<name> | add <path> | relink <name> <path> | allow <name> [--setup CMD | --no-setup]"
             " | disallow <name>] [--json]"
         )
     if as_json:
@@ -322,6 +329,8 @@ def run_projects(args: list[str], as_json: bool) -> int:
             cells.extend([Text(one_line(project["kind"])), Text(str(project["checkouts"]))])
         table.add_row(*cells, Text(one_line(path), overflow="fold"))
     console.print(table)
+    if answer["projects"]:
+        console.print(Text("\nAll about one: retep projects <name>", style="dim"))
     return 0
 
 
@@ -639,13 +648,13 @@ COMMANDS: dict[str, Command] = {
     "init": Command("init", "Approve the folders Retep may look in.", run_init, needs_daemon=False),
     "status": Command(
         "status",
-        "Show the current state of projects. Options: --refresh, --explain."
+        "Show the current state of projects. What happened lately: status yesterday. Options: --refresh, --explain."
         " Which are active: status projects, status project <name> on|off|auto.",
         run_status,
     ),
     "projects": Command(
         "projects",
-        "List projects. Also: add <path>, relink <name> <path>, allow <name>, disallow <name>.",
+        "List projects, or show one on a page: projects <name>. Also: add <path>, relink <name> <path>, allow <name>, disallow <name>.",
         run_projects,
     ),
     "banner": Command(

@@ -194,6 +194,8 @@ def complete(text):
         ("/run engine fix --model ", []),
         ("/projects al", ["allow"]),
         ("/projects allow e", ["engine"]),
+        ("/projects e", ["engine"]),
+        ("/status y", ["yesterday"]),
         ("/daemon re", ["restart"]),
         ("/guide fo", ["folders"]),
         ("/folders s", ["skip"]),

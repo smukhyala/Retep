@@ -282,7 +282,7 @@ def test_a_slip_is_answered_with_the_nearest_command(fake, capsys):
 
 @pytest.mark.parametrize(
     "words",
-    [["status", "--bogus"], ["projects", "add"], ["projects", "nope"], ["daemon", "later"], ["init", "x"]],
+    [["status", "--bogus"], ["projects", "add"], ["projects", "relink", "x"], ["daemon", "later"], ["init", "x"]],
 )
 def test_bad_arguments_exit_2_with_usage(fake, words):
     result = shell(*words)

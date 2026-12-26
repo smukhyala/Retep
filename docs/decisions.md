@@ -262,6 +262,12 @@ Claude made these without asking Sanjay, on 21 and 22 December 2026. Each line s
 - **I52** `week` shows free time only from 09:00 to 21:00, in stretches of an hour or more, and none if a calendar is missing or was last read over a day ago.
   - Why: An empty day in a calendar that was not read is not a free day. All-day events are often reminders, so they do not count as busy, and the screen says so.
   - If wrong: change `FROM_HOUR`, `TO_HOUR` and `FREE_SECONDS` in `week.py`.
+- **I53** `projects <name>` shows only pull requests that `review` made of a job, and names `github <project>` for the rest.
+  - Why: Retep stores no others, and a page that waits for GitHub is slower.
+  - If wrong: ask `github.read` for the one repository in `projectpage.py`.
+- **I54** `status yesterday` reads git itself, on every branch but Retep's own, and begins at midnight before today's. Commits that others made count too.
+  - Why: The stored facts hold only the last five commits of one branch. An agent's commit counts once the person has taken it over.
+  - If wrong: change `_commits` in `yesterday.py`.
 
 ## Used-up plans
 
