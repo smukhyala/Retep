@@ -4,6 +4,7 @@ from dataclasses import dataclass
 
 from rich.console import Group, RenderableType
 from rich.padding import Padding
+from rich.table import Table
 from rich.text import Text
 
 COMMAND_STYLE = "bold #6b9e5b"
@@ -198,6 +199,7 @@ TOPICS: dict[str, Topic] = {
         [
             ("/", "See the commands while you type. Tab completes."),
             ("/guide folders", "One part of this guide: " + "today, todo, status, jobs, track, folders, connect, phone."),
+            ("/help run", "What one command takes, with examples. /help alone lists all commands."),
             ("/home", "Clear the screen and show the overview."),
             ("/banner ~/Pictures/me.png", "Your own picture at the top. Only a small copy is kept, on this Mac."),
             ("/banner off", "The turtle again."),
@@ -207,6 +209,45 @@ TOPICS: dict[str, Topic] = {
         [],
     ),
 }
+
+# Every command, by what it is for, as /help lists them.
+GROUPS: dict[str, list[str]] = {
+    "YOUR DAY": ["today", "do", "ask", "work", "todo", "harvest", "calendar", "mail", "assignments", "school", "notes"],
+    "YOUR PROJECTS": ["status", "projects", "github", "folders"],
+    "AGENTS AND JOBS": [
+        "run", "jobs", "review", "logs", "resume", "approve", "stop", "remember", "forget",
+        "agents", "handoff", "usage", "skydive",
+    ],
+    "SETTINGS": ["init", "connect", "notify", "inbox", "awake", "banner", "doctor", "daemon"],
+    "GETTING AROUND": ["guide", "help"],
+}  # fmt: skip
+
+
+def render_help(about: dict[str, str]) -> RenderableType:
+    """List every command below what it is for. about holds what each does."""
+    parts = []
+    width = max(len(name) for name in about) + 1
+    for title, names in GROUPS.items():
+        table = Table.grid(padding=(0, 2))
+        table.add_column(width=width, no_wrap=True)
+        table.add_column()
+        for name in names:
+            table.add_row(Text("/" + name, style=COMMAND_STYLE), Text(about[name]))
+        parts.extend([Text("\n" + title, style="bold"), Padding(table, (0, 0, 0, 2))])
+    parts.append(Text("\nIn the interface also: /home shows the overview again, and /quit leaves.", style="dim"))
+    parts.append(Text("One of them, with examples: /help run · In the shell: retep help run", style="dim"))
+    return Group(*parts)
+
+
+def render_command_help(name: str, about: str) -> RenderableType:
+    """Say what one command does, with the guide's examples of it."""
+    parts = [Text("/" + name, style=COMMAND_STYLE), Text(about)]
+    for topic in TOPICS.values():
+        for example, meaning in topic.examples:
+            if example.split()[0] == "/" + name:
+                parts.append(Padding(Text("\n" + example, style=COMMAND_STYLE), (0, 0, 0, 2)))
+                parts.append(Padding(Text(meaning), (0, 0, 0, 4)))
+    return Group(*parts)
 
 
 def render_guide(names: list[str]) -> RenderableType:

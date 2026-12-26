@@ -18,7 +18,6 @@ from retep.render import clean, first_line, state_name
 # Commands that only the interface has.
 OWN_COMMANDS = {
     "home": "Clear the screen and show the overview.",
-    "help": "List the commands.",
     "quit": "Leave. Retep and its jobs keep running.",
     "exit": "The same as /quit.",
 }
@@ -39,6 +38,19 @@ SUBCOMMANDS = {
     "todo": ["all", "complete", "assign", "delete", "move", "run", "done", "week", "read", "reopen", "auto", "block", "unblock"],
     "harvest": ["mail", "note"],
     "skydive": ["next"],
+    "help": list(commands.COMMANDS),
+}
+# What can follow those, by all the words before it.
+THEN = {
+    ("connect", "canvas"): ["off"],
+    ("connect", "google"): ["add", "off"],
+    ("connect", "granola"): ["off"],
+    ("status", "projects"): ["all"],
+    ("todo", "assign"): ["date"],
+    ("todo", "auto"): ["mail", "granola", "jobs"],
+    ("todo", "auto", "mail"): ["on", "off"],
+    ("todo", "auto", "granola"): ["on", "off"],
+    ("todo", "auto", "jobs"): ["on", "off"],
 }
 # Each option of a command, with the values it can take. None marks a value of any kind.
 OPTIONS = {
@@ -74,7 +86,7 @@ JOB_STATES = {
     "review": ["succeeded", "failed", "cancelled", "needs_approval", "interrupted"],
 }
 NAMED_PROJECT = ("relink", "allow", "disallow")
-TAKES_FOLDER = {"folders": ("add", "skip", "remove"), "projects": ("add",)}
+TAKES_FOLDER = {"folders": ("add", "skip", "remove"), "projects": ("add",), "connect": ("school",)}
 
 
 class RetepCompleter(Completer):
@@ -111,6 +123,8 @@ class RetepCompleter(Completer):
                 yield from self._projects(typed)
             if command in JOB_STATES:
                 yield from self._jobs(typed, JOB_STATES[command])
+        elif (command, *before) in THEN:
+            yield from _matching(typed, THEN[(command, *before)])
         elif command == "projects" and len(before) == 1 and before[0] in NAMED_PROJECT:
             yield from self._projects(typed)
         elif command == "status" and before[0] == "project":
@@ -149,6 +163,12 @@ def _commands(typed: str) -> Iterable[Completion]:
 def _folders(typed: str) -> Iterable[Completion]:
     """Offer the folders that continue a path. The path may have spaces, plain or quoted."""
     plain = typed.lstrip("'\"").replace("\\ ", " ")
+    if typed.startswith(("'", '"')):
+        # A quoted folder that was completed, and now goes on.
+        try:
+            plain = "".join(shlex.split(typed))
+        except ValueError:
+            pass  # The quotation mark is still open.
     if plain == "~":
         yield Completion("~/", -len(typed))
         return

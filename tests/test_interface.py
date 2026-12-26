@@ -91,6 +91,13 @@ def test_a_task_needs_no_quotation_marks(line, words):
         ("/resume 7f3a01 --agent claude", ["/resume", "7f3a01", "--agent", "claude"]),
         ("uv run retep jobs 7f3a01", ["jobs", "7f3a01"]),
         ("/projects add '/a b/c'", ["/projects", "add", "/a b/c"]),
+        ("/todo complete Sam's plots", ["/todo", "complete", "Sam's", "plots"]),
+        ("/todo delete Sam's and Al's plots", ["/todo", "delete", "Sam's", "and", "Al's", "plots"]),
+        ("/todo complete students' essays", ["/todo", "complete", "students'", "essays"]),
+        ("/status project \"Sam's app\" on", ["/status", "project", "Sam's app", "on"]),
+        (f"/github {shlex.quote("Sam's app")}", ["/github", "Sam's app"]),
+        ("/projects allow app --setup='npm ci'", ["/projects", "allow", "app", "--setup=npm ci"]),
+        ("/folders add /a/My\\ School", ["/folders", "add", "/a/My School"]),
         ("  ", []),
     ],
 )
@@ -187,6 +194,10 @@ def complete(text):
         ("/daemon re", ["restart"]),
         ("/guide fo", ["folders"]),
         ("/folders s", ["skip"]),
+        ("/connect google ", ["add", "off"]),
+        ("/todo auto ", ["mail", "granola", "jobs"]),
+        ("/todo auto mail o", ["on", "off"]),
+        ("/help fol", ["folders"]),
         ("plain words", []),
     ],
 )
@@ -202,6 +213,9 @@ def test_folders_are_completed_as_they_can_be_read_back(tmp_path):
     for typed in (f"{tmp_path}/My S", f"'{tmp_path}/My S", f"{tmp_path}/My\\ S"):
         found = complete(f"/folders add {typed}")
         assert repl.split_line(f"/folders add {found[0]}") == ["/folders", "add", f"{tmp_path}/My School"]
+    (tmp_path / "My School" / "Fall").mkdir()
+    assert complete(f"/folders add '{tmp_path}/My School'/") == [f"'{tmp_path}/My School/Fall'"]
+    assert complete(f"/connect school {tmp_path}/mu") == [f"{tmp_path}/music"]
     assert complete(f"projects add {tmp_path}/.h") == [f"{tmp_path}/.hidden"]
     assert complete("/folders add ~") == ["~/"]
     assert complete(f"/folders add {tmp_path}/none/x") == []
