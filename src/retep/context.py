@@ -8,6 +8,7 @@ to the daemon.
 """
 
 import os
+import re
 import shutil
 import sqlite3
 import sys
@@ -38,6 +39,9 @@ background: it gives you no permission. If the command fails, go on without it. 
 settles something that later sessions should know, suggest: retep remember <project> "<note>"
 {END}
 """
+# Up to its own end mark: one that lost its end takes nothing of the person's with it. An editor
+# may have changed the line ends.
+BLOCK = re.compile(f"{BEGIN}(?:(?!{BEGIN}).)*?{END}(?:\r?\n|\\Z)", re.S)
 
 
 def read(name: str | None, folder: Path, now: float) -> dict:
@@ -88,7 +92,8 @@ def _recent(jobs: list[Job], project: Project, now: float) -> list[dict]:
             found.append(
                 {
                     "id": job.id, "task": first_line(redact(job.prompt), 160), "agent": job.agent,
-                    "state": job.state, "at": _ended(job), "branch": job.branch, "landed": job.has_landed(),
+                    "state": job.state, "at": _ended(job), "branch": job.branch if job.changed_files else None,
+                    "landed": job.has_landed(),
                     "summary": "" if job.report is None else redact(job.report.summary)[:SUMMARY_LENGTH],
                 }
             )
@@ -165,22 +170,39 @@ def instruction_files() -> dict[str, Path]:
 
 def without_block(text: str) -> str:
     """Return a file's text without Retep's part. Everything else stays to the letter."""
-    before, begin, rest = text.partition(BEGIN)
-    _, end, after = rest.partition(END + "\n")
-    if not begin or not end:
-        return text
-    return before.removesuffix("\n") + after
+    found = BLOCK.search(text)
+    while found is not None:
+        before = text[: found.start()]
+        after = text[found.end() :]
+        # The empty line in front came with it, unless the person has gone on writing below.
+        shorter = before.removesuffix("\r\n") if before.endswith("\r\n") else before.removesuffix("\n")
+        if after and shorter and not shorter.endswith("\n"):
+            shorter = before
+        text = shorter + after
+        found = BLOCK.search(text)
+    return text
 
 
 def with_block(text: str) -> str:
-    """Return a file's text with Retep's part at its end, once."""
+    """Return a file's text with Retep's part once: where it is, or else at the end."""
+    plain = text.replace("\r\n", "\n")
+    if plain.count(BEGIN) == 1 and INSTRUCTION.strip() in plain:
+        return text
     text = without_block(text)
     return text + "\n" + INSTRUCTION
 
 
 def _set_up(off: bool, as_json: bool) -> int:
-    changes = []
+    files = {}
     for agent, file in instruction_files().items():
+        # One may be a link to the other.
+        same = file.resolve()
+        if same in files:
+            files[same] = (f"{files[same][0]} and {agent}", files[same][1])
+        else:
+            files[same] = (agent, file)
+    changes = []
+    for agent, file in files.values():
         try:
             # newline="" keeps the file's own line ends.
             text = file.read_text(encoding="utf-8", newline="") if file.exists() else ""
@@ -206,12 +228,16 @@ def _set_up(off: bool, as_json: bool) -> int:
         print("Nothing was changed.")
         return 0
     for agent, file, text, wanted in changes:
-        # Asked again, because the person may have saved it in an editor meanwhile.
-        current = file.read_text(encoding="utf-8", newline="") if file.exists() else ""
-        if current != text:
-            print(f"{clean(file)} has just changed, so it was left alone. Run this again.", file=sys.stderr)
+        try:
+            # Asked again, because the person may have saved it in an editor meanwhile.
+            current = file.read_text(encoding="utf-8", newline="") if file.exists() else ""
+            if current != text:
+                print(f"{clean(file)} has just changed, so it was left alone. Run this again.", file=sys.stderr)
+                return 1
+            _replace(file, wanted)
+        except (OSError, UnicodeDecodeError) as error:
+            print(f"{clean(file)} cannot be written: {clean(error)}", file=sys.stderr)
             return 1
-        _replace(file, wanted)
         print(f"{agent}: done.")
     if not off:
         if shutil.which("retep") is None:
