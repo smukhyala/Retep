@@ -56,7 +56,7 @@ def check_reviewed(job: Job) -> None:
     what an earlier one had an agent write would decide what that is. The commit counts, not
     the name it was asked for by. If it cannot be checked, that raises IsolationError too.
     """
-    source = isolation.unreviewed_job(_workspace(job))
+    source = isolation.unreviewed_job(workspace_of(job))
     if source is not None:
         raise IsolationError(
             f"This starts from the work of job {source}, which is on no branch of your own."
@@ -98,7 +98,7 @@ def discard(job: Job, main: Path) -> None:
             _save(job)
         except (GitError, OSError) as error:
             raise IsolationError(f"The latest changes could not be saved first: {error}") from error
-    isolation.remove(_workspace(job), main)
+    isolation.remove(workspace_of(job), main)
 
 
 def _save(job: Job) -> list[str]:
@@ -106,7 +106,9 @@ def _save(job: Job) -> list[str]:
     if job.worktree.is_symlink():
         # An agent may have put it there. What it leads to is not the job's.
         raise IsolationError("The worktree is now a link.")
-    workspace = _workspace(job)
+    workspace = workspace_of(job)
+    if not workspace.git_dir.is_dir():
+        raise isolation.lost_git_data(workspace, job.project_name)
     title = ""
     lines = job.prompt.strip().splitlines()
     if lines:
@@ -115,7 +117,8 @@ def _save(job: Job) -> list[str]:
     return isolation.write_diff(workspace, paths.job_folder(job.id) / "diff.patch")
 
 
-def _workspace(job: Job) -> Workspace:
+def workspace_of(job: Job) -> Workspace:
+    """Return a job's worktree as isolation takes it."""
     return Workspace(
         path=job.worktree,
         branch=job.branch,

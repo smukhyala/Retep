@@ -582,3 +582,44 @@ def test_task_may_start_with_dashes_and_an_unknown_option_is_named(fake):
     assert fake.posts()[0][1]["prompt"] == task
     result = shell("run", "app", "x", "--bogus")
     assert result.exit_code == 2 and "there is no option --bogus" in result.output
+
+
+def test_stop_of_an_ended_job_says_that_it_had_ended(fake):
+    fake.answers["/jobs/7f/stop"] = {"job": asking()}
+    output = shell("stop", "7f").output
+    assert "has ended already: needs approval" in output and "retep approve 7f3a01" in output
+
+
+def test_resume_and_approve_say_how_to_watch(fake, terminal):
+    fake.answers["/jobs/7f/resume"] = {"job": job(note="A new session starts.")}
+    output = shell("resume", "7f").output
+    assert "retep logs 7f3a01 --follow" in output and "A new session starts." in output
+    approving(fake, asking())
+    assert "retep logs 7f3a01 --follow" in shell("approve", "7f", typed="approve\n").output
+
+
+def test_following_goes_on_after_a_restart_of_the_daemon(fake, tmp_path, monkeypatch):
+    away = client.DaemonUnavailable("The Retep daemon is not running.")
+    fake.answers["/jobs/7f/events?after=0"] = [{"events": [event(1, "one")], "state": "running"}]
+    ended = {"events": [event(2, "two")], "state": "succeeded"}
+    fake.answers["/jobs/7f/events?after=1"] = [away, client.NoAnswer("No answer."), ended]
+    result = shell("logs", "7f", "--follow")
+    assert result.exit_code == 0 and "EVENT two" in result.output
+    answer = {"job": job(state="running"), "attempts": [], "folder": str(tmp_path)}
+    fake.answers["/jobs/7f"] = [answer, away, {**answer, "job": job(state="succeeded")}]
+    assert jobcommands.run_logs(["7f", "--raw", "--follow"], False) == 0
+    # Without a daemon from the start, or for long, it is no use to wait.
+    fake.answers["/jobs/7f"] = away
+    with pytest.raises(client.DaemonUnavailable):
+        jobcommands.run_logs(["7f", "--raw", "--follow"], False)
+    monkeypatch.setattr(jobcommands, "RESTART_SECONDS", 0)
+    fake.answers["/jobs/7f"] = [answer, away]
+    with pytest.raises(client.DaemonUnavailable):
+        jobcommands.run_logs(["7f", "--raw", "--follow"], False)
+
+
+def test_following_a_waiting_job_says_once_that_it_waits(fake):
+    waiting = {"events": [], "state": "queued"}
+    ended = {"events": [], "state": "succeeded"}
+    fake.answers["/jobs/7f/events?after=0"] = [waiting, waiting, waiting, ended]
+    assert shell("logs", "7f", "--follow").output.count("waiting for its turn") == 1

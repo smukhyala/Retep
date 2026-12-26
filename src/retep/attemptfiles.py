@@ -178,12 +178,26 @@ def read_report(attempt: Attempt, folder: Path) -> Report | None:
         return None
 
 
+def read_failure(attempt: Attempt, folder: Path) -> str | None:
+    """Return why the agent gave up, if it said so."""
+    try:
+        return base.get_agent(attempt.agent).failure(folder / "output.jsonl")
+    except Exception:
+        log.exception("the failure of job %s could not be read", attempt.job_id)
+        return None
+
+
 def outcome(
-    folder: Path, result: dict | None, report: Report | None, stop_requested: bool = False
+    folder: Path,
+    result: dict | None,
+    report: Report | None,
+    stop_requested: bool = False,
+    said: str | None = None,
 ) -> tuple[str, str | None]:
     """Return the job's state after an attempt, and what went wrong.
 
-    stop_requested stands for STOP_MARK where that could not be written.
+    stop_requested stands for STOP_MARK where that could not be written. said is what the
+    agent itself gave as the reason that there is no report.
     """
     if stop_requested or (folder / STOP_MARK).exists():
         # An agent may still have finished first, and then its report counts.
@@ -197,6 +211,9 @@ def outcome(
         return "failed", _failure("The setup command failed", result, folder / "setup.log")
     if report is None:
         reason = "The agent ended without a valid report"
+        if said and result["error"] is None:
+            # Its error output may hold only a remark that has nothing to do with it.
+            result = {**result, "error": said}
         return "failed", _failure(reason, result, folder / "errors.log")
     if report.outcome == "done":
         return "succeeded", None
