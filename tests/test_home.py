@@ -72,7 +72,8 @@ def test_it_shows_what_comes_first_and_then_the_rest_of_the_list(store, jobs, to
     text = show(stored)
     first, rest = text.split("ALSO TO DO")
     assert re.search(r"1\. +Finish Problem set for MATH 1, due within a day", first)
-    assert re.search(r"2\. +Send the slides \(today\)", first)
+    assert re.search(r"2\. +Send the slides \(today\) · to-do 2", first)
+    assert "/todo complete <its to-do number>" in rest
     # Each thing stands there once, with the number that `todo` knows.
     assert "Problem set" not in rest and "slides" not in rest
     assert re.search(r"4 .*Essay \(MATH 1\) *\n +5 +\[red\]Call\S* +· new *\n +1 +Plan the trip", rest)

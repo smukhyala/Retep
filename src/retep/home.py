@@ -116,7 +116,7 @@ def render_home(stored: dict, now: float, limit: int = MAX_LISTED) -> Renderable
         add_section(parts, "ALSO TO DO" if rows else "TO DO", grid(listed))
         more = len(stored["listed"]) - len(listed)
         note = f"and {more} more: /todo all · done" if more else "Done"
-        parts.append(Text(f"  {note} with one: /todo complete <number>", style="dim"))
+        parts.append(Text(f"  {note} with one: /todo complete <its to-do number>", style="dim"))
     elif stored["open"] == 0:
         parts.append(Text("\nYour to-do list is empty. Add something: /work <what you need to do>", style="dim"))
     parts.append(Text(""))

@@ -177,7 +177,7 @@ def first_items(chosen: dict, now: float) -> list[dict]:
             add(later, f"Start {text}", "assignment", assignment)
     for item in chosen["todos"]:
         words = due_words(item["due"], now)
-        text = f"{first_line(item['title'], 70)} ({words})"
+        text = f"{first_line(item['title'], 70)} ({words}) · to-do {item['id']}"
         if _is_long_late(item, now):
             add(old, text, "todo", item)
         else:
