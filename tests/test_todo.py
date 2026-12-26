@@ -176,7 +176,7 @@ def test_status_says_which_canvas_work_was_ticked_off_here(shell, web, world, to
     capsys.readouterr()
     assert shell("status", []) == 0
     text = capsys.readouterr().out
-    assert "HW 5 · off your to-do list" in text and text.count("off your") == 1
+    assert "HW 5 (MATH 1) · off your to-do list" in text and text.count("off your") == 1
 
 
 @pytest.fixture

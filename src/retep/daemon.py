@@ -49,6 +49,7 @@ from retep import folders, launcher, liveconfig, paths, processes, status
 from retep.awake import KeepAwake, is_on_power, start_caffeinate
 from retep.canvasroutes import add_canvas_routes
 from retep.channel.folder import FolderChannel
+from retep.collectors.google import confirmation
 from retep.config import Config
 from retep.explain import ask_input, explain_input
 from retep.connectroutes import add_connect_routes
@@ -143,8 +144,16 @@ def create_app(
         now = time.time()
         view = status.build_status(store, config, now, refresher.running(), jobs)
         if harvester is not None:
+            harvester.follow_canvas(now)
+            view.todos = harvester.todos.items()
             off_list = harvester.todos.off_list()
+            mails = []
+            for fact in store.facts():
+                if fact.kind == "google.course_mail":
+                    mails.append(fact.value)
             for assignment in view.assignments:
+                sent = confirmation(assignment["name"], mails) if assignment["elsewhere"] else None
+                assignment["submitted_at"] = None if sent is None else sent["at"]
                 assignment["off_list"] = assignment.get("url") in off_list
         if inbox is not None:
             problem = inbox.state()["error"]

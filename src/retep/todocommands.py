@@ -11,7 +11,7 @@ from rich.console import Console, Group
 from rich.text import Text
 
 from retep import client, jobcommands, todo
-from retep.render import add_section, ago, clean, first_line, grid
+from retep.render import DAY, DUE_DAYS, add_section, ago, clean, due_when, due_words, first_line, grid
 
 WORK_USAGE = "work <what you need to do, in your own words> [--json]"
 TODO_USAGE = (
@@ -26,8 +26,6 @@ VERBS = [
 ]
 MAX_LENGTH = 60_000  # characters of a text that the daemon takes
 READ_TIMEOUT = 600
-SOON_DAYS = 7
-LATE_DAYS = 7  # Canvas often cannot tell that something was done, so older work leaves the short list
 MAX_SHORT = 15
 MAX_DONE = 40
 FROM = {"mail": "mail", "granola": "Granola", "canvas": "Canvas", "paste": "pasted text"}
@@ -36,23 +34,6 @@ AUTO = {
     "granola": "The text of new Granola notes goes to Codex (OpenAI) to find to-dos",
     "jobs": "Read-only agent jobs start by themselves for to-dos you typed, up to 3 a day",
 }
-
-
-def due_words(due: float | None, now: float) -> str:
-    """Say when something is due, by days on the person's calendar."""
-    if due is None:
-        return ""
-    day = date.fromtimestamp(due)
-    days = (day - date.fromtimestamp(now)).days
-    if days < 0:
-        return f"{-days} day{'' if days == -1 else 's'} late"
-    if days == 0:
-        return "today"
-    if days == 1:
-        return "tomorrow"
-    if days < 7:
-        return day.strftime("%A")
-    return f"{day.day} {day.strftime('%b')}" + ("" if day.year == date.fromtimestamp(now).year else f" {day.year}")
 
 
 def day_words(due: float, now: float) -> str:
@@ -74,7 +55,8 @@ def rows_of(items: list[dict], now: float) -> list[tuple[str, ...]]:
     for item in sorted(items, key=order):
         text = first_line(item["title"], todo.MAX_TITLE)
         notes = []
-        if item["source"] in FROM:
+        # A course in the title says it of Canvas work.
+        if item["source"] in FROM and item["source"] != "canvas":
             notes.append("from " + FROM[item["source"]])
         if item["job_id"] and item["job_id"] != "refused":
             notes.append(f"job {clean(item['job_id'])}")
@@ -82,7 +64,7 @@ def rows_of(items: list[dict], now: float) -> list[tuple[str, ...]]:
             notes.insert(0, "new")
         if notes:
             text += "  · " + " · ".join(notes)
-        rows.append((str(item["id"]), due_words(item["due"], now), text))
+        rows.append((str(item["id"]), due_when(item, now), text))
     return rows
 
 
@@ -96,8 +78,8 @@ def render_todos(items: list[dict], now: float, everything: bool) -> Group:
         later = []
         rest = 0
         for item in sorted(items, key=order):
-            soon = item["due"] is not None and item["due"] < now + SOON_DAYS * 86400
-            if item["source"] == "canvas" and soon and item["due"] < now - LATE_DAYS * 86400:
+            soon = item["due"] is not None and item["due"] < now + DUE_DAYS * DAY
+            if item["source"] == "canvas" and soon and item["due"] < now - DUE_DAYS * DAY:
                 rest += 1
             elif soon or item["is_new"]:
                 pressing.append(item)

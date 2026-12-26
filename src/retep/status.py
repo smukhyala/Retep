@@ -14,6 +14,7 @@ SECONDS_PER_DAY = 86400
 FUTURE_SECONDS = 300  # a time further ahead than this is wrong, and no evidence
 # The jobs status shows, in the order it shows them.
 JOB_STATES = ["needs_approval", "interrupted", "running", "queued"]
+REVIEW_DAYS = 7  # finished work older than this is only brought up by `review`
 
 
 @dataclass
@@ -50,9 +51,11 @@ class StatusView:
     project_names: dict[str, str]  # every project's name by ID, for running and errors
     jobs: list[Job] = field(default_factory=list)
     job_attempts: dict[str, dict] = field(default_factory=dict)
+    to_review: list[Job] = field(default_factory=list)  # newest first
     assignments: list[dict] = field(default_factory=list)  # as canvas.open_assignments has them
     events: list[dict] = field(default_factory=list)  # these two as collectors.google has them
     mail: list[dict] = field(default_factory=list)
+    todos: list[dict] = field(default_factory=list)  # the open ones, as todostore has them
     # What the person marked, by name: True keeps a project active, False keeps it quiet.
     marks: dict[str, bool] = field(default_factory=dict)
     quiet_last_active: dict[str, float] = field(default_factory=dict)  # by name; 0 if unknown
@@ -146,6 +149,7 @@ def build_status(
         project_names=project_names,
         jobs=jobs,
         job_attempts=_job_attempts(job_store, jobs),
+        to_review=_to_review(job_store, now),
         assignments=assignments,
         events=events,
         mail=mail,
@@ -161,6 +165,18 @@ def _jobs(job_store: JobStore | None) -> list[Job]:
     # One query, so a job that changes state meanwhile is neither lost nor listed twice.
     found = job_store.jobs_in(JOB_STATES)
     found.sort(key=_state_order)
+    return found
+
+
+def _to_review(job_store: JobStore | None, now: float) -> list[Job]:
+    """Return the jobs that lately succeeded with changes which nobody has sent on or discarded."""
+    if job_store is None:
+        return []
+    found = []
+    for job in job_store.jobs_in(["succeeded"]):
+        if job.changed_files and job.branch and not job.pull_request and job.finished_at > now - REVIEW_DAYS * SECONDS_PER_DAY:
+            found.append(job)
+    found.sort(key=attrgetter("finished_at"), reverse=True)
     return found
 
 
@@ -218,6 +234,6 @@ def _last_active(project: Project, facts: list[Fact], now: float) -> float:
 def to_dict(view: StatusView) -> dict:
     """Return the view as plain values, ready for JSON. Field names are the keys."""
     result = asdict(view)
-    for job in result["jobs"]:
+    for job in [*result["jobs"], *result["to_review"]]:
         paths_to_text(job)
     return result

@@ -17,22 +17,15 @@ from retep.render import (
     stale_notes,
     state_name,
 )
-from retep.today import pressing, todo_rows
 
 ACCENT = "#6b9e5b"  # cactus green
 MAX_PROJECTS = 6
 MAX_RECENT = 3
-MAX_TODOS = 5
 ENDED = ("succeeded", "failed")
 
 
-def render_home(
-    view: dict, jobs: list[dict], now: float, todos: list[dict] | None = None
-) -> RenderableType:
-    """Lay out what needs the person, what runs, the day, what ended lately, and projects.
-
-    todos are open ones. Those that are due within days show.
-    """
+def render_home(view: dict, jobs: list[dict], now: float) -> RenderableType:
+    """Lay out what needs the person, what runs, the day, what ended lately, and projects."""
     title = Text(header(view, now), style="dim")
     title.stylize(f"not dim bold {ACCENT}", 0, len("Retep"))
     parts = [Text(""), title]
@@ -40,16 +33,14 @@ def render_home(
     only_jobs = dict(view)
     only_jobs["running"] = []
     add_jobs_and_processes(parts, only_jobs, set(), now)
-    due = pressing(todos or [], now)
-    if due:
-        add_section(parts, "TO DO", grid(todo_rows(due[:MAX_TODOS], now)))
-        if len(due) > MAX_TODOS:
-            parts.append(Text(f"  and {len(due) - MAX_TODOS} more: retep todo", style="dim"))
     add_personal(parts, view, now)
 
+    shown = set()
+    for job in view.get("to_review", []):
+        shown.add(job["id"])
     rows = []
     for job in jobs:
-        if job["state"] not in ENDED or job["finished_at"] is None:
+        if job["state"] not in ENDED or job["finished_at"] is None or job["id"] in shown:
             continue
         if now - job["finished_at"] < DAY and len(rows) < MAX_RECENT:
             details = f"{state_name(job['state'])} {age(job['finished_at'], now)}"
@@ -57,6 +48,7 @@ def render_home(
             rows.append(("job " + clean(job["id"]), clean(job["project_name"]), details))
     if rows:
         add_section(parts, "FINISHED", grid(rows))
+        parts.append(Text("  Read one: retep jobs <id>", style="dim"))
 
     rows = []
     for project in view["active"][:MAX_PROJECTS]:

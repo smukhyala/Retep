@@ -46,7 +46,10 @@ def pull(number, **changes):
 def test_today_puts_what_presses_most_first():
     hour = 3600
     found = {
-        "jobs": [{"id": "7f3a01", "project_name": "app", "state": "needs_approval"}, {"id": "b", "project_name": "app", "state": "running"}],
+        "jobs": [
+            {"id": "7f3a01", "project_name": "app", "state": "needs_approval", "prompt": "Install it", "report": None},
+            {"id": "b", "project_name": "app", "state": "running", "prompt": "Other"},
+        ],
         "google": {
             "events": [event("Interview", NOW + 1800), event("Yesterday", NOW - 30 * hour), event("Next week", NOW + 90 * hour)],
             "mail": [
@@ -57,7 +60,7 @@ def test_today_puts_what_presses_most_first():
         },
         "canvas": {"assignments": [
             assignment("Essay", NOW + 50 * hour), assignment("Problem set", NOW + 5 * hour),
-            assignment("Old quiz", NOW - 24 * hour, missing=True), assignment("Handed in late", NOW - 24 * hour),
+            assignment("Old quiz", NOW - 24 * hour, missing=True), assignment("Open quiz", NOW - 24 * hour),
             assignment("Far away", NOW + 500 * hour), assignment("Undated", None),
         ]},
         "github": [pull(4, checks="FAILURE"), pull(5)],
@@ -66,11 +69,12 @@ def test_today_puts_what_presses_most_first():
     chosen = today.pick(found, NOW)
     things = today.first_things(chosen, NOW)
     assert len(things) == 3
-    assert "Interview, in 30 min" in things[0] and "Problem set" in things[1] and "7f3a01" in things[2]
+    assert "Interview, in 30 min" in things[0] and "Problem set" in things[1]
+    assert things[2] == "Answer job 7f3a01 in app: Install it"
     text = show(today.render_today(chosen, {"github": "GitHub did not answer."}, NOW))
-    for there in ("DO FIRST", "Interview", "Essay", "Old quiz", "Lunch", "#4", "checks failing", "Problem with github"):
+    for there in ("DO FIRST", "Interview", "Essay", "Old quiz", "Open quiz", "Lunch", "#4", "checks failing", "Problem with github"):
         assert there in text
-    for absent in ("Yesterday", "Next week", "Sale", "Hello", "Handed in late", "Far away", "Undated"):
+    for absent in ("Yesterday", "Next week", "Sale", "Hello", "Far away", "Undated"):
         assert absent not in text
     quiet = today.pick({"jobs": [], "projects": found["projects"]}, NOW)
     assert today.first_things(quiet, NOW) == ["Go on with app, where you worked last"]
@@ -94,7 +98,7 @@ def test_what_is_long_late_does_not_push_today_out():
     things = today.first_things(chosen, NOW)
     assert "Send the form" in things[0] and "#5" in things[1] and "Ancient 0" in things[2]
     text = show(today.render_today(chosen, {}, NOW))
-    assert text.index("Send the form") < text.index("TO DO") < text.rindex("Send the form") < text.rindex("Ancient 0")
+    assert text.index("Send the form") < text.index("DUE THIS WEEK") < text.rindex("Send the form") < text.rindex("Ancient 0")
 
 
 def test_an_event_in_two_accounts_shows_once():
@@ -116,7 +120,39 @@ def test_work_that_seems_done_is_shown_but_not_put_first():
     things = today.first_things(chosen, NOW)
     assert "Finish Quiz" in things[0] and "Check that Homework 5" in things[1] and len(things) == 2
     text = show(today.render_today(chosen, {}, NOW))
-    assert "Essay · off your to-do list" in text and "Homework 5 · mail says submitted" in text
+    assert "Essay (MATH 1) · off your to-do list" in text and "Homework 5 (MATH 1) · mail says submitted" in text
+
+
+def test_what_is_due_is_one_list_in_which_everything_is_once():
+    work = {**assignment("Problem set", NOW + 5 * 3600), "url": "https://c/1"}
+    essay = {**assignment("Essay", NOW + 3 * DAY), "url": "https://c/2", "elsewhere": True}
+    told = {**assignment("Told", NOW - DAY), "url": "https://c/3", "elsewhere": True}
+    known = {"category": "School", "source": "canvas"}
+    todos = [
+        todo_item(4, "Problem set (MATH 1)", work["due_at"], found_due=work["due_at"], source_key="https://c/1", **known),
+        todo_item(5, "Essay (MATH 1)", NOW + 3600, found_due=essay["due_at"], source_key="https://c/2", **known),
+        todo_item(6, "Told (MATH 1)", told["due_at"], found_due=told["due_at"], source_key="https://c/3", **known),
+        todo_item(7, "Send the form", NOW + 2 * DAY),
+    ]
+    items = render.due_items(todos, [work, essay, told], NOW)
+    assert [item["id"] for item in items] == [5, 4, 7], "told is past, and Canvas cannot tell if it was done"
+    clock = time.strftime("%H:%M", time.localtime(work["due_at"]))
+    assert [item["when"] for item in items] == ["today", f"today {clock}", "Saturday"]
+    chosen = today.pick({"jobs": [], "todos": todos, "canvas": {"assignments": [work, essay, told]}}, NOW)
+    assert today.first_things(chosen, NOW)[0] == "Do Essay for MATH 1 (your day: today)"
+    text = show(today.render_today(chosen, {}, NOW))
+    assert text.count("Essay (MATH 1) · hand in elsewhere") == 1 and "Told" not in text
+
+
+def test_finished_work_waits_for_a_review_under_its_own_name():
+    done = {"id": "a1b2c3", "project_name": "app", "state": "succeeded", "prompt": "Fix the parser", "finished_at": NOW - 3600}
+    many = [{**done, "id": f"a{number}"} for number in range(6)]
+    chosen = today.pick({"jobs": [], "projects": {"active": [], "to_review": [done]}}, NOW)
+    assert today.first_things(chosen, NOW) == ["Review job a1b2c3 in app: Fix the parser"]
+    text = show(today.render_today(chosen, {}, NOW))
+    assert "READY TO REVIEW" in text and "NEEDS YOU" not in text and "retep review <id>" in text
+    chosen["jobs"] = many
+    assert "and 2 more: retep review" in show(today.render_today(chosen, {}, NOW))
 
 
 def test_a_project_without_activity_has_no_age():

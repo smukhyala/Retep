@@ -246,7 +246,7 @@ def test_assignments_show_in_the_overview_but_do_not_go_to_codex(server, store, 
     shown = home.render_home(server.get("/status").json(), [], time.time())
     Console(file=output, width=120, color_system=None).print(shown)
     text = output.getvalue()
-    assert text.index("was due") < text.index("Forgotten") < text.index("Homework 9")
+    assert text.index(" late") < text.index("Forgotten") < text.index("Homework 9")
     assert "On Gradescope" not in text and "Someday" not in text
 
 
