@@ -240,7 +240,7 @@ def _which(name: str) -> int:
         if states is None or job["state"] in states:
             jobs.append(job)
     if not jobs:
-        print(f"There is no job to use {name} on. All jobs: retep jobs", file=sys.stderr)
+        print(f"There is no job for {name} now. All jobs: retep jobs", file=sys.stderr)
         return 2
     Console().print(jobrender.render_jobs(jobs[:MAX_CHOICES], time.time()))
     print(f"\nWhich one? retep {name} <id>")

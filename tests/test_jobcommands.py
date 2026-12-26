@@ -221,7 +221,7 @@ def test_a_command_without_an_id_lists_what_it_can_be_used_on(fake, monkeypatch)
         assert result.exit_code == 2 and f"Which one? retep {command} <id>" in result.output
     assert shown == [["a1", "b2", "c3"], ["a1", "b2"], ["b2", "c3"], ["b2"]]
     fake.answers["/jobs"] = {"jobs": []}
-    assert "There is no job to use approve on" in shell("approve").output
+    assert "There is no job for approve now" in shell("approve").output
 
 
 @pytest.mark.parametrize("job_id", ["..", "a/diff", "a?x=1", ""])
