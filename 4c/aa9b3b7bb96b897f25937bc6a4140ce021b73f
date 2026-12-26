@@ -1,0 +1,27 @@
+src/retep/docommand.py
+  s_cc40409b0fa6e7::t_e2fa86bb408647 12,170-173,195
+src/retep/guide.py
+  s_cc40409b0fa6e7::t_8dd75fc6541954 50-51
+src/retep/jobcommands.py
+  s_cc40409b0fa6e7::t_02d45dd6dce0f3 17,121,124,167-168
+src/retep/todocommands.py
+  s_cc40409b0fa6e7::t_42adfa2b80e034 14,31,331-346,349-353,357,375,377-378,383-386,394-404,409-421
+tests/test_todo.py
+  s_cc40409b0fa6e7::t_9dd88ca4541b81 522-551
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "4caa9b3b7bb96b897f25937bc6a4140ce021b73f",
+  "prompts": {},
+  "sessions": {
+    "s_cc40409b0fa6e7": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "672c1a94-5895-4cfc-9d61-40e03d0aa4b5",
+        "model": "unknown"
+      },
+      "human_author": "smukhyala <smukhyala@gmail.com>"
+    }
+  }
+}
