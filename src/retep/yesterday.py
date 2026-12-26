@@ -71,9 +71,9 @@ def read(now: float) -> dict:
         task = first_line(redact(job.prompt), LENGTH)
         if job.has_landed() and job.landed_at >= start:
             add(name, "merged", task, job.landed_at)
-            taken.add(job.branch)
+            taken.add((job.project_id, job.branch))
             if job.pull_request is not None:
-                taken.add("#" + job.pull_request.rpartition("/")[2])
+                taken.add((job.project_id, "#" + job.pull_request.rpartition("/")[2]))
         if (job.finished_at or 0) >= start:
             add(name, "jobs", task, job.finished_at, id=job.id, state=ENDED[job.state])
     asked = []
@@ -95,7 +95,7 @@ def read(now: float) -> dict:
                     add(project.name, "commits", commit["subject"], commit["at"])
                     continue
                 title = merged_title(commit["subject"], commit["body"])
-                if title is not None and title.split(" ")[0] not in taken:  # A job's work is told by its task.
+                if title is not None and (project.id, title.split(" ")[0]) not in taken:  # A job's work is told by its task.
                     add(project.name, "merged", title, commit["at"])
     todos = TodoStore(path, read_only=True)
     try:

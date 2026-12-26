@@ -233,6 +233,15 @@ def test_what_happened_since_yesterday_by_project(desk, capsys):
     assert [found["title"] for found in answer["projects"][0]["merged"]] == ["#14 Faster parser", "Sent on", "Taken over"]
 
 
+def test_the_same_number_in_another_project_is_other_work(desk, capsys):
+    start = yesterday.since(desk.now)
+    desk.job("aaaa05", prompt="Sent on", state="succeeded", finished_at=start - 5, landed_at=start + 6, pull_request="https://github.com/me/engine/pull/15")
+    git(desk.other, "merge", "-q", "--no-ff", "-m", "Merge pull request #15 from me/big", "-m", "Big feature",
+        git(desk.other, "commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "x"))
+    assert commands.dispatch("status", ["yesterday"]) == 0
+    assert "#15 Big feature" in capsys.readouterr().out
+
+
 def start_of(folder: Path) -> str:
     return git(folder, "rev-list", "--max-parents=0", "HEAD")
 
