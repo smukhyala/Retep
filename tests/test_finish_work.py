@@ -641,3 +641,38 @@ def test_course_files_are_found_by_the_name_canvas_uses():
     files = [{"course": "MATH110", "path": "a"}, {"course": "MATH1", "path": "b"}, {"course": "", "path": "c"}]
     assert docommand.course_files("MATH 110 - LEC 001", files) == ["a"]
     assert docommand.course_files("STAT 134", files) == []
+
+
+def test_a_handoff_leaves_out_what_is_in_secret_folders_and_login_files(tmp_path):
+    repo = make_repo(tmp_path / "app")
+    names = ["secrets/prod.txt", "deep/Credentials/a/b.json", ".netrc", "deep/.npmrc", "id_rsa", "deep/.env.local", "plain.txt"]
+    for text in ("old", "changed"):
+        for name in names:
+            (repo / name).parent.mkdir(parents=True, exist_ok=True)
+            (repo / name).write_text(f"{text} {name}\n")
+        git(repo, "add", "-f", ".")
+        if text == "old":
+            git(repo, "commit", "-q", "-m", "x")
+    told = handoff.changes_in(repo)
+    assert "+changed plain.txt" in told
+    for name in names[:-1]:
+        assert name in told and f"changed {name}" not in told
+
+
+def test_nothing_is_sent_or_run_once_a_job_has_changed_elsewhere(monkeypatch, capsys):
+    shown = job()
+    monkeypatch.setattr(review, "_pull", lambda *_: pytest.fail("sent"))
+    monkeypatch.setattr(review, "_test", lambda *_: pytest.fail("run"))
+    for latest, diff in ((job(state="running"), DIFF), (job(finished_at=NOW), DIFF), (job(), DIFF + "+more\n")):
+        web = Daemon({"/jobs/7f3a01": {"job": latest}, "/jobs/7f3a01/diff": {"diff": diff}})
+        for action in ("pr", "test"):
+            monkeypatch.setattr("builtins.input", lambda *_, action=action: action)
+            assert review._choose(web, "/jobs/7f3a01", shown, DIFF) == 1
+            assert "has changed since" in capsys.readouterr().err
+
+
+def test_a_new_session_gets_no_half_of_a_secret(world):
+    done = world.wait(world.submit("fake:edit").id)
+    (paths.job_folder(done.id) / "diff.patch").write_text("x" * (jobinput.MAX_DIFF - 11) + " ghp_" + "a" * 36)
+    prompt = jobinput.build_prompt(done, world.store.projects()[0], done.worktree, world.jobs.attempts(done.id), None)
+    assert "ghp_" not in prompt

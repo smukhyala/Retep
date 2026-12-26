@@ -17,6 +17,7 @@ from retep.google import Google, GoogleError, explain
 from retep.jobstore import JobStore
 from retep.models import JobRequest
 from retep.reasoner import base as reasoners
+from retep.redact import redact
 from retep.render import clean, primary
 from retep.runner import Runner
 from retep.store import Store
@@ -191,7 +192,7 @@ class Harvester:
             kind = source or text["kind"]
             made = self.todos.add(
                 item["title"], item["category"], now, item["due"], kind,
-                None if kind in ("you", "paste") else text["id"], clean(text["about"])[:120], item["project"],
+                None if kind in ("you", "paste") else text["id"], redact(clean(text["about"]))[:120], item["project"],
                 kind == "you" and item["agent_can_research"],
             )
             if made is not None:
@@ -202,7 +203,8 @@ class Harvester:
         """Harvest a text of the person's choice, in parts, so that nothing is left out unseen."""
         added = []
         text_id = "typed" if kind == "you" else kind
-        for part in todo.in_parts(text):
+        # Masked before it is split, which could leave part of a key that no longer looks like one.
+        for part in todo.in_parts(redact(text)):
             try:
                 added += self.harvest([{"id": text_id, "kind": kind, "about": about, "text": part}], now)
             except reasoners.ReasonerError as error:
@@ -299,10 +301,7 @@ class Harvester:
 
     def is_blocked(self, sender: str) -> bool:
         """Say whether the person keeps this sender's mail from the reasoner."""
-        for blocked in self._config.todo_block:
-            if blocked.casefold() in sender.casefold():
-                return True
-        return False
+        return todo.is_blocked(sender, self._config.todo_block)
 
     def _new_notes(self, now: float) -> tuple[list[dict], list[str]]:
         """Return the meeting notes that are new."""

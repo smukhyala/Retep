@@ -20,7 +20,7 @@ from retep import agentsview, claude_cli, client, codex_cli, gitio, jobcommands,
 from retep.collectors import sessions
 from retep.collectors.processes import agent_for
 from retep.paths import is_inside, true_path
-from retep.redact import redact
+from retep.redact import SECRET_NAMES, redact
 from retep.render import ago, clean, first_line
 
 USAGE = "handoff <project or session id> [--to codex|claude] [--show] [--json]"
@@ -32,6 +32,7 @@ LAST_SAID = 3
 MESSAGE_LENGTH = 2500
 DIFF_LENGTH = 12_000
 MAX_BYTES = 200_000_000
+LOGIN_FILES = [".netrc", ".npmrc", ".pypirc"]  # these hold passwords and tokens too
 
 
 @dataclass
@@ -171,9 +172,11 @@ def changes_in(folder: Path) -> str:
         branch = gitio.run_git(folder, ["rev-parse", "--abbrev-ref", "HEAD"]).strip()
         status = gitio.run_git(folder, ["status", "--short", "--ignore-submodules=dirty"], 60).rstrip()
         # Files whose names look secret are listed above, but their content stays here.
-        hidden = [":(exclude,icase,glob)**/.env*", ":(exclude,icase,glob)**/*.pem", ":(exclude,icase,glob)**/*.key"]
-        for word in ("credential", "secret", "token"):
-            hidden.append(f":(exclude,icase,glob)**/*{word}*")
+        # The same goes for all that is in a folder with such a name.
+        hidden = []
+        for pattern in [*SECRET_NAMES, *LOGIN_FILES]:
+            hidden.append(f":(exclude,icase,glob)**/{pattern}")
+            hidden.append(f":(exclude,icase,glob)**/{pattern}/**")
         diff = gitio.run_git(
             folder, ["diff", "--no-ext-diff", "--no-textconv", "--ignore-submodules=dirty", "HEAD", "--", ".", *hidden], 60
         )

@@ -55,25 +55,32 @@ def read(name: str | None, folder: Path, now: float) -> dict:
     project = discovery.project_for(folder, projects) if name is None else project_named(projects, name)
     if project is None and name is not None:
         raise ValueError(f"There is no project named {name}. See: retep projects")
+    todos = []
+    foreign = set()  # tasks that others worded, which a job may have been started for
+    kept = TodoStore(path, read_only=True)
+    try:
+        for item in [*kept.items(None), *kept.items("deleted")]:
+            if item["source"] != "you":
+                foreign.add(item["title"])
+            elif project is not None and item["state"] == "open" and item["project"] == project.name:
+                todos.append(item["title"])
+    finally:
+        kept.close()
     jobs = JobStore(path, read_only=True)
     try:
         notes = []
         for note in jobs.memories():
             if note["project_id"] is None or (project is not None and note["project_id"] == project.id):
                 notes.append(note)
-        done = [] if project is None else _recent(jobs.jobs_in(["succeeded", "failed", "needs_approval"]), project, now)
+        done = []
+        if project is not None:
+            ended = []
+            for job in jobs.jobs_in(["succeeded", "failed", "needs_approval"]):
+                if job.prompt.removesuffix(jobcommands.AWAY) not in foreign:
+                    ended.append(job)
+            done = _recent(ended, project, now)
     finally:
         jobs.close()
-    todos = []
-    if project is not None:
-        kept = TodoStore(path, read_only=True)
-        try:
-            for item in kept.items():
-                # Others worded the rest, or it is none of an agent's business.
-                if item["source"] == "you" and item["project"] == project.name:
-                    todos.append(item["title"])
-        finally:
-            kept.close()
     return {
         "project": None if project is None else project.name,
         "notes": notes[-memory.MAX_TOLD :], "jobs": done, "todos": todos[:MAX_TODOS],

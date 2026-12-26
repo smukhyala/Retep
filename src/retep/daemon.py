@@ -247,7 +247,9 @@ def create_app(
             done = [] if jobs is None else jobs.jobs()
             notes = [] if jobs is None else jobs.memories()
             todos = [] if harvester is None else harvester.todos.items()
-            return ask_input(body.question, current_view(), store.facts(), done, body.personal, notes, todos)
+            return ask_input(
+                body.question, current_view(), store.facts(), done, body.personal, notes, todos, config.todo_block
+            )
 
         return reason(about, lambda reasoner, facts, names: reasoner.ask(body.question, facts, names))
 
