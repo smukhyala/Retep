@@ -1,0 +1,29 @@
+src/retep/canvas.py
+  s_cc40409b0fa6e7::t_afc5cecbcc7883 62-63,85,136,138-139
+src/retep/canvascommands.py
+  s_cc40409b0fa6e7::t_0c5013d2ebaef8 25,126-129,131-143
+src/retep/collectors/canvas.py
+  s_cc40409b0fa6e7::t_2cc79964d4408e 21-24,49,53-54,61-66
+src/retep/harvester.py
+  s_cc40409b0fa6e7::t_a613b84acb9692 16,91-92,96-98,109-110,112-113,240-251
+tests/test_canvas.py
+  s_cc40409b0fa6e7::t_a09853fefae683 270,329-362
+tests/test_todo.py
+  s_cc40409b0fa6e7::t_c579b5c44166ce 151-164
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "8b078b427c48f2479143e7dd403fdf1692c20a7e",
+  "prompts": {},
+  "sessions": {
+    "s_cc40409b0fa6e7": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "672c1a94-5895-4cfc-9d61-40e03d0aa4b5",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "smukhyala <smukhyala@gmail.com>"
+    }
+  }
+}
