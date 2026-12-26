@@ -77,7 +77,10 @@ def add_work_routes(app: FastAPI, runner: Runner, jobs: JobStore, store: Store) 
         def work() -> dict:
             if not body.url.startswith("https://"):
                 raise ValueError("That is not the address of a pull request.")
-            return {"job": _job(jobs.update_job(jobs.job(job_id).id, pull_request=body.url))}
+            job = jobs.job(job_id)
+            # That an earlier one was merged says nothing about a new one.
+            landed_at = job.landed_at if job.pull_request == body.url else None
+            return {"job": _job(jobs.update_job(job.id, pull_request=body.url, landed_at=landed_at))}
 
         return _answer(work)
 

@@ -7,6 +7,7 @@ from datetime import datetime
 
 import pytest
 from conftest import git
+from fastapi.testclient import TestClient
 from job_world import World
 
 from retep import commands, context, daemon, evening, handoff, landing, paths, review, sessionscommand
@@ -127,6 +128,13 @@ def test_a_merged_pull_request_says_nothing_about_later_work(world):
     world.jobs.update_job(job.id, finished_at=time.time() + 5)
     look(world, time.time() + 10, lambda url: True)
     assert not world.jobs.job(job.id).has_landed()
+    # A new one is asked about, but not the same one again.
+    web = TestClient(daemon.create_app(world.store, world.config, world.runner, world.jobs))
+    for number, landed in ((7, False), (8, True)):
+        body = {"url": f"https://github.com/me/app/pull/{number}"}
+        assert web.post(f"/jobs/{job.id}/pull", json=body).status_code == 200
+        look(world, time.time() + 10, lambda url: True)
+        assert world.jobs.job(job.id).has_landed() == landed
 
 
 def test_merged_work_of_a_failed_job_is_not_offered_either(world):
