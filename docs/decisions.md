@@ -259,6 +259,9 @@ Claude made these without asking Sanjay, on 21 and 22 December 2026. Each line s
   - Why: It opens at once, also while the daemon is busy or starting, and fits a window of 24 lines. What is wrong with the daemon is told above the prompt.
   - It chooses by the rules of `today`, but without pull requests, which are not stored (I18). `do` goes by whichever list was shown last.
   - If wrong: the facts can be old, so their age stands at the top. `today` asks the accounts.
+- **I52** `week` shows free time only from 09:00 to 21:00, in stretches of an hour or more, and none if a calendar is missing or was last read over a day ago.
+  - Why: An empty day in a calendar that was not read is not a free day. All-day events are often reminders, so they do not count as busy, and the screen says so.
+  - If wrong: change `FROM_HOUR`, `TO_HOUR` and `FREE_SECONDS` in `week.py`.
 
 ## Used-up plans
 

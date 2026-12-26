@@ -25,8 +25,11 @@ MAX_ROWS = 6
 MAX_FIRST = 3
 
 
-def read() -> tuple[dict, dict]:
-    """Return the answer of each source by name, and what went wrong by name."""
+def read(only: tuple[str, ...] | None = None) -> tuple[dict, dict]:
+    """Return the answer of each source by name, and what went wrong by name.
+
+    With only, no other source is asked. Jobs and to-dos always are.
+    """
     daemon = client.Client()
     # This one also starts nothing else when the daemon is away: its error is the answer.
     jobs = daemon.get("/jobs")["jobs"]
@@ -41,6 +44,8 @@ def read() -> tuple[dict, dict]:
     problems = {}
     with ThreadPoolExecutor(max_workers=len(asked)) as pool:
         for name, ask in asked.items():
+            if only is not None and name not in only:
+                continue
             waiting[name] = pool.submit(ask)
         for name, answer in waiting.items():
             try:

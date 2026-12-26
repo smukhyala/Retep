@@ -182,6 +182,12 @@ def _run_today(args: list[str], as_json: bool) -> int:
     return today.run_today(args, as_json)
 
 
+def _run_week(args: list[str], as_json: bool) -> int:
+    from retep import week  # It imports this module.
+
+    return week.run_week(args, as_json)
+
+
 def _run_do(args: list[str], as_json: bool) -> int:
     from retep import docommand
 
@@ -662,6 +668,11 @@ COMMANDS: dict[str, Command] = {
         "today",
         "Show your day on one screen, and what to do first.",
         _run_today,
+    ),
+    "week": Command(
+        "week",
+        "Show the next seven days, day by day: events, what is due, and free time.",
+        _run_week,
     ),
     "ask": Command(
         "ask",
