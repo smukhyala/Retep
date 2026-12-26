@@ -15,7 +15,7 @@ TASK_LIMIT = 10
 HEADING_LIMIT = 10
 
 # These are matched against lines without trailing space, which keeps them fast.
-TASK = re.compile(r"\s*- \[ \]\s+(.+)")
+TASK = re.compile(r"\s*[-*+] \[ \]\s+(.+)")
 HEADING = re.compile(r" {0,3}#{1,6}[ \t]+(.+)")
 # Any indent is allowed, because blocks inside list items are indented.
 FENCE = re.compile(r"\s*(`{3,}|~{3,})(.*)")
@@ -65,7 +65,8 @@ def _documents(project: Project, context: Context) -> list[Path]:
         closed.add(true_path(path.expanduser()))
     for other in context.projects:
         if other.id != project.id:
-            closed.add(true_path(other.path))
+            # Discovery has resolved it. Asking the disk again for every pair takes seconds.
+            closed.add(other.path)
     root = true_path(project.path)
     targets = set()
     result = []
