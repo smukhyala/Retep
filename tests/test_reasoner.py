@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 from retep import codex_cli
+from retep.agents import base
 from retep.models import Fact
 from retep.reasoner import codex
 from retep.reasoner.base import ReasonerError, Statement, keep_cited
@@ -31,6 +32,7 @@ seen = {
     "argv": sys.argv,
     "cwd": os.getcwd(),
     "files": os.listdir("."),
+    "environment": dict(os.environ),
     "stdin": sys.stdin.read(),
 }
 with open(record, "w") as handle:
@@ -80,6 +82,8 @@ class Fake:
         monkeypatch.setenv("FAKE_CODEX_RECORD", str(self.record))
         monkeypatch.setenv("FAKE_CODEX_EVENTS", str(self.events))
         monkeypatch.setenv("FAKE_CODEX_MODE", "answer")
+        fakes = ["FAKE_CODEX_RECORD", "FAKE_CODEX_EVENTS", "FAKE_CODEX_MODE"]
+        monkeypatch.setattr(base, "PASSED_VARIABLES", [*base.PASSED_VARIABLES, *fakes])
         monkeypatch.setattr(codex_cli, "find_codex", lambda: self.script)
         monkeypatch.setattr(codex_cli, "build_command", self.build_command)
         self.answer(report())
@@ -164,6 +168,15 @@ def test_codex_runs_read_only_and_ephemeral_in_an_empty_folder(fake):
     assert seen["files"] == []
     assert seen["cwd"] != os.getcwd()
     assert not Path(seen["cwd"]).exists()
+
+
+def test_codex_sees_no_keys_of_the_environment(fake, monkeypatch):
+    monkeypatch.setenv("SOME_API_KEY", "abc")
+    monkeypatch.setenv("CODEX_HOME", "/made/up")
+    explain([fact(0)])
+    seen = fake.seen()["environment"]
+    assert "SOME_API_KEY" not in seen and "HOME" in seen
+    assert seen["CODEX_HOME"] == "/made/up"
 
 
 def test_schema_allows_no_extra_properties(fake):

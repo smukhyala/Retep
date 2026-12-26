@@ -10,6 +10,7 @@ import time
 from pathlib import Path
 
 from retep import codex_cli
+from retep.agents.base import base_environment
 from retep.models import Fact
 from retep.reasoner.base import (
     Reasoner,
@@ -136,6 +137,7 @@ class CodexReasoner(Reasoner):
                     process = subprocess.Popen(
                         command,
                         cwd=work,
+                        env=_environment(),
                         stdin=subprocess.PIPE,
                         stdout=events,
                         stderr=subprocess.DEVNULL,
@@ -179,6 +181,17 @@ def _prompt(instructions: str, facts: list[Fact], project_names: dict[str, str])
     # Escaping "<" stops collected text from closing the data block.
     data = json.dumps(entries).replace("<", "\\u003c")
     return instructions + "\n<facts>\n" + data + "\n</facts>\n"
+
+
+def _environment() -> dict[str, str]:
+    """Return what Codex may see of Retep's own environment, which can hold keys.
+
+    What it reads was partly written by others, and it could run a command that prints them.
+    """
+    environment = base_environment()
+    if "CODEX_HOME" in os.environ:
+        environment["CODEX_HOME"] = os.environ["CODEX_HOME"]
+    return environment
 
 
 def _kill_group(process: subprocess.Popen) -> None:

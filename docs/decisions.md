@@ -207,6 +207,21 @@ Claude made these without asking Sanjay, on 21 and 22 December 2026. Each line s
   - Why: Skydive takes no task from other programs, and OpenAI does not say that it works on a locked Mac.
   - If wrong: replace `skydive.py` when it has an official way in.
 
+## Safety
+
+- **S1** The daemon hangs up on a program whose sandbox closes Retep's folder to it.
+  - Why: Codex's sandbox with network access lets a program open any Unix socket. A job with `edit+network` could otherwise approve itself, read mail, or have a setup command run without a sandbox.
+  - If wrong: such a program cannot use `retep`. Sockets of other programs, such as Docker's, stay open to an `edit+network` job.
+- **S2** What the person types for `work` goes to the model without known to-dos from mail, notes, Canvas or pastes.
+  - Why: Others worded those, and a typed to-do may start a job. The person sent only their own words.
+  - If wrong: the same thing worded differently can be on the list twice.
+- **S3** Where the start of an own job is unreviewed agent work and the project has a setup command, `todo auto jobs` starts nothing, as for phone jobs (P6).
+  - Why: Nobody is there to read the warning.
+  - If wrong: start it with `todo run`.
+- **S4** The model that answers `ask` and finds to-dos gets no variables of the daemon's environment but the harmless ones that jobs get.
+  - Why: It reads what others wrote, and can run commands. A try showed that these saw the whole environment.
+  - If wrong: a Codex that is signed in only through a variable cannot answer.
+
 ## Claude Code (plan 4)
 
 C1 to C6 are in the [plan](superpowers/plans/2026-12-22-retep-4-claude.md#decisions).

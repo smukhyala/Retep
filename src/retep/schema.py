@@ -176,6 +176,9 @@ def connect(path: Path) -> sqlite3.Connection:
 
     Raises RuntimeError, with one line to show, when a newer Retep wrote it.
     """
+    # It holds mail subjects and tasks. SQLite gives its other files the same mode.
+    path.touch(mode=0o600)
+    path.chmod(0o600)
     connection = sqlite3.connect(path, timeout=LOCK_WAIT, check_same_thread=False)
     try:
         connection.row_factory = sqlite3.Row
