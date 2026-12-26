@@ -1,0 +1,43 @@
+README.md
+  s_cc40409b0fa6e7::t_9a68127ab9d5fa 58
+docs/decisions.md
+  s_cc40409b0fa6e7::t_56994f40198279 262-264
+src/retep/collectors/google.py
+  s_cc40409b0fa6e7::t_29cfb39cd1b09f 52,59-60,102-105,132,138
+src/retep/commands.py
+  s_cc40409b0fa6e7::t_2a85a0ea5add32 185-190,672-676
+src/retep/googleroutes.py
+  s_cc40409b0fa6e7::t_d2fd4b8c787a0b 11-12
+src/retep/guide.py
+  s_cc40409b0fa6e7::t_1ff93ccd819b9f 28,30-33,249
+src/retep/render.py
+  s_cc40409b0fa6e7::t_e8718c5828fb85 222-223,233
+src/retep/today.py
+  s_cc40409b0fa6e7::t_17f71932ae24f3 28-32,47-48
+src/retep/week.py
+  s_cc40409b0fa6e7::t_050d151193ff19 1-263
+tests/test_cli.py
+  s_cc40409b0fa6e7::t_bdf6e412eee805 117
+tests/test_google.py
+  s_cc40409b0fa6e7::t_f1151b837f703e 379
+tests/test_interface.py
+  s_cc40409b0fa6e7::t_b7da2aadb6f017 204
+tests/test_week.py
+  s_cc40409b0fa6e7::t_1200e6f5b4447f 1-190
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "43f9be63155f682a92e3fbe0581047fd79cfbd17",
+  "prompts": {},
+  "sessions": {
+    "s_cc40409b0fa6e7": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "672c1a94-5895-4cfc-9d61-40e03d0aa4b5",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "smukhyala <smukhyala@gmail.com>"
+    }
+  }
+}
