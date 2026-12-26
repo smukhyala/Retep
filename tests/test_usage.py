@@ -10,7 +10,7 @@ import psutil
 import pytest
 from rich.console import Console
 
-from retep import agentsview, claude_cli, client, codex_cli, commands, github, skydive, usage
+from retep import agentsview, claude_cli, client, codex_cli, commands, github, launcher, skydive, usage
 from retep.usage import Plan, Window
 
 NOW = 1_800_000_000.0
@@ -84,12 +84,33 @@ def test_claude_windows_are_read_from_its_text():
         "Current session: 12% used \u00b7 resets 3pm (America/Los_Angeles)\n"
         "Current week (all models): 40% used \u00b7 day 1 of 7 \u00b7 resets Jan 1, 2027 at 7am (America/Los_Angeles)\n"
         "Current week (Fable): 90% used \u00b7 resets Jan 1, 2027 at 7:30am (America/Los_Angeles)\n"
-        "  69%  Start fresh\n"
+        "  69%  Start fresh\n",
+        NOW,
     )
     session, week, model = plan.windows
-    assert session.resets_at is None and session.resets.startswith("3pm") and session.general
+    assert session.general and session.name == "Session"
     assert week.resets_at == 1798815600 and model.resets_at == week.resets_at + 1800
     assert week.general and not model.general
+
+
+@pytest.mark.parametrize(
+    "written, hours",
+    [
+        # NOW is 15 January 2027, 00:00 in Los Angeles.
+        ("3pm (America/Los_Angeles)", 15),
+        ("12:30am (America/Los_Angeles)", 0.5),
+        ("11:58pm (America/Los_Angeles)", 24 - 2 / 60),
+        ("12am (America/Los_Angeles)", 0),
+        ("Jan 17 at 7:30am (America/Los_Angeles)", 55.5),
+        ("Jan 17, 2027 at 7am (America/Los_Angeles)", 55),
+        ("soon", None),
+        ("3pm (Nowhere/Land)", None),
+    ],
+)
+def test_a_reset_is_read_as_claude_shortens_it(written, hours):
+    window = usage.claude_plan(f"Current session: 12% used \u00b7 resets {written}", NOW).windows[0]
+    assert window.resets == written
+    assert window.resets_at == (None if hours is None else pytest.approx(NOW + hours * 3600))
 
 
 def test_free_resets_are_told_without_their_ids():
@@ -113,6 +134,15 @@ def plan(agent, used, days):
 )
 def test_the_suggestion_prefers_what_would_be_lost(codex, claude, start):
     assert usage.suggest([plan("codex", *codex), plan("claude", *claude)], NOW).startswith(start)
+
+
+def test_a_window_of_hours_does_not_decide_which_plan_is_lost_first():
+    claude = plan("claude", 45, 6)
+    claude.windows.insert(0, Window("Session", 50, NOW + 3600, 5 * 3600))
+    assert usage.suggest([plan("codex", 50, 1), claude], NOW).startswith("Use Codex first: 50%")
+    # Unless it is used up now.
+    claude.windows[0].used = 95
+    assert usage.suggest([plan("codex", 50, 6), claude], NOW).startswith("Use Codex: the other")
 
 
 def test_one_plan_alone_gets_no_suggestion():
@@ -170,6 +200,14 @@ def test_all_agents_are_shown_once(daemon, tmp_path, monkeypatch):
     assert "\x1b" not in text
     monkeypatch.setattr(claude_cli, "find_claude", lambda: program(claude, "raise SystemExit(1)"))
     assert "CLAUDE SESSIONS (1)" in show(agentsview.render_agents(agentsview.collect(), NOW))
+
+
+def test_old_facts_are_renewed_before_agents_are_shown(daemon, monkeypatch):
+    fresh = Daemon.answers["/status"]
+    Daemon.answers["/status"] = {**fresh, "running": [], "refreshed_at": time.time() - 200}
+    monkeypatch.setattr(Daemon, "post", lambda self, path, timeout: fresh, raising=False)
+    monkeypatch.setattr(claude_cli, "find_claude", lambda: None)
+    assert "CODEX SESSIONS (1)" in show(agentsview.render_agents(agentsview.collect(), NOW))
 
 
 @pytest.fixture
@@ -294,6 +332,9 @@ def test_a_repository_that_is_gone_does_not_hide_the_others(tmp_path, monkeypatc
     program(tmp_path / "gh", "import sys\nsys.exit('To get started, run: gh auth login')")
     with pytest.raises(github.GitHubError, match="not signed in"):
         github.read([("me", "one")])
+    program(tmp_path / "gh", "import sys\nsys.exit('error connecting to api.github.com')")
+    with pytest.raises(github.GitHubError, match="online"):
+        github.read([("me", "one")])
 
 
 def test_skydive_is_opened_with_the_task_copied(monkeypatch, capsys, tmp_path):
@@ -318,3 +359,11 @@ def test_skydive_is_opened_with_the_task_copied(monkeypatch, capsys, tmp_path):
     # The clipboard is left alone if there is nothing to paste into.
     assert commands.dispatch("skydive", ["Sort"]) == 1 and len(calls) == 1
     assert "could not be opened" in capsys.readouterr().err
+
+
+def test_nothing_waiting_for_skydive_is_json_too(monkeypatch, capsys):
+    monkeypatch.setattr(launcher, "ensure_running", lambda: None)
+    monkeypatch.setattr(client, "Client", Daemon)
+    Daemon.answers = {"/todos": {"items": []}}
+    assert commands.dispatch("skydive", ["next", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out) == {"opened": False, "copied": False}

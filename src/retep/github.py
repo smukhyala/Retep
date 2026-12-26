@@ -122,6 +122,8 @@ def _gh(arguments: list[str]) -> subprocess.CompletedProcess:
 def _not_understood(done: subprocess.CompletedProcess) -> GitHubError:
     if done.returncode == 4 or "auth login" in done.stderr:
         return GitHubError("You are not signed in to GitHub. Run: gh auth login")
+    if "error connecting" in done.stderr:
+        return GitHubError("GitHub cannot be reached. Is this Mac online?")
     return GitHubError("GitHub did not give an answer that Retep understands.")
 
 

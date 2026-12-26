@@ -74,13 +74,16 @@ def project_of(folder: str, projects: list[dict]) -> str:
 
 def collect() -> dict:
     """Gather everything that render_agents shows."""
+    from retep import commands
+
     daemon = client.Client()
     projects = daemon.get("/projects")["projects"]
     jobs = []
     for job in daemon.get("/jobs")["jobs"]:
         if job["state"] in OPEN_JOBS:
             jobs.append(job)
-    view = daemon.get("/status")
+    # Codex sessions are known from the last look, which may be minutes old.
+    view = commands.fresh_status(daemon)
     sessions = claude_sessions()
     found = []
     for session in sessions or []:
