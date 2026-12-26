@@ -1,0 +1,27 @@
+src/retep/agentsview.py
+  s_cc40409b0fa6e7::t_8b6af37814376e 77-78,85-86
+src/retep/github.py
+  s_cc40409b0fa6e7::t_a1cb46e6bdb3f2 125-126
+src/retep/skydive.py
+  s_cc40409b0fa6e7::t_d8f2fef7cc9482 68,77-80
+src/retep/usage.py
+  s_cc40409b0fa6e7::t_c81c103a668316 15,109,216,226,233-239,243-250,274,278-280,287-288,308-316
+tests/test_usage.py
+  s_cc40409b0fa6e7::t_b4c067b077bdac 13,87-88,91,96-115,139-147,205-212,335-337,362-369
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "5faff498d351f7c7c3838edd993bf7603b752673",
+  "prompts": {},
+  "sessions": {
+    "s_cc40409b0fa6e7": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "672c1a94-5895-4cfc-9d61-40e03d0aa4b5",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "smukhyala <smukhyala@gmail.com>"
+    }
+  }
+}
