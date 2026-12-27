@@ -575,8 +575,10 @@ def test_leftovers_are_found_by_their_marker_without_any_record(attempt):
 
 
 # Loops at the same time, each starting programs that become daemons and drop their environment.
+# Each says itself who it is, with its start time, which stays the same when it becomes sleep.
 MANY_DAEMONS = """
 import os, sys
+from retep.processes import identify
 loops, starts = int(sys.argv[1]), int(sys.argv[2])
 for loop in range(loops):
     if os.fork() != 0:
@@ -585,7 +587,8 @@ for loop in range(loops):
         if os.fork() == 0:
             os.setsid()
             if os.fork() == 0:
-                os.write(1, f"{os.getpid()}\\n".encode())
+                me = identify(os.getpid())
+                os.write(1, f"{me.pid} {me.started_at!r}\\n".encode())
                 os.execve("/bin/sleep", ["sleep", "60"], {})
             os._exit(0)
         os.wait()
@@ -606,20 +609,42 @@ def sandboxed(attempt, *command):
 
 
 def survivors(attempt):
-    """End the daemons that still run, and return how many there were and how many had begun."""
+    """End the daemons that still run, and return how many there were and how many had begun.
+
+    Only the very processes that wrote down who they are. Their numbers may belong to others now.
+    """
     left = 0
     lines = (attempt.folder / "output.jsonl").read_text().splitlines()
     for line in lines:
+        pid, started_at = line.split()
+        record = processes.ProcessRecord(int(pid), float(started_at))
         try:
-            process = psutil.Process(int(line))
-            # The number could belong to somebody else's program by now, but not to an older one.
-            is_ours = process.create_time() >= attempt.folder.stat().st_birthtime - 1
-            if is_ours and process.cmdline() == ["sleep", "60"]:
+            # Made before the question, so that kill refuses if the number changes hands after it.
+            process = psutil.Process(record.pid)
+            if is_alive(record):
                 left += 1
                 process.kill()
         except psutil.Error:
             pass
     return left, len(lines)
+
+
+def test_only_the_very_process_that_was_noted_is_ended(attempt):
+    """Two programs that look the same, both started later than the attempt's folder."""
+    command = ["/bin/sleep", "60"]
+    noted, bystander = subprocess.Popen(command), subprocess.Popen(command)
+    try:
+        own, other = processes.identify(noted.pid), processes.identify(bystander.pid)
+        # The second line is a daemon that is gone, and whose number the bystander was given.
+        lines = f"{own.pid} {own.started_at!r}\n{other.pid} {other.started_at - 0.01!r}\n"
+        (attempt.folder / "output.jsonl").write_text(lines)
+        assert survivors(attempt) == (1, 2)
+        assert noted.wait(10) == -signal.SIGKILL
+        assert bystander.poll() is None and processes.identify(bystander.pid) == other
+    finally:
+        for process in (noted, bystander):
+            process.kill()
+            process.wait()
 
 
 def test_sandboxed_daemons_without_an_environment_are_ended_under_load(attempt):

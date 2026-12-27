@@ -299,7 +299,9 @@ def test_attempt_ended_from_outside_is_interrupted(running):
     job = running.submit("fake:hang")
     running.agent.wait_for_launches(1)
     state = json.loads((running.folder(job.id) / "process.json").read_text())
-    psutil.Process(state["supervisor"]["pid"]).terminate()
+    supervisor = psutil.Process(state["supervisor"]["pid"])
+    assert processes.identify(supervisor.pid) == processes.ProcessRecord(**state["supervisor"])
+    supervisor.terminate()
     assert running.wait(job.id).state == "interrupted"
 
 
