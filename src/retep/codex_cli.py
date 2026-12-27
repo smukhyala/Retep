@@ -60,6 +60,7 @@ def build_command(
     readable: list[Path] | None = None,
     writable: list[Path] | None = None,
     denied: list[Path] | None = None,
+    model: str | None = None,
 ) -> list[str]:
     """Return a command whose prompt comes from stdin. access is "read" or "write".
 
@@ -98,6 +99,9 @@ def build_command(
         "-c",
         'default_permissions="retep"',
     ]
+    if model is not None:
+        command.append("-c")
+        command.append("model=" + _quote(model))
     if ephemeral:
         command.append("--ephemeral")
     if resume_id is not None:

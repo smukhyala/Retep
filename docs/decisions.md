@@ -230,7 +230,7 @@ Claude made these without asking Sanjay, on 21 and 22 December 2026. Each line s
 - **I42** Canvas work that Retep finished by itself opens again if Canvas shows it again. What the person finished or reopened stays so.
   - Why: A wrong "done" goes unnoticed. For a day, `todo` also says what left by itself.
   - If wrong: `todo complete` takes it off for good.
-- **I43** Finished jobs with changes are listed as READY TO REVIEW for a week, apart from NEEDS YOU.
+- **I43** Finished jobs with changes are listed as READY TO REVIEW for a week, apart from NEEDS YOU. Those that failed, or ended with only an answer, are listed for a day.
   - Why: They wait for a look, but nothing stands still because of them, and the bar counts only what does.
   - If wrong: change `REVIEW_DAYS` in `status.py`.
 - **I44** Sessions that the person opens get their notes by asking `retep context`, which a few lines in the agents' own instruction files tell them to do.
@@ -245,6 +245,68 @@ Claude made these without asking Sanjay, on 21 and 22 December 2026. Each line s
 - **I47** One reminder an evening, only with notifications on, and none if nothing is due.
   - Why: Several would soon be ignored. It says "still open", because Retep may not know of work handed in elsewhere.
   - If wrong: `notify evening off`.
+- **I48** A pull request that asks for the person's review can come first in `today`, unless it is a draft or untouched for a month. Issues assigned to them are shown, but not put first.
+  - Why: Somebody waits for a review. An issue has no date, and people often assign themselves more than a day's work.
+  - If wrong: change `first_items` in `today.py`. A review asked of a team they are in counts too: `user-review-requested` in `github.py` would leave those out.
+- **I49** `jobs copies` removes only a finished job's worktree, and keeps its branch, record and diff. Such a job cannot be resumed.
+  - Why: The worktree is what takes the space, and with the branch no commit can be lost. What git ignores in it goes too, and the question says so.
+  - It decides by what git finds on this Mac at that moment, and not by an earlier note that the work was merged: somebody may have committed since. Work merged only on GitHub counts after a `git pull`.
+  - If wrong: `git worktree add <folder> retep/<id>` makes the copy again.
+- **I50** Retep checks only the form of a model's name, and hands it to the agent as one value. It stays with the job, but not when another agent takes over.
+  - Why: The vendors change their models too often for a list here.
+  - If wrong: a name that does not exist makes the job fail with what the agent says.
+- **I51** The opening screen reads the database itself. It shows what to do first and the to-do list, and only counts the rest, which `status` shows.
+  - Why: It opens at once, also while the daemon is busy or starting, and fits a window of 24 lines. What is wrong with the daemon is told above the prompt.
+  - It chooses by the rules of `today`, but without pull requests, which are not stored (I18). `do` goes by whichever list was shown last.
+  - If wrong: the facts can be old, so their age stands at the top. `today` asks the accounts.
+- **I52** `week` shows free time only from 09:00 to 21:00, in stretches of an hour or more, and none if a calendar is missing or was last read over a day ago.
+  - Why: An empty day in a calendar that was not read is not a free day. All-day events are often reminders, so they do not count as busy, and the screen says so.
+  - If wrong: change `FROM_HOUR`, `TO_HOUR` and `FREE_SECONDS` in `week.py`.
+- **I53** `projects <name>` shows only pull requests that `review` made of a job, and names `github <project>` for the rest.
+  - Why: Retep stores no others, and a page that waits for GitHub is slower.
+  - If wrong: ask `github.read` for the one repository in `projectpage.py`.
+- **I54** `status yesterday` reads git itself, on every branch but Retep's own, and begins at midnight before today's. Commits that others made count too.
+  - Why: The stored facts hold only the last five commits of one branch. An agent's commit counts once the person has taken it over.
+  - If wrong: change `_commits` in `yesterday.py`.
+
+- **I55** `triage` asks about late, new and forgotten to-dos, and Canvas work without a due date, one by one. Each answer counts at once, an answer for a whole group needs a yes, and no model is asked.
+  - Why: The list fills itself, so what it needs from the person is decisions, and those should take a key each.
+  - If wrong: `todo` has a command for every one of these answers.
+- **I56** An item kept in `triage` is not asked about for two weeks, unless it becomes late meanwhile. This is stored in the table `meta`, which needs no new database version.
+  - If wrong: change `KEEP_DAYS` in `triage.py`.
+- **I57** Every command that needs the daemon, except `stop`, is refused while a daemon of another version runs.
+  - Why: The older one ignores what it does not know, so a job would run with another model than asked for, without a word.
+  - If wrong: set `any_version` for a command in `commands.py`.
+- **I58** Before an upgrade, the database is copied to `retep.db.version-<n>`, or `.2`, `.3` and so on if that name is taken. No file that is there is changed or removed. The copy is checked and made durable with its folder first; if any of that fails, there is no upgrade. An equal earlier copy is used only if it is a plain file with a single name.
+  - Why: An older Retep refuses the newer database, so without a copy there is no way back.
+  - If wrong: the copies can be deleted by hand. To go back, stop the daemon, remove `retep.db-wal` and `retep.db-shm`, and put a copy in the place of `retep.db`.
+- **I59** Retep deletes no worktree and no commit. `jobs copies`, a discarded job and a copy that could not be finished only move the folder to `worktrees/set-aside`, as git's own worktree, and a discarded branch is renamed to `retep/set-aside/<id>`. The person deletes them.
+  - Why: No system call looks into a folder and deletes it in one step, so something written between the two would be lost. Moving is a single step, and what is written at that moment goes along.
+  - If wrong: a command that empties the folder could be added. It would have to accept that gap, and say so.
+- **I60** `jobs copies` offers a copy only if the project's own folder has everything in it that git does not keep: ignored files with the same bytes, kind and permissions, and extended attributes, flags and access lists of any file and of the folder itself. The names of folders, such as `node_modules`, prove nothing. Only what Python compiled from a source beside it is left out, and the attribute `com.apple.provenance`, which macOS sets by itself. Times are not compared.
+  - Why: The person will delete the folder one day, and should be told what is only there.
+  - If wrong: copies with a `.venv` or packages of their own stay where they are.
+- **I61** After the move, Retep looks once more, and the job's note says what changed. It never calls a folder that was set aside safe to delete.
+- **I62** Git makes a worktree at a private path with a random name, without files. A second step fills it and replaces no file, and it is moved to its place in one step that replaces nothing, not even an empty folder. What somebody else put there stays, and the job says so.
+  - Why: If `git worktree add` fails, it deletes the folder with all that is in it by then. `rename` and `git worktree move` replace an empty folder with its tags.
+  - Left: A program that lists the private folder and writes into the new one in the moment before git fails would still lose that.
+- **I64** After a project moved, the copy's `.git` file is exchanged for a new one in one step, and the old one is kept in `worktrees/old-links`. If it is not the file that git made, the job stops and nothing is changed.
+- **I63** Each answer in `triage` is saved in one step or not at all. If no answer comes from the daemon, `triage` stops, names the item it cannot be sure of, and counts only what was confirmed.
+
+## Used-up plans
+
+- **W1** A job that stopped because its plan is used up goes on by itself only after `resume --after-reset`, and only once. If the plan is used up again, the person is asked again.
+  - Why: Going on uses the allowance that the person may want for something else.
+  - If wrong: `resume <id>` starts the job at once. `stop <id>` ends the job itself, as it does for every queued job, and it cannot be resumed then.
+- **W2** Such a job is `queued`, and a file in its folder, `plan.json`, says when it may start.
+  - Why: The queue already survives restarts, starts nothing twice and can be stopped. A new state would have to be known everywhere.
+  - If wrong: without the file, the job starts at once.
+- **W3** The reset is read from what the agent said, plus a minute. If it said none, its own program is asked when the person wants to wait, as for `usage`. If that does not know either, Retep refuses to wait.
+  - Why: A guessed time would start the job in vain.
+  - If wrong: `resume <id>` works at any time.
+- **W4** A spend limit or missing credits do not count as a used-up plan.
+  - Why: Waiting for the reset of the plan does not help there.
+  - If wrong: the words are in `planlimit.py`.
 
 ## Safety
 
@@ -264,6 +326,22 @@ Claude made these without asking Sanjay, on 21 and 22 December 2026. Each line s
 - **S4** The model that answers `ask` and finds to-dos gets no variables of the daemon's environment but the harmless ones that jobs get.
   - Why: It reads what others wrote, and can run commands. A try showed that these saw the whole environment.
   - If wrong: a Codex that is signed in only through a variable cannot answer.
+- **S5** A blocked sender's mail goes to no model in any way: not with `ask --personal`, and not with `harvest mail <id>`, which also refuses mail about signing in.
+  - Why: `todo block` says "never sent to Codex", and a code is easily sent by mistake.
+  - If wrong: `todo unblock`, or copy the text and use `harvest`.
+- **S6** `context` leaves out a job whose task is a to-do from a mail, a note or a paste, also once the to-do is deleted.
+  - Why: Otherwise words that others wrote reach every later session through the list of jobs.
+  - If wrong: `jobs` shows all of them to the person.
+
+- **S7** Disconnecting Granola, or the last mail account, also turns off looking through it for to-dos. Connecting again does not turn it on.
+  - Why: The yes was given for that connection.
+  - If wrong: `todo auto granola on` turns it on again.
+- **S9** Connecting Granola with another key, or when the earlier key cannot be read, turns that off too, before the new key is saved. Only the very same key keeps the yes. Until the new one is active, a new yes is refused. A restart or an upgrade changes nothing. Texts that were read before an "off" are never sent under a later yes.
+  - Why: Granola's API does not say whose a key is, so the new one may open another person's notes.
+  - If wrong: `todo auto granola on` turns it on again.
+- **S8** Whether a batch of mail or notes may be sent is checked in one step with noting that it begins, while no setting can change. After an "off", a disconnection or a blocked sender is confirmed, no batch with that begins. One that began before cannot be taken back, its to-dos still appear, and the person is told.
+  - Why: Between a separate check and the sending, an "off" could go unnoticed. Waiting for the model instead would hold up the "off" for minutes.
+  - If wrong: `Harvester._begin` is the only place that decides.
 
 ## Claude Code (plan 4)
 

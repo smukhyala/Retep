@@ -66,7 +66,7 @@ def version_problem(claude: Path) -> str | None:
 
 
 def build_command(
-    claude: Path, writes: bool, settings: dict, schema: str, resume_id: str | None
+    claude: Path, writes: bool, settings: dict, schema: str, resume_id: str | None, model: str | None = None
 ) -> list[str]:
     """Return a command whose prompt comes from stdin. schema is the JSON Schema itself."""
     if resume_id is not None and (resume_id == "" or resume_id.startswith("-")):
@@ -94,6 +94,9 @@ def build_command(
         "--json-schema",
         schema,
     ]
+    if model is not None:
+        command.append("--model")
+        command.append(model)
     if resume_id is not None:
         command.append("--resume")
         command.append(resume_id)

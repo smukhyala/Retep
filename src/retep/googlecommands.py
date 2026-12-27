@@ -14,7 +14,7 @@ from urllib.parse import quote
 from rich.console import Console, Group
 from rich.text import Text
 
-from retep import client, google, keychain, plaintext
+from retep import client, google, keychain, plaintext, todocommands
 from retep.collectors.google import pack, secret_name, unpack
 from retep.render import add_section, age, clean, event_rows, first_line, grid, mail_rows, primary
 
@@ -157,6 +157,7 @@ def _disconnect(args: list[str], as_json: bool) -> int:
         _commands()._print_json(answer)
         return 0
     print(f"{clean(address)} is not connected any more, and its sign-in is gone from this Mac.")
+    todocommands.say_if_sent(daemon_client.get("/todos/settings"), "mail")
     print("To check on Google's side: https://myaccount.google.com/connections")
     return 0
 

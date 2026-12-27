@@ -5,19 +5,21 @@ history, can be copied, and reads the same in an SSH app on a phone.
 """
 
 import re
+import sqlite3
 import sys
 import threading
 import time
 
 from prompt_toolkit import PromptSession
 from prompt_toolkit.auto_suggest import AutoSuggestFromHistory
+from prompt_toolkit.filters import Condition
 from prompt_toolkit.history import FileHistory
 from prompt_toolkit.patch_stdout import patch_stdout
 from prompt_toolkit.styles import Style
-from rich.console import Console
+from rich.console import Console, Group, RenderableType
 from rich.text import Text
 
-from retep import banner, client, commands, config, home, launcher, paths, repl
+from retep import banner, client, commands, config, docommand, home, launcher, paths, repl
 from retep.completion import RetepCompleter
 from retep.livestate import LiveState
 from retep.redact import redact
@@ -31,6 +33,7 @@ STYLE = Style.from_dict(
         "bottom-toolbar.needs": "#d0963c bold",
     }
 )
+PROMPT_LINES = 3  # an empty one, the prompt and the bar
 
 
 class Notices:
@@ -79,16 +82,16 @@ class Interface:
             history=_History(str(_history_file())),
             auto_suggest=AutoSuggestFromHistory(),
             completer=RetepCompleter(self.state),
-            complete_while_typing=True,
+            # Not before the first letter: the room for the list would push the overview away.
+            complete_while_typing=Condition(lambda: bool(self.session.default_buffer.text)),
             bottom_toolbar=self._toolbar,
             style=STYLE,
         )
 
     def run(self) -> int:
         """Show the overview, then read commands until the person leaves."""
+        launcher.own_version()  # Before an update can change the files.
         self.show_home()
-        # Once before the prompt, so that it opens with the right bar and completions.
-        self.state.look(with_projects=True)
         self.state.start()
         try:
             return repl.run_prompt(self._read, {"home": self._clear_and_show_home})
@@ -96,38 +99,68 @@ class Interface:
             self.state.close()
 
     def show_home(self) -> None:
-        """Show the overview. The daemon is started if it does not run."""
-        console = Console()
-        # It is made of colors, and would wrap in a narrow window.
-        picture = banner.render(console.width, console.height) if console.color_system is not None else None
-        if picture is not None:
-            console.print()
-            console.print(picture)
+        """Show the overview from what is stored. Nothing here waits for the daemon."""
         try:
-            launcher.ensure_running()
-            daemon_client = client.Client()
-            view = daemon_client.get("/status")
-            jobs = daemon_client.get("/jobs")["jobs"]
-            code = daemon_client.get("/health").get("code")
+            now = time.time()
+            stored = self._read_stored(now)
         except launcher.NotSetUp:
+            self._show_picture(Console(), 2)
             print("Welcome to Retep. First choose where it may look for projects: /init")
             return
         except (
-            launcher.LaunchFailed,
-            client.DaemonUnavailable,
-            client.RequestFailed,
-            config.ConfigError,
+            launcher.LaunchFailed, client.DaemonUnavailable, client.RequestFailed, config.ConfigError,
+            RuntimeError, sqlite3.Error, OSError,
         ) as error:
+            self._show_picture(Console(), 2)
             print(commands.one_line(str(error)), file=sys.stderr)
             print("To see what is wrong: /doctor", file=sys.stderr)
             return
-        console.print(home.render_home(view, jobs, time.time()))
-        if code != launcher.code_version():
-            console.print(
-                Text("\nThe background service runs another version of Retep. /daemon restart"),
-                style="yellow",
-            )
-        console.print(Text("\n/today says what to do first · /guide explains the rest · /help lists commands", style="dim"))
+        # So that /do goes by the list on the screen.
+        docommand.keep(stored["first"], now)
+        names = []
+        for project in stored["view"]["active"]:
+            names.append(project["name"])
+        self.state.begin(stored["jobs"], names + stored["view"]["quiet"], launcher.is_running())
+        console = Console()
+        room = console.height - PROMPT_LINES - _lines(console, _picture(console, 0))
+        limit = home.MAX_LISTED
+        while limit > home.MIN_LISTED and _lines(console, home.render_home(stored, now, limit)) > room:
+            limit -= 1
+        overview = home.render_home(stored, now, limit)
+        self._show_picture(console, _lines(console, overview))
+        console.print(overview)
+        threading.Thread(target=self._wake, daemon=True).start()
+
+    def _read_stored(self, now: float) -> dict:
+        try:
+            return home.read(now)
+        except (RuntimeError, sqlite3.Error):
+            # Only the daemon makes the database, and brings an old one up to date.
+            launcher.ensure_running()
+            client.Client().get("/health")
+            return home.read(now)
+
+    def _show_picture(self, console: Console, lines_below: int) -> None:
+        picture = _picture(console, lines_below)
+        if picture is not None:
+            console.print(picture)
+
+    def _wake(self) -> None:
+        """Start the daemon if it does not run, and say above the prompt what is wrong with it."""
+        try:
+            was_running = launcher.is_running()
+            launcher.ensure_running(quietly=True)
+            code = client.Client().get("/health").get("code")
+        except (
+            launcher.NotSetUp, launcher.LaunchFailed, client.DaemonUnavailable, client.RequestFailed,
+            config.ConfigError, OSError,
+        ) as error:
+            self.notices.add(commands.one_line(str(error)) + " To see what is wrong: /doctor")
+            return
+        if code != launcher.own_version():
+            self.notices.add("The background service runs another version of Retep. /daemon restart")
+        elif not was_running:
+            self.notices.add("Retep has started in the background and is looking again. /home shows what is new")
 
     def _clear_and_show_home(self) -> None:
         Console().clear()
@@ -167,6 +200,21 @@ class Interface:
             parts.append(("", " · "))
             parts.append(("class:bottom-toolbar.needs", f"{needs} {verb} you"))
         return parts
+
+
+def _picture(console: Console, lines_below: int) -> Group | None:
+    """Return the picture between two empty lines, as large as what comes below it allows."""
+    if console.color_system is None:
+        return None
+    # It is made of colors, and would wrap in a narrow window.
+    height = console.height - PROMPT_LINES - 2 - lines_below + banner.LINES_BELOW if lines_below else 0
+    picture = banner.render(console.width, height)
+    return None if picture is None else Group(Text(""), picture, Text(""))
+
+
+def _lines(console: Console, shown: RenderableType | None) -> int:
+    """Return how many lines something takes in this window."""
+    return 0 if shown is None else len(console.render_lines(shown, pad=False))
 
 
 class _History(FileHistory):

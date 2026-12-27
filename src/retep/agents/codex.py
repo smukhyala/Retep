@@ -2,13 +2,14 @@
 
 from pathlib import Path
 
-from retep import codex_cli
+from retep import codex_cli, planlimit
 from retep.agents.base import (
     Agent,
     Launch,
     LaunchRequest,
     ParsedEvent,
     base_environment,
+    check_model,
     register,
 )
 from retep.agents.output import (
@@ -46,6 +47,7 @@ class CodexAgent(Agent):
             raise ValueError(NOT_INSTALLED)
         if request.profile not in PROFILES:
             raise ValueError(f"There is no profile named {request.profile}.")
+        check_model(request.model)
         if request.profile == "read":
             access = "read"
         else:
@@ -71,6 +73,7 @@ class CodexAgent(Agent):
             readable=readable,
             writable=[temporary],
             denied=denied,
+            model=request.model,
         )
         environment = base_environment()
         # The person's git and tool settings are unreadable in the sandbox, and git fails
@@ -151,6 +154,14 @@ class CodexAgent(Agent):
         except OSError:
             return None
         return found
+
+    def used_up(self, output: Path) -> planlimit.UsedUp | None:
+        """Return when the plan resets if Codex gave up because it is used up."""
+        words = self.failure(output)
+        if not planlimit.is_used_up(words):
+            return None
+        said_at = output.stat().st_mtime
+        return planlimit.UsedUp(planlimit.sensible(planlimit.codex_reset(words, said_at), said_at))
 
 
 def _refuse_pattern(path: Path) -> None:

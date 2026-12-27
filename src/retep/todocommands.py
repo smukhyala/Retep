@@ -11,7 +11,7 @@ from rich.console import Console, Group
 from rich.text import Text
 
 from retep import client, jobcommands, todo
-from retep.render import DAY, DUE_DAYS, add_section, ago, clean, due_when, due_words, first_line, grid, last_activity, state_name
+from retep.render import DAY, DUE_DAYS, add_section, ago, clean, due_when, due_words, first_line, grid, job_state, last_activity
 
 WORK_USAGE = "work <what you need to do, in your own words> [--json]"
 TODO_USAGE = (
@@ -157,6 +157,12 @@ def run_harvest(args: list[str], as_json: bool) -> int:
         if args[0] == "mail":
             found = daemon.get("/google/mail/" + args[1], timeout=client.OPEN_TIMEOUT)
             about = f"{found['subject']} · {found['from']}"
+            if todo.is_blocked(found["from"], daemon.get("/todos/settings")["block"]):
+                print("You blocked this sender, so the mail was not sent to Codex. See: retep todo unblock <sender>", file=sys.stderr)
+                return 1
+            if todo.is_sign_in(found["subject"], found["text"]):
+                print("This mail looks like it is about signing in, so it was not sent to Codex.", file=sys.stderr)
+                return 1
         else:
             found = daemon.get("/granola/note/" + args[1], timeout=client.OPEN_TIMEOUT)
             about = found["title"]
@@ -201,9 +207,18 @@ def run_todo(args: list[str], as_json: bool) -> int:
             jobcommands._print_json(answer)
             return 0
         Console().print(render_todos(answer["items"], time.time(), verb == "all"))
+        undated = 0
         for item in answer["left"]:
+            if todo.was_undated(item):
+                undated += 1
+                continue
             title = first_line(item["title"], todo.MAX_TITLE)
-            print(f"Off by itself, because Canvas no longer lists it: {title}. Not done? retep todo reopen {item['id']}")
+            print(f"Off by itself, because it is no longer open on Canvas: {title}. Not done? retep todo reopen {item['id']}")
+        if undated:
+            what = "1 Canvas item" if undated == 1 else f"{undated} Canvas items"
+            print(f"Off this list, because Canvas gives no due date: {what}. To see what is still open there: retep triage")
+        if answer.get("to_sort"):
+            print(f"{answer['to_sort']} could use a quick decision: retep triage")
         if answer["error"]:
             print("Problem: " + clean(answer["error"]), file=sys.stderr)
         if verb == "all":
@@ -365,6 +380,8 @@ def _finished(daemon, week: bool, as_json: bool) -> int:
     stale = []
     for item in daemon.get("/todos?done=1")["items"]:
         if item["state"] == "done":
+            if todo.was_undated(item):
+                continue  # Nobody finished it.
             if not week or item["finished_at"] > now - 7 * 86400:
                 done.append(item)
         elif item["due"] is not None and item["due"] < now:
@@ -382,7 +399,7 @@ def _finished(daemon, week: bool, as_json: bool) -> int:
     for item in done[:MAX_DONE]:
         text = first_line(item["title"], todo.MAX_TITLE)
         if item["moved_by"] == "canvas":
-            text += "  · Canvas no longer lists it"
+            text += "  · no longer open on Canvas"
         rows.append((str(item["id"]), ago(item["finished_at"], now), text))
     add_section(parts, "DONE THIS WEEK" if week else "DONE", grid(rows) if rows else Text("  Nothing yet."))
     if len(done) > MAX_DONE:
@@ -399,7 +416,7 @@ def _finished(daemon, week: bool, as_json: bool) -> int:
     if jobs:
         rows = []
         for job in jobs[:MAX_WORKED_ON]:
-            rows.append(("job " + clean(job["id"]), clean(job["project_name"]), f"{state_name(job['state'])} · {first_line(job['prompt'])}"))
+            rows.append(("job " + clean(job["id"]), clean(job["project_name"]), f"{job_state(job, now)} · {first_line(job['prompt'])}"))
         add_section(parts, f"JOBS THAT ENDED ({len(jobs)})", grid(rows))
         parts.append(Text("  Changes that wait for you: retep review", style="dim"))
     Console().print(Group(*parts))
@@ -419,6 +436,13 @@ def _worked_on(daemon, now: float) -> tuple[list[dict], list[dict]]:
     return jobs, projects
 
 
+def say_if_sent(settings: dict, kind: str) -> None:
+    """After something was turned off, say so if a batch of it was already on its way."""
+    if settings.get("sending") == kind:
+        what = "mail" if kind == "mail" else "meeting notes"
+        print(f"One batch of {what} was already on its way to Codex, and cannot be taken back. No other follows.")
+
+
 def _auto(daemon, rest: list[str], as_json: bool) -> int:
     if rest:
         if rest[0] not in AUTO or rest[1] not in ("on", "off"):
@@ -431,6 +455,8 @@ def _auto(daemon, rest: list[str], as_json: bool) -> int:
         return 0
     for name, meaning in AUTO.items():
         print(f"{'on ' if settings[name] else 'off'}  {name:<8} {meaning}.")
+    if rest and rest[1] == "off":
+        say_if_sent(settings, rest[0])
     if settings["mail"]:
         print("Never sent: newsletters, other tabs, sign-in codes" + "".join(", " + clean(name) for name in settings["block"]) + ".")
     if settings["error"]:

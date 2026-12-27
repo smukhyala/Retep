@@ -90,7 +90,7 @@ def _earlier_work(job: Job) -> list[str]:
     except FileNotFoundError:
         diff = ""
     if diff:
-        shown = redact(diff[:MAX_DIFF])
+        shown = redact(diff)[:MAX_DIFF]
         if len(diff) > MAX_DIFF:
             shown += "\n[the rest is left out]"
         parts.append(f"Its changes are already in this folder. For information:\n\n{shown}")

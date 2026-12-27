@@ -1,11 +1,13 @@
 """What an agent is, the registry of them, and what every agent is told and given."""
 
 import os
+import re
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from pathlib import Path
 
 from retep.models import PROFILES, Project, Report
+from retep.planlimit import UsedUp
 
 # The JSON an agent must end with: the fields of models.Report.
 REPORT_SCHEMA = {
@@ -46,6 +48,9 @@ End with your report:
 The task:
 """
 
+# No space, quote or leading dash, so on a command line it can be nothing but a name.
+MODEL_NAME = r"[A-Za-z0-9][A-Za-z0-9._:/@\[\]-]{0,99}"
+
 
 @dataclass
 class Launch:
@@ -69,6 +74,7 @@ class LaunchRequest:
     # An empty folder that the agent's sandbox must be able to read, but not the folder around
     # it. By this Retep recognises what the agent started. See processes.SANDBOX_MARK.
     mark: Path
+    model: str | None = None  # None means the agent's default
 
 
 @dataclass
@@ -111,6 +117,10 @@ class Agent(ABC):
         """Return why the agent gave up, in the vendor's words, or None if it did not say."""
         return None
 
+    def used_up(self, output: Path) -> UsedUp | None:
+        """Return what the agent said of its plan if that is why it gave up, or None."""
+        return None
+
 
 def build_prompt(task: str, project: Project, documents: list[str]) -> str:
     """Return the task with the rules for working alone. documents are names of files."""
@@ -121,6 +131,12 @@ def build_prompt(task: str, project: Project, documents: list[str]) -> str:
         opening = ISOLATED.format(name=project.name)
     listed = ", ".join(documents) or "none"
     return opening + " " + RULES.format(documents=listed) + task + "\n"
+
+
+def check_model(name: str | None) -> None:
+    """Raise ValueError unless this can be a model's name. Only the vendor knows which exist."""
+    if name is not None and re.fullmatch(MODEL_NAME, name) is None:
+        raise ValueError(f'"{name}" is not the name of a model.')
 
 
 def base_environment() -> dict[str, str]:

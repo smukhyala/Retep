@@ -13,9 +13,11 @@ Routes, all JSON. This is the contract between daemon and commands:
                                   {"name", "path", "allowed": false, "setup_command": null}
     POST /jobs                    body {"project", "prompt", "profile" = "edit",
                                         "agent" = null, "from_ref" = null, "origin" = "cli",
-                                        "submission_id" = null}, as models.JobRequest
+                                        "submission_id" = null, "model" = null}, as
+                                        models.JobRequest
                                   {"job": Job, "created": bool}
-    GET  /jobs                    {"jobs": [Job]}, newest first, at most 50
+    GET  /jobs?project=           {"jobs": [Job], "project": str | null}, newest first, at most
+                                  50. Without a project, those of all
     GET  /jobs/{id}               {"job": Job, "attempts": [Attempt], "folder": str}
                                   folder is the job's folder, for reading raw output in
                                   attempts/<number>: setup.log, output.jsonl, errors.log
@@ -26,8 +28,12 @@ Routes, all JSON. This is the contract between daemon and commands:
                                   "running", no more events come until the job is resumed
     GET  /jobs/{id}/diff          {"diff": str, "files": [str]}, empty before there is one
     POST /jobs/{id}/stop          no body; {"job": Job}
-    POST /jobs/{id}/resume        body {"message": str | null, "agent": str | null}
+    POST /jobs/{id}/resume        body {"message": str | null, "agent": str | null,
+                                        "after_reset" = false}
                                   {"job": Job}
+                                  after_reset is for a job that failed with a used-up plan: it
+                                  starts once that has reset. Without it, one that waits
+                                  starts now
     POST /jobs/{id}/approve       no body; {"job": Job}
     POST /jobs/{id}/refuse        no body; {"job": Job}
 
@@ -36,10 +42,12 @@ Routes, all JSON. This is the contract between daemon and commands:
     Job       {"id", "project_id", "project_name", "prompt", "agent", "profile", "origin",
                "machine", "state", "created_at": float, "finished_at": float | null,
                "base_ref", "base_commit", "branch", "worktree", "error", "note",
-               "from_ref": each str | null,
+               "from_ref", "model": each str | null,
                "report": {"outcome", "summary", "requested_profile": str | null,
                           "reason": str | null} | null,
-               "uncommitted": int, "changed_files": [str]}
+               "uncommitted": int, "changed_files": [str],
+               "waits_until": float | null, "used_up": {"agent", "resets_at": float | null}
+               | null}    these two as waiting.add_to has them
     Attempt   {"job_id", "number": int, "agent", "profile", "prompt",
                "session_id": str | null, "state", "started_at": float,
                "finished_at": float | null}
@@ -61,7 +69,7 @@ from fastapi import FastAPI
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
-from retep import paths, setup_commands
+from retep import paths, setup_commands, waiting
 from retep.jobinput import project_named
 from retep.jobstore import JobStore, paths_to_text
 from retep.models import Job, JobRequest, Project
@@ -89,11 +97,13 @@ class SubmitRequest(BaseModel):
     from_ref: str | None = None
     origin: str = "cli"
     submission_id: str | None = None
+    model: str | None = None
 
 
 class ResumeRequest(BaseModel):
     message: str | None = None
     agent: str | None = None
+    after_reset: bool = False
 
 
 def add_routes(app: FastAPI, runner: Runner, jobs: JobStore, store: Store) -> None:
@@ -146,12 +156,20 @@ def add_routes(app: FastAPI, runner: Runner, jobs: JobStore, store: Store) -> No
         return _answer(work)
 
     @app.get("/jobs")
-    def list_jobs():
+    def list_jobs(project: str | None = None):
         def work() -> dict:
+            project_id = None
+            name = None
+            if project is not None:
+                found = project_named(store.projects(), project)
+                if found is None:
+                    raise ValueError(f"There is no job or project {project}. See: retep projects")
+                project_id = found.id
+                name = found.name
             listed = []
-            for job in jobs.jobs():
+            for job in jobs.jobs(project_id=project_id):
                 listed.append(_job(job))
-            return {"jobs": listed}
+            return {"jobs": listed, "project": name}
 
         return _answer(work)
 
@@ -200,7 +218,7 @@ def add_routes(app: FastAPI, runner: Runner, jobs: JobStore, store: Store) -> No
     @app.post("/jobs/{job_id}/resume")
     def resume(job_id: str, body: ResumeRequest):
         def again(whole_id: str) -> Job:
-            return runner.resume(whole_id, body.message, body.agent)
+            return runner.resume(whole_id, body.message, body.agent, body.after_reset)
 
         return act(job_id, again)
 
@@ -259,7 +277,7 @@ def _permission(project: Project, allowed: bool, setup_command: str | None) -> d
 
 def _job(job: Job) -> dict:
     """Return a job as plain values, ready for JSON."""
-    return paths_to_text(asdict(job))
+    return waiting.add_to(paths_to_text(asdict(job)))
 
 
 def _read_diff(job_id: str) -> str:

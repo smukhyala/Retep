@@ -5,12 +5,14 @@ from fnmatch import fnmatchcase
 from pathlib import Path, PurePosixPath
 
 from retep import attemptfiles, isolation, paths
-from retep.gitio import GitError
+from retep.gitio import GitError, run_git
 from retep.isolation import IsolationError, Workspace
 from retep.models import Job
 from retep.redact import redact
 
 log = logging.getLogger(__name__)
+# Where a folder is that Retep has no more use for.
+ASIDE = "The folder is now {}. Retep deletes nothing in it. Look into it before you do."
 
 # Names that hardly ever belong to anything but a secret. Those in redact.SECRET_NAMES also
 # match ordinary source files, such as tokenizer.py.
@@ -87,11 +89,13 @@ def keep(job: Job) -> tuple[list[str], str | None]:
         return job.changed_files, add_note(job.note, sentence)
 
 
-def discard(job: Job, main: Path) -> None:
-    """Save the latest changes to diff.patch, then remove the job's worktree and branch.
+def discard(job: Job, main: Path) -> str:
+    """Save the latest changes to diff.patch, set the worktree aside, and rename the branch.
 
-    Raises IsolationError, and removes nothing, if the changes cannot be saved first.
+    Returns a sentence on where it all is, for the job's note. Raises IsolationError, and
+    changes nothing, if the changes cannot be saved first or the worktree has to stay.
     """
+    told = "Its work was discarded. A copy of the changes is in diff.patch."
     if job.worktree.is_symlink():
         raise IsolationError("The worktree is now a link, so Retep does not remove it.")
     if job.worktree.is_dir():
@@ -99,7 +103,18 @@ def discard(job: Job, main: Path) -> None:
             _save(job)
         except (GitError, OSError) as error:
             raise IsolationError(f"The latest changes could not be saved first: {error}") from error
-    isolation.remove(workspace_of(job), main)
+        try:
+            told += f" {ASIDE.format(isolation.set_aside(workspace_of(job), main))}"
+        except IsolationError as error:
+            raise IsolationError(f"The worktree of job {job.id} stays: {error}") from error
+    try:
+        if run_git(main, ["for-each-ref", f"refs/heads/{job.branch}"]):
+            name = isolation.retire_branch(job.common_dir, main, job.branch)
+            told += f" Its commits are on the branch {name}."
+    except GitError as error:
+        # The worktree has moved, so the job is discarded either way.
+        told += f" The branch {job.branch} stays: {attemptfiles.one_line(str(error))}"
+    return told
 
 
 def _save(job: Job) -> list[str]:

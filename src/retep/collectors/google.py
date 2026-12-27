@@ -49,13 +49,15 @@ class _Account:
         self.events: list[tuple[str, dict]] = []
         self.mail: list[tuple[str, dict]] = []
         self.capped = False
+        self.mail_only = False  # its calendar is not read
         self.messages: dict[str, dict] = {}  # by ID; a message's headers never change
 
 
 class GoogleCollector(MachineCollector):
     """Collects these facts, each with the "account" it is from:
 
-    google.account      error, read_at, capped: whether there is more unread mail than is looked at
+    google.account      error, read_at, capped: whether there is more unread mail than is looked at,
+                        mail_only: whether its calendar is left alone
     google.event        ref, and what google.Google.events has, but uid. Each event once, also if
                         several accounts have it
     google.mail         ref, id, from, subject, at, important, group: unread in the inbox;
@@ -97,7 +99,10 @@ class GoogleCollector(MachineCollector):
                 account = self._accounts[address]
                 if account.error is not None:
                     failed.append(f"{address}: {account.error}")
-                state = {"error": account.error, "read_at": account.read_at, "capped": account.capped}
+                state = {
+                    "error": account.error, "read_at": account.read_at, "capped": account.capped,
+                    "mail_only": account.mail_only,
+                }
                 for kind, value in [("google.account", state), *account.events, *account.mail]:
                     value = {"account": address, **value}
                     if kind == "google.event":
@@ -124,12 +129,13 @@ class GoogleCollector(MachineCollector):
             if text is None:
                 raise GoogleError("There is no sign-in in the Keychain. Run: retep connect google")
             kept = unpack(text)
+            account.mail_only = bool(kept.get("mail_only"))
             google = Google(kept)
             problem = None
             try:
                 try:
                     # Sign-ins from before there was a choice have both.
-                    account.events = [] if kept.get("mail_only") else self._events(google, address, now)
+                    account.events = [] if account.mail_only else self._events(google, address, now)
                 except GoogleError as error:
                     # Such as when only the Gmail API is turned on. The mail still counts.
                     problem = error

@@ -109,7 +109,7 @@ def read_items(answer: dict, texts: list[dict], projects: list[str]) -> list[dic
         if not title or entry["source"] not in ids:
             continue
         project = entry["project"] if entry["project"] in projects else None
-        category = entry["category"] if entry["category"] in CATEGORIES else OTHER
+        category = entry["category"] if entry["category"] in CATEGORIES[:-1] else OTHER
         due = None
         if entry["due"] is not None:
             try:
@@ -166,6 +166,22 @@ def key_of(title: str) -> str:
 def is_sign_in(subject: str, text: str = "") -> bool:
     """Say whether a message is about signing in, so that its codes stay here."""
     return SIGN_IN.search(subject) is not None or CODE.search(text[:1500]) is not None
+
+
+def is_blocked(sender: str, blocked: list[str]) -> bool:
+    """Say whether the person keeps this sender's mail from the reasoner."""
+    for name in blocked:
+        if name.casefold() in sender.casefold():
+            return True
+    return False
+
+
+def was_undated(item: dict) -> bool:
+    """Say whether Retep took Canvas work off the list only because it has no due date.
+
+    Nobody handed it in or ticked it off, so it does not count as done.
+    """
+    return item["state"] == "done" and item["moved_by"] == "canvas" and item["due"] is None
 
 
 def end_of(day: date) -> float:

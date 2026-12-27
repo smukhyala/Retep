@@ -1,6 +1,9 @@
 """The daemon's routes for finished work, notes to remember and notifications.
 
-    POST /jobs/{id}/discard   {"job": Job}: its worktree and branch are gone, diff.patch stays
+    POST /jobs/{id}/discard   {"job": Job}: its worktree and branch are set aside, diff.patch stays
+    GET  /copies              {"copies": [{"id", "project_name", "prompt", "state", "size": int, "kept": str | null}]}:
+                              what finished jobs left, in bytes. kept says why a copy has to stay
+    POST /jobs/{id}/clear     {"job": Job}: its worktree is set aside, its branch and diff.patch stay
     POST /jobs/{id}/pull      body {"url"}: note the pull request made of it; {"job": Job}
     GET  /memories?project=   {"memories": [{"id", "project": str | null, "everywhere": bool, "text", "created_at"}]}
                               without a project, all of them; with one, also those for every project
@@ -17,7 +20,7 @@ import time
 from fastapi import FastAPI
 from pydantic import BaseModel, Field
 
-from retep import liveconfig, memory
+from retep import copies, liveconfig, memory
 from retep.config import Config
 from retep.jobinput import project_named
 from retep.jobroutes import _answer, _job
@@ -61,12 +64,23 @@ def add_work_routes(app: FastAPI, runner: Runner, jobs: JobStore, store: Store) 
     def discard(job_id: str):
         return _answer(lambda: {"job": _job(runner.discard(jobs.job(job_id).id))})
 
+    @app.get("/copies")
+    def list_copies():
+        return _answer(lambda: {"copies": copies.left_copies(jobs, store), "aside": copies.folders_set_aside()})
+
+    @app.post("/jobs/{job_id}/clear")
+    def clear_copy(job_id: str):
+        return _answer(lambda: {"job": _job(runner.clear_copy(jobs.job(job_id).id))})
+
     @app.post("/jobs/{job_id}/pull")
     def note_pull(job_id: str, body: PullRequest):
         def work() -> dict:
             if not body.url.startswith("https://"):
                 raise ValueError("That is not the address of a pull request.")
-            return {"job": _job(jobs.update_job(jobs.job(job_id).id, pull_request=body.url))}
+            job = jobs.job(job_id)
+            # That an earlier one was merged says nothing about a new one.
+            landed_at = job.landed_at if job.pull_request == body.url else None
+            return {"job": _job(jobs.update_job(job.id, pull_request=body.url, landed_at=landed_at))}
 
         return _answer(work)
 

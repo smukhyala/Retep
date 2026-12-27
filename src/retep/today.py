@@ -12,7 +12,7 @@ from rich.text import Text
 from retep import canvascommands, client, commands, docommand, github, googlecommands, todocommands
 from retep.collectors.google import confirmation
 from retep.render import (
-    DAY, add_due, add_section, add_waiting_jobs, ago, clean, due_items, due_words, event_rows, first_line, grid,
+    DAY, add_due, add_ended_jobs, add_section, add_waiting_jobs, ago, clean, due_items, due_words, event_rows, first_line, grid,
     last_activity, mail_rows, next_day, primary,
 )
 
@@ -25,8 +25,11 @@ MAX_ROWS = 6
 MAX_FIRST = 3
 
 
-def read() -> tuple[dict, dict]:
-    """Return the answer of each source by name, and what went wrong by name."""
+def read(only: tuple[str, ...] | None = None) -> tuple[dict, dict]:
+    """Return the answer of each source by name, and what went wrong by name.
+
+    With only, no other source is asked. Jobs and to-dos always are.
+    """
     daemon = client.Client()
     # This one also starts nothing else when the daemon is away: its error is the answer.
     jobs = daemon.get("/jobs")["jobs"]
@@ -34,13 +37,15 @@ def read() -> tuple[dict, dict]:
         "projects": lambda: commands.fresh_status(client.Client()),
         "google": lambda: googlecommands.fresh_google(GOOGLE_TIMEOUT),
         "canvas": canvascommands.fresh_assignments,
-        "github": github.my_pulls,
+        "github": github.my_work,
     }
     waiting = {}
     found = {"jobs": jobs}
     problems = {}
     with ThreadPoolExecutor(max_workers=len(asked)) as pool:
         for name, ask in asked.items():
+            if only is not None and name not in only:
+                continue
             waiting[name] = pool.submit(ask)
         for name, answer in waiting.items():
             try:
@@ -99,6 +104,7 @@ def pick(found: dict, now: float) -> dict:
         if job["state"] in ("needs_approval", "interrupted"):
             jobs.append(job)
     jobs += found.get("projects", {}).get("to_review", [])
+    work = found.get("github", {})
     return {
         "events": next_day(found.get("google", {}).get("events", []), now),
         "todos": pressing(todos, now),
@@ -106,7 +112,10 @@ def pick(found: dict, now: float) -> dict:
         "due_this_week": due_items(todos, assignments, now),
         "mail": mail,
         "jobs": jobs,
-        "pulls": found.get("github", []),
+        "ended": found.get("projects", {}).get("ended", []),
+        "pulls": work.get("pulls", []),
+        "reviews": work.get("reviews", []),
+        "issues": work.get("issues", []),
         "projects": found.get("projects", {}).get("active", []),
     }
 
@@ -168,7 +177,7 @@ def first_items(chosen: dict, now: float) -> list[dict]:
             add(later, f"Start {text}", "assignment", assignment)
     for item in chosen["todos"]:
         words = due_words(item["due"], now)
-        text = f"{first_line(item['title'], 70)} ({words})"
+        text = f"{first_line(item['title'], 70)} ({words}) · to-do {item['id']}"
         if _is_long_late(item, now):
             add(old, text, "todo", item)
         else:
@@ -178,7 +187,7 @@ def first_items(chosen: dict, now: float) -> list[dict]:
         text = f"{verb} job {clean(job['id'])} in {clean(job['project_name'])}: {first_line(job['prompt'])}"
         add(things, text, "job", job)
     for pull in chosen["pulls"]:
-        name = f"{clean(pull['repository'])} #{pull['number']}"
+        name = github.name_of(pull)
         to = old if pull["updated_at"] < now - PULL_DAYS * DAY else things
         if pull["checks"] in ("FAILURE", "ERROR"):
             add(to, f"Fix the failing checks of {name}", "pull", pull)
@@ -186,6 +195,10 @@ def first_items(chosen: dict, now: float) -> list[dict]:
             add(to, f"Answer the review of {name}", "pull", pull)
         elif pull["review"] == "APPROVED":
             add(to, f"Merge {name}, which is approved", "merge", pull)
+    for pull in chosen["reviews"]:
+        if not pull["draft"]:
+            to = old if pull["updated_at"] < now - PULL_DAYS * DAY else things
+            add(to, f"Review {github.name_of(pull)} for {clean(pull['author'])}", "review", pull)
     things += later + old
     # A project that was never worked in can still be kept active by hand.
     if not things and chosen["projects"] and chosen["projects"][0]["last_active"] > 0:
@@ -217,7 +230,7 @@ def render_today(chosen: dict, problems: dict, now: float) -> Group:
         parts.append(Text("\nNothing presses, as far as Retep can see."))
     pulls = []
     for pull in chosen["pulls"]:
-        name = f"{clean(pull['repository'])} #{pull['number']}"
+        name = github.name_of(pull)
         pulls.append((name, github.state_of(pull), f"{first_line(pull['title'], 70)} · {ago(pull['updated_at'], now)}"))
     projects = []
     for project in chosen["projects"]:
@@ -225,12 +238,15 @@ def render_today(chosen: dict, problems: dict, now: float) -> Group:
     before = (("NEXT 24 HOURS", event_rows(chosen["events"], now, with_day=True), "calendar"),)
     after = (
         ("IMPORTANT MAIL", mail_rows(chosen["mail"], now), "mail"),
+        (github.REVIEWS, github.review_rows(chosen["reviews"], now), "github"),
+        (github.ISSUES, github.issue_rows(chosen["issues"], now), "github"),
         ("YOUR OPEN PULL REQUESTS", pulls, "github"),
         ("ACTIVE PROJECTS", projects, "status"),
     )
     _add_sections(parts, before)
     add_due(parts, chosen["due_this_week"])
     add_waiting_jobs(parts, chosen["jobs"], {}, now)
+    add_ended_jobs(parts, chosen["ended"], {}, now)
     _add_sections(parts, after)
     for name, problem in problems.items():
         parts.append(Text(f"\nProblem with {clean(name)}: {clean(problem)}", style="yellow"))

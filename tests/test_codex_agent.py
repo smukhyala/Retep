@@ -466,3 +466,17 @@ def test_a_failed_turn_says_why(agent, tmp_path):
     assert (event.kind, event.text) == ("message", "You've hit your usage limit.")
     assert agent.read_line(line("turn.failed", error="odd")) == []
     assert agent.failure(tmp_path / "missing") is None
+
+
+def test_a_model_is_one_setting_and_never_an_option(codex, agent, request_for):
+    for session_id in [None, "thread-7"]:
+        request = request_for(session_id=session_id)
+        assert "model=" not in " ".join(agent.launch(request).command)
+        request.model = "gpt-5.2-codex"
+        command = agent.launch(request).command
+        place = command.index('model="gpt-5.2-codex"')
+        assert command[place - 1] == "-c" and command[-1] == "-"
+        assert session_id is None or place < command.index("resume")
+        request.model = "--yolo"
+        with pytest.raises(ValueError, match="not the name of a model"):
+            agent.launch(request)

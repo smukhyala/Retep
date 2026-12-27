@@ -67,8 +67,11 @@ def test_saved_file_is_private(retep_home):
 
 
 def test_suggested_folders():
-    suggestion = config.suggested()
     home = Path.home()
+    assert (config.suggested().roots, config.suggested().exclude) == ([], [])
+    for name in ("projects/old", "Claude/Projects"):
+        (home / name).mkdir(parents=True)
+    suggestion = config.suggested()
     assert suggestion.roots == [home / "projects", home / "Claude" / "Projects"]
     assert suggestion.exclude == [home / "projects" / "old"]
     assert suggestion.extra == []

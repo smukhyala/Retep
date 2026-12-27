@@ -114,8 +114,8 @@ def test_shell_and_prompt_use_the_same_commands(monkeypatch):
     plan_2 = {"run", "jobs", "logs", "stop", "resume", "approve"}
     plan_3 = {"inbox", "awake"}
     later = {"guide", "banner", "folders", "connect", "assignments", "calendar", "mail"}
-    later |= {"github", "usage", "agents", "skydive", "today", "ask", "school", "notes"}
-    later |= {"help", "review", "handoff", "remember", "forget", "notify", "do", "work", "todo", "harvest", "context", "sessions"}
+    later |= {"github", "usage", "agents", "skydive", "today", "week", "ask", "school", "notes"}
+    later |= {"help", "review", "handoff", "remember", "forget", "notify", "do", "work", "todo", "harvest", "context", "sessions", "triage"}
     assert set(commands.COMMANDS) == plan_1 | plan_2 | plan_3 | later
     calls = []
 
@@ -282,7 +282,7 @@ def test_a_slip_is_answered_with_the_nearest_command(fake, capsys):
 
 @pytest.mark.parametrize(
     "words",
-    [["status", "--bogus"], ["projects", "add"], ["projects", "nope"], ["daemon", "later"], ["init", "x"]],
+    [["status", "--bogus"], ["projects", "add"], ["projects", "relink", "x"], ["daemon", "later"], ["init", "x"]],
 )
 def test_bad_arguments_exit_2_with_usage(fake, words):
     result = shell(*words)
@@ -291,27 +291,42 @@ def test_bad_arguments_exit_2_with_usage(fake, words):
     assert fake.requests == []
 
 
+def make_usual_folders():
+    for name in ("projects", "projects/old", "Claude/Projects"):
+        (paths.Path.home() / name).mkdir(parents=True)
+
+
 def test_init_shows_folders_and_writes_only_after_yes():
+    make_usual_folders()
     for typed in ["n\n", "\n", ""]:
         result = shell("init", typed=typed)
         for root in config.suggested().roots:
             assert str(root) in result.output
         assert str(config.suggested().exclude[0]) in result.output
         assert not paths.location().exists()
-    assert shell("init", typed="yes\n").exit_code == 0
+    assert "Next: retep status" in shell("init", typed="yes\n").output
     assert config.load() == config.suggested()
 
 
-def test_init_says_which_folders_are_not_there():
+def test_init_suggests_only_folders_that_are_there():
     there = paths.Path.home() / "projects"
     there.mkdir()
     output = shell("init", typed="y\n").output
-    assert f"{there}\n" in output
-    assert f"{there.parent / 'Claude' / 'Projects'}  (it is not there)" in output
-    assert "Next: retep status" in output
-    config.file().unlink()
-    there.rmdir()
-    assert "choose your own: retep folders add" in shell("init", typed="y\n").output
+    assert f"{there}\n" in output and "Next: retep status" in output
+    assert "Claude" not in output and "will skip" not in output
+    assert config.load().roots == [there] and config.load().exclude == []
+
+
+def test_init_without_the_usual_folders_leads_to_choosing_one():
+    result = shell("init", typed="y\n")
+    assert result.exit_code == 0 and str(paths.Path.home() / "projects") not in result.output
+    assert "Saved. Now choose a folder: retep folders add <path>" in result.output
+    assert config.load().roots == []
+
+
+def test_init_marks_a_chosen_folder_that_is_gone():
+    config.save(config.Config(roots=[paths.Path("/kept")], exclude=[]))
+    assert "/kept  (it is not there)" in shell("init").output
 
 
 def test_init_keeps_an_existing_config():

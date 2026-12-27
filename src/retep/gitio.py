@@ -16,6 +16,10 @@ REPOSITORY_VARIABLES = ["GIT_COMMON_DIR", "GIT_DIR", "GIT_INDEX_FILE", "GIT_WORK
 WRITE_SECONDS = 300
 # How long git may take to remove its lock files after it was told to end.
 END_SECONDS = 5
+# A folder with a relative link to its git data could not be moved.
+FULL_PATHS = "worktree.useRelativePaths=false"
+# Fills a new worktree. Unlike what "git worktree add" does, it replaces no file that is there.
+CHECK_OUT = ["checkout", "--quiet", "--no-overwrite-ignore", "--no-recurse-submodules"]
 # Every hook that a local command can run.
 HOOK_EVENTS = [
     "applypatch-msg",
@@ -53,14 +57,14 @@ def run_git(path: Path, args: list[str], timeout: float = 10) -> str:
     return result.stdout
 
 
-def run_git_write(git_dir: Path, work_tree: Path, args: list[str]) -> str:
+def run_git_write(git_dir: Path, work_tree: Path, args: list[str], filters: bool = False) -> str:
     """Run a git command that writes, with this git data and folder whatever .git says.
 
-    No hook or signing program runs, and no filter except while "worktree" makes a copy.
+    No hook or signing program runs, and no filter unless filters says so, to check files out.
     Undecodable bytes in the output become surrogates, so that names can be given back.
     """
     where = ["-C", str(work_tree), "--git-dir", str(git_dir), "--work-tree", str(work_tree)]
-    for setting in ["core.hooksPath=/dev/null", "commit.gpgsign=false", "submodule.recurse=false"]:
+    for setting in ["core.hooksPath=/dev/null", "commit.gpgsign=false", "submodule.recurse=false", FULL_PATHS]:
         where.extend(["-c", setting])
     # core.hooksPath does not stop hooks that the configuration defines. Git 2.55 can switch
     # them off by event, also those that only a new worktree sees through a conditional
@@ -70,7 +74,7 @@ def run_git_write(git_dir: Path, work_tree: Path, args: list[str]) -> str:
     pairs = []
     for name in _configured_names("hook", where, WRITE_SECONDS):
         pairs.append((f"hook.{name}.enabled", "false"))
-    if args[0] != "worktree":
+    if not filters:
         pairs.extend(_filters_off(where, WRITE_SECONDS))
     result = _run(where, args, WRITE_SECONDS, _variables(pairs), "surrogateescape")
     if result.returncode != 0:
@@ -86,29 +90,38 @@ def is_running_in(git_dir: Path, work_tree: Path) -> bool:
     return len(_running_in(git_dir, work_tree)) > 0
 
 
-def end_worktree_add(path: Path) -> None:
-    """End a git that an earlier Retep left making a worktree at path, and wait until it is gone.
+def end_worktree_add(places: str) -> None:
+    """End a git that an earlier Retep left making or filling a worktree, and wait until it is gone.
 
-    A large checkout can take minutes, for a copy that is thrown away. Any other git in the
-    folder is only waited for.
+    places is what the paths of the job's new worktrees begin with. A large checkout can take
+    minutes, for a copy that is thrown away. Any other git in there is only waited for.
     """
     began = time.monotonic()
     while True:
-        running = _running_in(path, path)
+        running = []
+        for process in psutil.process_iter():
+            try:
+                if process.name() != "git":
+                    continue
+                command = process.cmdline()
+                is_ours = any(part.startswith(places) for part in command)
+                if is_ours or process.cwd().startswith(places):
+                    running.append((process, command, is_ours))
+            except (psutil.Error, OSError):
+                continue  # It ended, or belongs to another user.
         if not running:
             return
         waited = time.monotonic() - began
         if waited >= WRITE_SECONDS:
             raise GitError("another git is still working in the worktree")
-        number = signal.SIGTERM
-        if waited >= END_SECONDS:
-            number = signal.SIGKILL
-        for process in running:
+        for process, command, is_ours in running:
+            number = signal.SIGKILL if waited >= END_SECONDS else signal.SIGTERM
+            if "worktree" in command and number == signal.SIGTERM:
+                continue  # It takes a moment, and would delete its folder if it was asked to end.
             try:
-                command = process.cmdline()
                 # _run made it the leader of a group, which also has the filters it started.
-                is_ours = "worktree" in command and "add" in command and str(path) in command
-                if is_ours and os.getpgid(process.pid) == process.pid:
+                is_making = "worktree" in command or CHECK_OUT[2] in command
+                if is_ours and is_making and os.getpgid(process.pid) == process.pid:
                     os.killpg(process.pid, number)
             except (psutil.Error, OSError):
                 pass  # It has ended.
@@ -247,8 +260,12 @@ def _run(
 
 
 def _end(process: subprocess.Popen) -> None:
-    """End git and what it started. Killed at once, it would leave its lock files behind."""
-    for number in [signal.SIGTERM, signal.SIGKILL]:
+    """End git and what it started. Killed at once, it would leave its lock files behind.
+
+    One that makes a worktree is killed at once. Asked to end, it would delete the folder.
+    """
+    numbers = [signal.SIGKILL] if "worktree" in process.args else [signal.SIGTERM, signal.SIGKILL]
+    for number in numbers:
         try:
             os.killpg(process.pid, number)
         except (ProcessLookupError, PermissionError):

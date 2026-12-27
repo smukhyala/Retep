@@ -8,8 +8,8 @@
     GET  /google/mail/{ref}     what google.Google.open_message returns, with "account" and "id"
     GET  /google/event/{ref}    what google.Google.open_event returns, with "account"
 
-    Google  {"accounts": [{"account", "error", "read_at", "capped"}], "error": str | null,
-             "events": [...], "mail": [...], "course_mail": [...]}
+    Google  {"accounts": [{"account", "error", "read_at", "capped", "mail_only"}],
+             "error": str | null, "events": [...], "mail": [...], "course_mail": [...]}
             the values are those of the facts in collectors.google
 
 A request that cannot be done answers 400 with {"detail": "<one line to show>"}. The sign-in
@@ -68,6 +68,9 @@ def add_google_routes(app: FastAPI, store: Store, config: Config) -> None:
             if on:
                 accounts.append(address)
             latest.google = accounts
+            if not accounts:
+                # Whoever connects an account later is asked again.
+                latest.todo_mail = False
 
         liveconfig.change(config, apply)
 

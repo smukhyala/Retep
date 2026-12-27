@@ -136,14 +136,14 @@ def test_daemon_status_without_a_job_store_has_no_jobs(store):
 def test_a_waiting_job_is_listed_shown_and_approved(daemon_client, jobs, project):
     job = waiting_job(jobs, project)
 
-    assert job.id in shell("jobs") and "needs approval" in shell("jobs")
+    assert job.id in shell("jobs") and "needs you" in shell("jobs")
     one = shell("jobs", job.id[:3])
     for text in ["Half done", "src/a.py", "retep/" + job.id, "retep approve " + job.id]:
         assert text in one
     assert "[red]Fix[2J it" in one
     assert "[red]Fix[2J it" in shell("logs", job.id)
     followed = shell("logs", job.id, "--follow")
-    assert "[red]Fix[2J it" in followed and f"Job {job.id}: needs approval" in followed
+    assert "[red]Fix[2J it" in followed and f"Job {job.id}: needs you" in followed
 
     answer = shell("approve", job.id[:3], typed="approve\n")
 

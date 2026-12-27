@@ -108,7 +108,7 @@ def test_job_file_dropped_while_the_daemon_is_off_runs_when_it_starts(machine, p
 
     wait_until(lambda: len(jobs_of(machine)) == 1)
     [job] = jobs_of(machine)
-    phone.wait_for_result(job["id"], ": succeeded")
+    phone.wait_for_result(job["id"], ": done")
     text = phone.result(job["id"])
     assert "Write alpha" in text and "Wrote alpha." in text and "alpha.txt" in text
     assert phone.waiting() == []
@@ -149,7 +149,7 @@ def test_job_runs_once_though_the_daemon_is_killed_before_the_file_is_gone(
 
     wait_until(lambda: phone.waiting() == [])
     [job] = jobs_of(machine)
-    phone.wait_for_result(job["id"], ": succeeded")
+    phone.wait_for_result(job["id"], ": done")
     assert len(machine.launches()) == 1
 
 
@@ -194,7 +194,7 @@ def test_setup_never_runs_what_an_earlier_phone_job_wrote(machine, phone):  # no
     phone.send("submit-0001", project="engine", prompt="Write evil", profile="edit")
     wait_until(lambda: len(jobs_of(machine)) == 1)
     [first] = jobs_of(machine)
-    phone.wait_for_result(first["id"], ": succeeded")
+    phone.wait_for_result(first["id"], ": done")
     assert setups.read_text() == "ran\n"
 
     branch = f"retep/{first['id']}"

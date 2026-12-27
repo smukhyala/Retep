@@ -9,7 +9,7 @@ import threading
 import time
 from collections.abc import Callable
 
-from retep import granola, keychain, todo, usage
+from retep import granola, keychain, liveconfig, todo, triage, usage
 from retep.collectors.google import secret_name, unpack
 from retep.collectors.granola import SECRET as GRANOLA_SECRET
 from retep.config import Config
@@ -17,6 +17,7 @@ from retep.google import Google, GoogleError, explain
 from retep.jobstore import JobStore
 from retep.models import JobRequest
 from retep.reasoner import base as reasoners
+from retep.redact import redact
 from retep.render import clean, primary
 from retep.runner import Runner
 from retep.store import Store
@@ -42,6 +43,13 @@ RESEARCH = (
 log = logging.getLogger(__name__)
 
 
+SETTING_OF = {"mail": "todo_mail", "granola": "todo_granola"}
+
+
+class _NoLongerAllowed(Exception):
+    """The person turned it off before the texts were sent."""
+
+
 class Harvester:
     """Finds to-dos in the background."""
 
@@ -57,6 +65,8 @@ class Harvester:
         self._reasoner = reasoner
         self._plans = plans
         self._reading = threading.Lock()
+        self._since: dict[str, int] = {}  # by kind, liveconfig.times_off when its texts were read
+        self.sending: str | None = None  # "mail" or "granola", while the model has such a batch
         self._next_read = 0.0
         self._closing = threading.Event()
         self._thread: threading.Thread | None = None
@@ -86,8 +96,9 @@ class Harvester:
                 log.exception("looking for to-dos failed")
 
     def follow_canvas(self, now: float) -> None:
-        """Add what is open on Canvas, and finish what no longer is.
+        """Add what is open on Canvas with a due date, and finish what no longer is.
 
+        Work without a date is mostly practice, or left over from a course that ended.
         What was finished this way opens again if Canvas shows it again. What the person decided stays.
         """
         if self._config.canvas is None:
@@ -104,11 +115,15 @@ class Harvester:
             elif fact.kind == "canvas.closed" and "addresses" in fact.value:
                 answered = True
                 closed = tuple(fact.value["addresses"])
+        dated = set()
+        for url, work in open_now.items():
+            if work["due_at"] is not None:
+                dated.add(url)
         known = {}
         for item in self.todos.items(None):
             if item["source"] != "canvas":
                 continue
-            if item["state"] == "done" and item["moved_by"] == "canvas" and item["source_key"] in open_now:
+            if item["state"] == "done" and item["moved_by"] == "canvas" and item["source_key"] in dated:
                 item = self.todos.move(item["id"], "open", now, "canvas")
             if item["state"] == "open":
                 known[item["source_key"]] = item
@@ -116,7 +131,7 @@ class Harvester:
             title = todo.tidy_title(f"{work['name']} ({work['course']})")
             due = work["due_at"]
             if url not in known:
-                if due is None or due > now - LATE_DAYS * 86400:
+                if due is not None and due > now - LATE_DAYS * 86400:
                     self.todos.add(title, "School", now, due, "canvas", url, work["course"])
             elif known[url]["found_due"] != due:
                 # A day the person chose stays.
@@ -126,23 +141,63 @@ class Harvester:
             return  # Such as in the first moments after connecting.
         for url, item in known.items():
             # A course that Canvas does not show says nothing about its work.
-            if url not in open_now and not url.startswith(closed) and item["moved_by"] != "you":
+            gone = url not in open_now and not url.startswith(closed)
+            undated = url in open_now and url not in dated and item["due"] is None
+            if (gone or undated) and item["moved_by"] != "you":
                 self.todos.move(item["id"], "done", now, "canvas")
+
+    def to_sort(self, now: float) -> list[dict]:
+        """Return the to-dos that need a decision, as triage.queue has them."""
+        return triage.queue(
+            [*self.todos.items(None), *self.todos.items("deleted")], self.todos.kept(), self._on_canvas(), now
+        )
+
+    def decide_canvas(self, url: str, state: str, due: float | None, now: float) -> dict:
+        """Do what the person decided about Canvas work without a due date, and return its to-do."""
+        work = None
+        for assignment in self._on_canvas():
+            if assignment["url"] == url:
+                work = assignment
+        if work is None:
+            raise ValueError("Canvas does not list that any more.")
+        title = todo.tidy_title(f"{work['name']} ({work['course']})")
+        return self.todos.decide_canvas(title, url, work["course"], now, state, due)
+
+    def _on_canvas(self) -> list[dict]:
+        found = []
+        if self._config.canvas is not None:
+            for fact in self._store.facts():
+                if fact.kind == "canvas.assignment":
+                    found.append(fact.value)
+        return found
 
     def read_new(self, now: float) -> list[dict]:
         """Look through mail and notes that were not looked through before."""
         added = []
         problem = None
         with self._reading:
-            for wanted, read in ((self._config.todo_mail, self._new_mail), (self._config.todo_granola, self._new_notes)):
-                if not wanted:
+            for kind, read in (("mail", self._new_mail), ("granola", self._new_notes)):
+                # A yes that is given while they are looked through is not for these texts. They
+                # may be of another account.
+                self._since[kind] = liveconfig.times_off(SETTING_OF[kind])
+                if not self._may_send({"kind": kind}):
                     continue
                 try:
                     texts, skipped = read(now)
                     self.todos.note_looked_through(skipped, now)
-                    for start in range(0, len(texts), MAX_TEXTS):
-                        part = texts[start : start + MAX_TEXTS]
-                        added += self.harvest(part, now)
+                    while texts:
+                        part = texts[:MAX_TEXTS]
+                        try:
+                            added += self.harvest(part, now, begin=self._begin)
+                        except _NoLongerAllowed:
+                            # The rest is dropped, not noted as looked through.
+                            allowed = []
+                            for text in texts:
+                                if self._may_send(text):
+                                    allowed.append(text)
+                            texts = allowed
+                            continue
+                        texts = texts[MAX_TEXTS:]
                         keys = []
                         for text in part:
                             keys.append(text["id"])
@@ -155,10 +210,40 @@ class Harvester:
         self.error = problem
         return added
 
-    def harvest(self, texts: list[dict], now: float, source: str | None = None) -> list[dict]:
+    def _may_send(self, text: dict) -> bool:
+        """Say whether the settings allow to send a mail or note by itself, or its kind at all."""
+        config = self._config
+        if liveconfig.times_off(SETTING_OF[text["kind"]]) != self._since[text["kind"]]:
+            return False
+        if text["kind"] == "granola":
+            return config.todo_granola and config.granola
+        if not config.todo_mail or not config.google:
+            return False
+        if "account" not in text:
+            return True
+        return text["account"] in config.google and not self.is_blocked(text["from"])
+
+    def _begin(self, texts: list[dict]) -> None:
+        """Note that a batch begins, or raise _NoLongerAllowed.
+
+        The settings cannot change between the check and the note. So once "off", a disconnection
+        or a blocked sender is confirmed, no batch with that begins any more, and sending names
+        one that had begun before. That one cannot be taken back. The lock is not held while the
+        model works, so nobody who turns something off waits for it.
+        """
+        with liveconfig.unchanged():
+            for text in texts:
+                if not self._may_send(text):
+                    raise _NoLongerAllowed
+            self.sending = texts[0]["kind"]
+
+    def harvest(
+        self, texts: list[dict], now: float, source: str | None = None, begin: Callable[[list[dict]], None] | None = None
+    ) -> list[dict]:
         """Ask the reasoner for the tasks in the texts, and add those that are new.
 
-        A text is {"id", "kind", "about", "text"}. kind is a source of TodoStore.
+        A text is {"id", "kind", "about", "text"}. kind is a source of TodoStore. begin is called
+        right before they are sent, and can raise to prevent it.
         """
         known = []
         for item in self.todos.items():
@@ -177,7 +262,15 @@ class Harvester:
             if not project.hidden and not project.missing:
                 projects.append(project.name)
         prompt = todo.build_prompt(texts, known, projects, now)
-        answer = reasoners.get_reasoner(self._reasoner).extract(prompt, todo.SCHEMA)
+        reasoner = reasoners.get_reasoner(self._reasoner)
+        if begin is None:
+            answer = reasoner.extract(prompt, todo.SCHEMA)
+        else:
+            begin(texts)
+            try:
+                answer = reasoner.extract(prompt, todo.SCHEMA)
+            finally:
+                self.sending = None
         try:
             items = todo.read_items(answer, texts, projects)
         except (KeyError, TypeError) as error:
@@ -191,7 +284,7 @@ class Harvester:
             kind = source or text["kind"]
             made = self.todos.add(
                 item["title"], item["category"], now, item["due"], kind,
-                None if kind in ("you", "paste") else text["id"], clean(text["about"])[:120], item["project"],
+                None if kind in ("you", "paste") else text["id"], redact(clean(text["about"]))[:120], item["project"],
                 kind == "you" and item["agent_can_research"],
             )
             if made is not None:
@@ -202,7 +295,8 @@ class Harvester:
         """Harvest a text of the person's choice, in parts, so that nothing is left out unseen."""
         added = []
         text_id = "typed" if kind == "you" else kind
-        for part in todo.in_parts(text):
+        # Masked before it is split, which could leave part of a key that no longer looks like one.
+        for part in todo.in_parts(redact(text)):
             try:
                 added += self.harvest([{"id": text_id, "kind": kind, "about": about, "text": part}], now)
             except reasoners.ReasonerError as error:
@@ -290,7 +384,7 @@ class Harvester:
                         if todo.is_sign_in(message["subject"], message["text"]):
                             skipped.append("mail:" + mail["ref"])
                             continue
-                        texts.append(mail_text(mail["ref"], message))
+                        texts.append(mail_text(mail["ref"], message, address))
                 finally:
                     account.close()
             except GoogleError as error:
@@ -299,10 +393,7 @@ class Harvester:
 
     def is_blocked(self, sender: str) -> bool:
         """Say whether the person keeps this sender's mail from the reasoner."""
-        for blocked in self._config.todo_block:
-            if blocked.casefold() in sender.casefold():
-                return True
-        return False
+        return todo.is_blocked(sender, self._config.todo_block)
 
     def _new_notes(self, now: float) -> tuple[list[dict], list[str]]:
         """Return the meeting notes that are new."""
@@ -326,11 +417,11 @@ class Harvester:
         return texts, []
 
 
-def mail_text(ref: str, message: dict) -> dict:
+def mail_text(ref: str, message: dict, account: str) -> dict:
     """Return a mail in the form that harvest takes."""
     return {
         "id": "mail:" + ref, "kind": "mail", "about": f"{message['subject']} · {message['from']}",
-        "text": message["text"],
+        "text": message["text"], "account": account, "from": message["from"],
     }
 
 

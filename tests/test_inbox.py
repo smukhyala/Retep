@@ -739,12 +739,12 @@ def test_result_written_late_by_a_channel_left_behind_is_made_good(phone, monkey
     assert hanging.wait(5)
     phone.inbox.use(FOLDER)
     phone.jobs.move(job.id, ["running"], "succeeded")
-    until(lambda: "succeeded" in phone.channel.results[name])
+    until(lambda: ": done" in phone.channel.results[name])
     go_on.set()
     assert returned.wait(5)
-    until(lambda: "succeeded" in phone.channel.results[name])
+    until(lambda: ": done" in phone.channel.results[name])
     phone.look()
-    assert "succeeded" in phone.channel.results[name]
+    assert ": done" in phone.channel.results[name]
 
 
 def test_projects_written_late_by_a_channel_left_behind_are_made_good(phone, monkeypatch):

@@ -21,7 +21,6 @@ from rich.console import Console
 
 from retep import client, launcher, livestate, repl
 from retep.completion import OPTIONS, RetepCompleter
-from retep.home import render_home
 from retep.interface import Interface, Notices
 from retep.livestate import LiveState, news
 
@@ -61,6 +60,8 @@ def job(job_id, state, **changes):
         ("/run app go --from 'main' --profile=\"read\"", ["app", "--from", "main", "--profile=read", "go"]),
         ("/run app look around\n--profile read", ["app", "--profile", "read", "look around"]),
         ("/run app look around\t--profile  read \n", ["app", "--profile", "read", "look around"]),
+        ("/run app Rename it --agent claude --model haiku", ["app", "--agent", "claude", "--model", "haiku", "Rename it"]),
+        ("/run app --model haiku What is next? --profile read", ["app", "--model", "haiku", "--profile", "read", "What is next?"]),
         # In the middle, they belong to the task.
         ("/run app Add a --json flag to it", ["app", "Add a --json flag to it"]),
         ("/run app Document the --follow option", ["app", "Document the --follow option"]),
@@ -88,6 +89,7 @@ def test_a_task_needs_no_quotation_marks(line, words):
     [
         ("/resume 7f3a01 it's fine", ["/resume", "7f3a01", "it's fine"]),
         ("/resume 7f3a01 it needs --json too", ["/resume", "7f3a01", "it needs --json too"]),
+        ("/resume 7f3a01 use pytest --after-reset", ["/resume", "7f3a01", "--after-reset", "use pytest"]),
         ("/resume 7f3a01 --agent claude", ["/resume", "7f3a01", "--agent", "claude"]),
         ("uv run retep jobs 7f3a01", ["jobs", "7f3a01"]),
         ("/projects add '/a b/c'", ["/projects", "add", "/a b/c"]),
@@ -126,6 +128,12 @@ def test_a_line_that_may_mean_something_else_is_refused(line):
         repl.split_line(line)
 
 
+def test_every_option_that_is_offered_is_known_when_a_line_is_split():
+    for command, known in {**repl.FREE_TEXT, **repl.WHOLE_TEXT}.items():
+        for name, values in OPTIONS.get(command, {}).items():
+            assert known.get(name) == (values != []), f"{command} {name}"
+
+
 def test_long_pasted_text_is_split_at_once():
     begun = time.monotonic()
     for middle in [" " * 100_000, "\n" * 100_000, "word it's " * 10_000]:
@@ -158,7 +166,7 @@ class Known:
     """What a LiveState would have heard."""
 
     def jobs(self):
-        return [job("7f3a01", "running"), job("81c004", "needs_approval"), job("99dd05", "succeeded")]
+        return [job("7f3a01", "running"), job("81c004", "needs_approval"), job("99dd05", "succeeded"), job("9a0b1c", "cancelled")]
 
     def projects(self):
         return ["engine", "My App", "bad\x1bname"]
@@ -189,8 +197,14 @@ def complete(text):
         ("/approve ", ["81c004"]),
         ("/stop ", ["7f3a01", "81c004"]),
         ("/resume 9", ["99dd05"]),
+        ("/review 9", ["99dd05", "9a0b1c"]),
+        ("/jobs c", ["copies"]),
+        ("/jobs e", ["engine"]),
+        ("/run engine fix --model ", []),
         ("/projects al", ["allow"]),
         ("/projects allow e", ["engine"]),
+        ("/projects e", ["engine"]),
+        ("/status y", ["yesterday"]),
         ("/daemon re", ["restart"]),
         ("/guide fo", ["folders"]),
         ("/folders s", ["skip"]),
@@ -198,6 +212,7 @@ def complete(text):
         ("/todo auto ", ["mail", "granola", "jobs"]),
         ("/todo auto mail o", ["on", "off"]),
         ("/help fol", ["folders"]),
+        ("/we", ["/week"]),
         ("plain words", []),
     ],
 )
@@ -263,7 +278,7 @@ def test_news_tells_only_what_ended_since():
     ]
     assert news(before, after) == [
         "Job b2 needs you · engine · Fix the parser   /approve b2",
-        "Job a1 succeeded · engine · Fix the parser   /review a1",
+        "Job a1 done · engine · Fix the parser   /review a1",
         "Job d4 failed · engine · Fix the parser   /jobs d4",
     ]
     assert news(after, after) == []
@@ -298,8 +313,24 @@ def test_live_state_follows_a_daemon_that_goes_and_comes_back(monkeypatch):
     answers["/jobs"] = {"jobs": [job("a1", "succeeded", finished_at=NOW)]}
     up[0] = True
     state.look(with_projects=False)
-    assert len(lines) == 1 and "a1 succeeded" in lines[0]
+    assert len(lines) == 1 and "a1 done" in lines[0]
     assert len(changes) == 3
+
+
+def test_live_state_begins_with_what_is_stored_and_bears_with_a_busy_daemon(monkeypatch):
+    class Daemon:
+        def get(self, path):
+            raise client.NoAnswer("busy")
+
+    monkeypatch.setattr(client, "Client", Daemon)
+    monkeypatch.setattr(launcher, "is_running", lambda: True)
+    state = LiveState(None, None)
+    state.begin([job("a1", "running")], ["engine"], True)
+    state.look(with_projects=True)
+    assert state.running() and state.projects() == ["engine"]
+    # A second overview does not hide from the next look what ended meanwhile.
+    state.begin([job("a1", "succeeded")], [], True)
+    assert state.jobs()[0]["state"] == "running"
 
 
 def test_notices_wait_while_a_command_prints(capsys):
@@ -313,53 +344,6 @@ def test_notices_wait_while_a_command_prints(capsys):
     notices.close()
     notices.add("third")
     assert capsys.readouterr().out == ""
-
-
-def test_home_shows_jobs_and_projects_briefly():
-    nasty = "[red]x\x1b[2J"
-    active = []
-    for number in range(8):
-        active.append({"name": f"app{number}", "last_active": NOW - 60, "facts": []})
-    active[0]["name"] = nasty
-    view = {
-        "refreshed_at": NOW - 120,
-        "refreshing": False,
-        "active": active,
-        "quiet": ["a", "b"],
-        "missing": [],
-        "errors": [],
-        "running": [{"anything": "is left to status"}],
-        "project_names": {"p1": "engine"},
-        "jobs": [job("7f3a01", "interrupted"), job("81c004", "running")],
-        "job_attempts": {"81c004": {"agent": "claude", "started_at": NOW - 360}},
-    }
-    jobs = [
-        job("99dd05", "succeeded", finished_at=NOW - 7200, prompt=nasty),
-        job("99dd06", "succeeded", finished_at=NOW - 2 * 86400),
-        job("99dd07", "cancelled", finished_at=NOW - 60),
-    ]
-    output = io.StringIO()
-    Console(file=output, width=100, color_system=None).print(render_home(view, jobs, NOW))
-    text = output.getvalue()
-    assert text.index("NEEDS YOU") < text.index("RUNNING") < text.index("FINISHED") < text.index("ACTIVE")
-    assert "claude · 6 min · Fix the parser" in text
-    assert "job 99dd05" in text and "99dd06" not in text and "99dd07" not in text
-    assert "app5" in text and "app6" not in text
-    assert "2 more active, 2 quiet: /status" in text
-    assert "\x1b" not in text and "DUE" not in text
-
-    todos = []
-    for number in range(7):
-        todos.append({"id": number, "title": f"Thing {number}", "due": NOW + 60, "source": "you", "job_id": None, "is_new": 0})
-    todos[1].update(source="canvas", title="Old essay", due=NOW - 20 * 86400)
-    view["todos"] = todos + [todos[0] | {"id": 8, "title": "Thing 8"}]
-    view["to_review"] = [jobs[0]]
-    output = io.StringIO()
-    Console(file=output, width=100, color_system=None).print(render_home(view, jobs, NOW))
-    text = output.getvalue()
-    assert text.index("NEEDS YOU") < text.index("READY TO REVIEW") < text.index("DUE THIS WEEK") < text.index("ACTIVE")
-    assert "Thing 0" in text and "Old essay" not in text and "and 1 more: retep todo" in text
-    assert text.count("job 99dd05") == 1 and "FINISHED" not in text
 
 
 @pytest.mark.parametrize(
@@ -435,7 +419,7 @@ def test_a_session_in_a_terminal(machine):
     terminal = Terminal(machine)
     try:
         terminal.wait_for("▀")
-        terminal.wait_for("ACTIVE PROJECTS")
+        terminal.wait_for("1 active project: /status")
         terminal.wait_for("retep> ")
         terminal.type("/run engine Write apples, it's quick\r")
         terminal.wait_for("is queued.")
@@ -445,7 +429,7 @@ def test_a_session_in_a_terminal(machine):
         time.sleep(livestate.JOBS_SECONDS + 1)
         machine.let_agents_finish()
         # Told by itself, above the prompt.
-        terminal.wait_for("succeeded · engine · Write apples, it's quick")
+        terminal.wait_for("done · engine · Write apples, it's quick")
         terminal.type("jobs\r")
         terminal.wait_for("Write apples, it's quick")
         terminal.type("/daemon --json run\r")

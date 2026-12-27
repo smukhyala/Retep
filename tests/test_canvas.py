@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient
 from rich.console import Console
 from typer.testing import CliRunner
 
-from retep import canvas, canvascommands, cli, client, daemon, home, interface, keychain, paths
+from retep import canvas, canvascommands, cli, client, daemon, interface, keychain, paths, render
 from retep import config as settings
 from retep.collectors.canvas import COLLECTOR
 from retep.config import Config
@@ -237,13 +237,13 @@ def test_what_is_no_site_is_refused_without_repeating_it(text):
     assert canvas.site_of(" https://bCourses.berkeley.edu/ ") == SITE
 
 
-def test_assignments_show_in_the_overview_but_do_not_go_to_codex(server, store, config):
+def test_assignments_show_in_status_but_do_not_go_to_codex(server, store, config):
     connect(server)
     view = build_status(store, config, time.time(), False)
     facts, _ = explain_input(view)
     assert facts == []
     output = io.StringIO()
-    shown = home.render_home(server.get("/status").json(), [], time.time())
+    shown = render.render_status(server.get("/status").json(), time.time())
     Console(file=output, width=120, color_system=None).print(shown)
     text = output.getvalue()
     assert text.index(" late") < text.index("Forgotten") < text.index("Homework 9")

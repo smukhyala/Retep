@@ -155,7 +155,13 @@ def test_discard_keeps_the_changes_and_ends_the_job(world, web):
     assert answer.status_code == 200, answer.text
     after = answer.json()["job"]
     assert after["state"] == "cancelled" and after["branch"] is None and after["worktree"] is None
-    assert not done.worktree.exists() and not git(world.repo, "branch", "--list", "retep/*").strip()
+    kept = paths.set_aside_root() / made.id / world.repo.name
+    assert not done.worktree.exists() and (kept / "later.txt").read_text() == "by hand\n"
+    assert not git(world.repo, "branch", "--list", done.branch).strip()
+    branch = f"retep/set-aside/{made.id}"
+    assert git(world.repo, "show", f"{branch}:later.txt").strip() == "by hand"
+    assert str(kept) in after["note"].replace("/private/", "/") or str(kept.resolve()) in after["note"]
+    assert branch in after["note"] and git(kept, "rev-parse", "--abbrev-ref", "HEAD").strip() == branch
     assert git(world.repo, "rev-parse", "HEAD") == before
     patch = (paths.job_folder(made.id) / "diff.patch").read_text()
     assert "fake work" in patch and "by hand" in patch
@@ -336,7 +342,8 @@ def test_work_is_not_stranded_when_its_project_moves(world, web):
     assert git(moved, "show", f"retep/{made.id}:fake.txt").strip().split("\n") == ["fake work", "fake work"]
     answer = web.post(f"/jobs/{made.id}/discard")
     assert answer.status_code == 200, answer.text
-    assert not git(moved, "branch", "--list", "retep/*").strip()
+    assert not git(moved, "branch", "--list", f"retep/{made.id}").strip()
+    assert git(moved, "branch", "--list", "retep/set-aside/*").strip()
 
 
 def test_own_commits_that_would_go_along_are_named(github_repo, monkeypatch, capsys):
@@ -641,3 +648,38 @@ def test_course_files_are_found_by_the_name_canvas_uses():
     files = [{"course": "MATH110", "path": "a"}, {"course": "MATH1", "path": "b"}, {"course": "", "path": "c"}]
     assert docommand.course_files("MATH 110 - LEC 001", files) == ["a"]
     assert docommand.course_files("STAT 134", files) == []
+
+
+def test_a_handoff_leaves_out_what_is_in_secret_folders_and_login_files(tmp_path):
+    repo = make_repo(tmp_path / "app")
+    names = ["secrets/prod.txt", "deep/Credentials/a/b.json", ".netrc", "deep/.npmrc", "id_rsa", "deep/.env.local", ".envrc", "deep/.env-prod", "plain.txt"]
+    for text in ("old", "changed"):
+        for name in names:
+            (repo / name).parent.mkdir(parents=True, exist_ok=True)
+            (repo / name).write_text(f"{text} {name}\n")
+        git(repo, "add", "-f", ".")
+        if text == "old":
+            git(repo, "commit", "-q", "-m", "x")
+    told = handoff.changes_in(repo)
+    assert "+changed plain.txt" in told
+    for name in names[:-1]:
+        assert name in told and f"changed {name}" not in told
+
+
+def test_nothing_is_sent_or_run_once_a_job_has_changed_elsewhere(monkeypatch, capsys):
+    shown = job()
+    monkeypatch.setattr(review, "_pull", lambda *_: pytest.fail("sent"))
+    monkeypatch.setattr(review, "_test", lambda *_: pytest.fail("run"))
+    for latest, diff in ((job(state="running"), DIFF), (job(finished_at=NOW), DIFF), (job(), DIFF + "+more\n")):
+        web = Daemon({"/jobs/7f3a01": {"job": latest}, "/jobs/7f3a01/diff": {"diff": diff}})
+        for action in ("pr", "test"):
+            monkeypatch.setattr("builtins.input", lambda *_, action=action: action)
+            assert review._choose(web, "/jobs/7f3a01", shown, DIFF) == 1
+            assert "has changed since" in capsys.readouterr().err
+
+
+def test_a_new_session_gets_no_half_of_a_secret(world):
+    done = world.wait(world.submit("fake:edit").id)
+    (paths.job_folder(done.id) / "diff.patch").write_text("x" * (jobinput.MAX_DIFF - 11) + " ghp_" + "a" * 36)
+    prompt = jobinput.build_prompt(done, world.store.projects()[0], done.worktree, world.jobs.attempts(done.id), None)
+    assert "ghp_" not in prompt

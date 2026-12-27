@@ -41,12 +41,16 @@ class Config:
 
 
 def suggested() -> Config:
-    """Return the settings offered on first use."""
+    """Return the settings offered on first use, with those usual folders that are there."""
     user = Path.home()
-    return Config(
-        roots=[user / "projects", user / "Claude" / "Projects"],
-        exclude=[user / "projects" / "old"],
-    )
+    config = Config(roots=[], exclude=[])
+    for folder in [user / "projects", user / "Claude" / "Projects"]:
+        if folder.is_dir():
+            config.roots.append(folder)
+    old = user / "projects" / "old"
+    if old.is_dir():
+        config.exclude.append(old)
+    return config
 
 
 def load() -> Config | None:

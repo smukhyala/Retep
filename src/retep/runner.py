@@ -13,7 +13,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 
 import retep.agents  # noqa: F401  (registers the built-in agents)
-from retep import attemptfiles, isolation, jobinput, jobwork, paths, processes
+from retep import attemptfiles, copies, isolation, jobinput, jobwork, paths, processes, waiting
 from retep.agents import base
 from retep.config import Config
 from retep.inboxfile import ORIGIN as PHONE
@@ -21,6 +21,7 @@ from retep.isolation import IsolationError
 from retep.jobinput import JobError
 from retep.jobstore import JobStore
 from retep.models import PROFILES, Attempt, Job, JobEvent, JobRequest, Project, Report
+from retep.planlimit import UsedUp
 from retep.processes import ProcessRecord
 from retep.redact import redact
 from retep.store import Store
@@ -107,6 +108,7 @@ class Runner:
         project = self._project_named(request.project)
         self._check_allowed(project, request.profile)
         agent = _usable_agent(request.agent or self._config.default_agent)
+        base.check_model(request.model)
         if project.kind == "folder":
             if request.from_ref is not None:
                 raise JobError(f"{project.name} has no repository to start another version from.")
@@ -160,10 +162,30 @@ class Runner:
                 f"Job {job.id} was told to stop, but its end cannot be recorded yet: {reason}"
             ) from error
 
-    def resume(self, job_id: str, message: str | None, agent: str | None = None) -> Job:
-        """Queue a finished job for another attempt."""
+    def resume(
+        self,
+        job_id: str,
+        message: str | None,
+        agent: str | None = None,
+        after_reset: bool = False,
+    ) -> Job:
+        """Queue a finished job for another attempt.
+
+        With after_reset, a job that failed because the plan is used up waits in the queue
+        until that has reset. Resuming such a job without it lets it start at once.
+        """
+        start_at = None
+        if after_reset:
+            # Before the lock, because it may have to ask the agent's program.
+            asked = self._jobs.job(job_id)
+            start_at = waiting.start_after_reset(asked, agent)
         with self._lock_of(job_id):
             job = self._jobs.job(job_id)
+            if after_reset and (job.state, job.finished_at) != (asked.state, asked.finished_at):
+                raise JobError(f"Job {job_id} has changed meanwhile. Look at it: retep jobs {job_id}")
+            if job.state == "queued" and waiting.waits_until(job_id) is not None:
+                asked_for = _both(job.next_message, message)
+                return self._queue_again(job, ["queued"], asked_for, agent, None, start_at)
             if job.state not in RESUMABLE:
                 hint = ""
                 if job.state == "cancelled" and job.changed_files and job.branch is not None:
@@ -172,7 +194,9 @@ class Runner:
                         f" retep run {shlex.quote(job.project_name)} <task> --from {job.branch}"
                     )
                 raise JobError(f"Job {job_id} is {job.state}, so it cannot be resumed.{hint}")
-            return self._queue_again(job, RESUMABLE, message, agent, None)
+            # Nobody has worked on what was asked last if the plan was used up then.
+            asked_for = _both(waiting.unanswered(job_id), message)
+            return self._queue_again(job, RESUMABLE, asked_for, agent, None, start_at)
 
     def approve(self, job_id: str) -> Job:
         """Grant the profile a job asked for to one more attempt, and queue it."""
@@ -196,7 +220,7 @@ class Runner:
             return self._jobs.job(job_id)
 
     def discard(self, job_id: str) -> Job:
-        """Remove the worktree and branch of a job that has ended. Its record and diff stay."""
+        """Set aside the worktree and branch of a job that has ended. Its record and diff stay."""
         with self._lock_of(job_id):
             job = self._jobs.job(job_id)
             if job.state not in [*RESUMABLE, "cancelled"]:
@@ -206,7 +230,7 @@ class Runner:
             for attempt in self._jobs.attempts(job_id):
                 _end_earlier(job, attempt)
             job = self._find_copy(job)
-            jobwork.discard(job, self._project_of(job).path)
+            told = jobwork.discard(job, self._project_of(job).path)
             # A cancelled job cannot be resumed, which would find its work gone.
             self._jobs.move(
                 job_id,
@@ -215,9 +239,24 @@ class Runner:
                 worktree=None,
                 branch=None,
                 changed_files=[],
-                note=jobwork.add_note(job.note, "Its work was discarded. A copy of the changes is in diff.patch."),
+                note=jobwork.add_note(job.note, told),
             )
             return self._jobs.job(job_id)
+
+    def clear_copy(self, job_id: str) -> Job:
+        """Set aside the worktree of a finished job whose work is merged. All else stays."""
+        with self._lock_of(job_id):
+            job = self._jobs.job(job_id)
+            target, doubt = copies.set_aside(job, self._project_of(job))
+            told = f"Its copy of the project was cleared, because its work is merged. {jobwork.ASIDE.format(target)}"
+            if doubt is not None:
+                told += f" It changed while it was moved: {doubt}."
+            note = jobwork.add_note(job.note, told)
+            landed_at = job.landed_at
+            if job.changed_files and not job.has_landed():
+                # landing may not find it, and nothing is left to review.
+                landed_at = time.time()
+            return self._jobs.update_job(job_id, worktree=None, note=note, landed_at=landed_at)
 
     def events(self, job_id: str, after: int = 0) -> list[JobEvent]:
         """Return a job's events with a number above after, in order."""
@@ -244,14 +283,21 @@ class Runner:
             self._wake.clear()
 
     def _look(self) -> bool:
-        """Follow running jobs, launch waiting ones, and say whether any are left."""
+        """Follow running jobs, launch waiting ones, and say whether any are left.
+
+        Those that wait for a plan to reset do not count: a look now and then is enough.
+        """
         for job in self._jobs.jobs_in(["running"]):
             self._attend(job.id, self._follow)
+        waits = 0
         for job in self._jobs.jobs_in(["queued"]):
+            if waiting.waits_until(job.id) is not None:
+                waits += 1
+                continue
             running = len(self._jobs.jobs_in(["running"]))
             if running < self._config.max_jobs and not self._closing.is_set():
                 self._attend(job.id, self._launch)
-        return len(self._jobs.jobs_in(["queued", "running"])) > 0
+        return len(self._jobs.jobs_in(["queued", "running"])) > waits
 
     def _attend(self, job_id: str, action: Callable[[str], None]) -> None:
         """Do something for one job, so that its trouble never reaches the others."""
@@ -319,6 +365,7 @@ class Runner:
                 finished_at=time.time(),
                 **_nothing_next(),
             )
+            waiting.settle(job_id, job.agent, None)
             self._followings.pop(job_id, None)
             self._failures.pop(job_id, None)
         except Exception:
@@ -367,26 +414,43 @@ class Runner:
         message: str | None,
         agent_name: str | None,
         profile: str | None,
+        start_at: float | None = None,
     ) -> Job:
-        """Queue another attempt, keeping what it is to use on the job itself."""
+        """Queue another attempt, keeping what it is to use on the job itself.
+
+        It does not start before start_at, which is for a job whose plan is used up.
+        """
         self._check_allowed(self._project_of(job), profile or job.profile)
         agent = _usable_agent(agent_name or job.agent)
         _check_worktree(job)
         job = self._find_copy(job)
         note = None
         attempts = self._jobs.attempts(job.id)
+        if profile is None and waiting.ended_so(job.id) and attempts[-1].profile != job.profile:
+            note = (
+                f"You had approved {attempts[-1].profile} for the last run only. This one has the"
+                f" profile {job.profile} again, so it may stop and ask."
+            )
         for attempt in attempts:
             _end_earlier(job, attempt)
         if attempts and jobinput.session_to_continue(attempts, agent.name) is None:
-            note = (
+            note = jobwork.add_note(
+                note,
                 f"There was no {agent.name} session to continue, so a new one starts from the"
-                " task, the last report and the changes."
+                " task, the last report and the changes.",
             )
+        model = job.model
+        if model is not None and agent.name != job.agent:
+            note = jobwork.add_note(note, f"The model {model} was for {job.agent}, so {agent.name} uses its default.")
+            model = None
+        # First, so that the job is never in the queue without it.
+        waiting.set_start(job.id, start_at)
         self._jobs.move(
             job.id,
             from_states,
             "queued",
             agent=agent.name,
+            model=model,
             error=None,
             note=note,
             finished_at=None,
@@ -470,7 +534,7 @@ class Runner:
     def _launch(self, job_id: str) -> None:
         """Start the next attempt of a queued job. The database knows of it first."""
         job = self._jobs.job(job_id)
-        if job.state != "queued":
+        if job.state != "queued" or waiting.waits_until(job_id) is not None:
             return
         profile = job.next_profile or job.profile
         try:
@@ -517,12 +581,16 @@ class Runner:
                     session_id=session,
                     denied=denied,
                     mark=mark,
+                    model=job.model,
                 )
             )
-            contents = {"setup": setup, "agent": asdict(launch), "folder": str(folder)}
+            contents = {
+                "setup": setup, "agent": asdict(launch), "folder": str(folder), "message": job.next_message,
+            }
             (attempt_folder / "prompt.txt").write_text(prompt, encoding="utf-8")
             (attempt_folder / "launch.json").write_text(json.dumps(contents), encoding="utf-8")
-            started = f"Attempt {attempt.number} with {agent.name}, profile {profile}"
+            chosen = f" ({job.model})" if job.model is not None else ""
+            started = f"Attempt {attempt.number} with {agent.name}{chosen}, profile {profile}"
             begun = [(_event("started", started, {}), 0)]
             if setup is not None:
                 begun.append((_event("setup_started", redact(setup["command"][-1]), {}), 0))
@@ -687,13 +755,19 @@ class Runner:
             self._note_setup(following, folder, exit_code)
         report = None
         said = None
+        used_up = None
         if stage == "agent" and result is not None:
             report = attemptfiles.read_report(following.attempt, folder)
             if report is None:
                 said = attemptfiles.read_failure(following.attempt, folder)
+                used_up = attemptfiles.read_used_up(following.attempt, folder)
         state, error = attemptfiles.outcome(
             folder, result, report, following.stop_requested, said
         )
+        if state != "failed":
+            used_up = None  # Such as one that the person stopped.
+        if used_up is not None:
+            error = waiting.sentence(following.attempt.agent, used_up)
         trouble = None
         if not all_gone:
             trouble = LEFT_RUNNING
@@ -701,7 +775,9 @@ class Runner:
             # A failure without a report already names it.
             if report is not None or result["stopped"]:
                 trouble = attemptfiles.one_line(result["error"])
-        self._record_end(job, following, state, error, report, stage == "agent", trouble)
+        self._record_end(
+            job, following, state, error, report, stage == "agent", trouble, used_up
+        )
 
     def _record_end(
         self,
@@ -712,6 +788,7 @@ class Runner:
         report: Report | None,
         agent_ran: bool,
         trouble: str | None,
+        used_up: UsedUp | None = None,
     ) -> None:
         """Save the work, then the outcome. The job's state comes last, after its events.
 
@@ -730,6 +807,11 @@ class Runner:
             except OSError:
                 # Only a copy: the database gets the report too.
                 log.exception("the report of job %s could not be copied", job.id)
+        message = None
+        if used_up is not None:
+            launch = attemptfiles.read_json(paths.attempt_folder(job.id, following.attempt.number) / "launch.json")
+            message = None if launch is None else launch.get("message")
+        waiting.settle(job.id, following.attempt.agent, used_up, message)
         self._note_finish(following, state, error)
         now = time.time()
         self._jobs.update_attempt(
@@ -762,6 +844,13 @@ def _nothing_next() -> dict:
     return {"next_message": None, "next_agent": None, "next_profile": None}
 
 
+def _both(earlier: str | None, message: str | None) -> str | None:
+    """Join what the person asked before, which no attempt has worked on, and what they ask now."""
+    if earlier is None or message is None:
+        return message or earlier
+    return f"{earlier}\n\n{message}"
+
+
 def _event(kind: str, text: str, data: dict) -> base.ParsedEvent:
     return base.ParsedEvent(kind, text, data)
 
@@ -775,6 +864,11 @@ def _usable_agent(name: str) -> base.Agent:
 
 
 def _check_worktree(job: Job) -> None:
+    if job.is_cleared():
+        raise JobError(
+            f"The copy of job {job.id} was cleared, because its work is merged. To go on,"
+            f" start a new one: retep run {shlex.quote(job.project_name)} <task>"
+        )
     if job.worktree is None:
         return
     if not job.worktree.is_dir():
