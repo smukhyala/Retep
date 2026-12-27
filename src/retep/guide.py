@@ -40,7 +40,7 @@ TOPICS: dict[str, Topic] = {
     ),
     "todo": Topic(
         "YOUR TO-DO LIST",
-        "Say what you need to do, and Retep sorts it. Canvas work adds itself, and leaves when you hand it in.",
+        "Say what you need to do, and Retep sorts it. Canvas work with a due date adds itself, and leaves when you hand it in.",
         [
             ("/work email Sam the plots by Friday, finish hw5, fix the login page", "Codex splits, sorts and dates it."),
             ("/todo", "What is due this week, and what is new."),

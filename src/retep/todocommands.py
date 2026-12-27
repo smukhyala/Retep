@@ -209,7 +209,7 @@ def run_todo(args: list[str], as_json: bool) -> int:
         Console().print(render_todos(answer["items"], time.time(), verb == "all"))
         for item in answer["left"]:
             title = first_line(item["title"], todo.MAX_TITLE)
-            print(f"Off by itself, because Canvas no longer lists it: {title}. Not done? retep todo reopen {item['id']}")
+            print(f"Off by itself, because Canvas no longer lists it as due: {title}. Not done? retep todo reopen {item['id']}")
         if answer["error"]:
             print("Problem: " + clean(answer["error"]), file=sys.stderr)
         if verb == "all":
@@ -388,7 +388,7 @@ def _finished(daemon, week: bool, as_json: bool) -> int:
     for item in done[:MAX_DONE]:
         text = first_line(item["title"], todo.MAX_TITLE)
         if item["moved_by"] == "canvas":
-            text += "  · Canvas no longer lists it"
+            text += "  · Canvas no longer lists it as due"
         rows.append((str(item["id"]), ago(item["finished_at"], now), text))
     add_section(parts, "DONE THIS WEEK" if week else "DONE", grid(rows) if rows else Text("  Nothing yet."))
     if len(done) > MAX_DONE:

@@ -175,7 +175,7 @@ def test_canvas_work_that_left_by_itself_says_so_and_comes_back(shell, world, to
     assert shell("todo", []) == 0 and "by itself" not in capsys.readouterr().out
     facts(world.store, "canvas.assignment", quiz)
     assert shell("todo", []) == 0
-    assert "no longer lists it: HW 5 (MATH 1). Not done? retep todo reopen 1" in capsys.readouterr().out
+    assert "no longer lists it as due: HW 5 (MATH 1). Not done? retep todo reopen 1" in capsys.readouterr().out
     facts(world.store, "canvas.assignment", work, quiz)
     assert shell("todo", []) == 0
     assert "by itself" not in capsys.readouterr().out and len(todos.items()) == 2
@@ -464,6 +464,38 @@ def test_a_day_the_person_chose_outlives_what_canvas_says(world, finder, todos):
     assert todos.items()[0]["due"] == NOW + 5
 
 
+def test_canvas_work_without_a_due_date_is_no_to_do(world, finder, todos):
+    world.config.canvas = "canvas.example.com"
+    work = {"name": "Practice", "course": "MATH 1", "url": "https://c/5", "due_at": None, "missing": False}
+    facts(world.store, "canvas.assignment", work)
+    finder.follow_canvas(NOW)
+    assert todos.items(None) == []
+    facts(world.store, "canvas.assignment", {**work, "due_at": NOW + 86400})
+    finder.follow_canvas(NOW)
+    assert len(todos.items()) == 1, "it is one once it has a date"
+
+
+def test_undated_canvas_work_that_an_older_retep_added_leaves(world, finder, todos):
+    world.config.canvas = "canvas.example.com"
+    works = []
+    for number in range(3):
+        url = f"https://c/{number}"
+        works.append({"name": f"Practice {number}", "course": "MATH 1", "url": url, "due_at": None, "missing": False})
+        todos.add(f"Practice {number} (MATH 1)", "School", NOW, None, "canvas", url, "MATH 1")
+    todos.change(2, due=NOW + 86400)
+    todos.move(3, "done", NOW)
+    todos.move(3, "open", NOW)
+    facts(world.store, "canvas.assignment", *works)
+    finder.follow_canvas(NOW)
+    finder.follow_canvas(NOW)
+    left = [item["id"] for item in todos.items()]
+    assert sorted(left) == [2, 3], "what the person dated or reopened stays"
+    works[0]["due_at"] = NOW + 86400
+    facts(world.store, "canvas.assignment", *works)
+    finder.follow_canvas(NOW)
+    assert len(todos.items()) == 3, "a date brings it back"
+
+
 def test_canvas_work_stays_while_its_course_cannot_be_read(world, finder, todos):
     world.config.canvas = "canvas.example.com"
     work = {"name": "HW 5", "course": "MATH 1", "url": "https://c/courses/1/5", "due_at": NOW, "missing": False}
@@ -544,7 +576,7 @@ def test_the_look_back_has_projects_and_jobs_too(shell, world, todos, capsys):
     world.wait(job.id)
     assert shell("todo", ["week"]) == 0
     text = capsys.readouterr().out
-    assert "HW 5  · Canvas no longer lists it" in text
+    assert "HW 5  · Canvas no longer lists it as due" in text
     assert "PROJECTS WORKED ON (2)" in text and "done · Fix the parser" in text
     assert shell("todo", ["done"]) == 0 and "PROJECTS" not in capsys.readouterr().out
 
