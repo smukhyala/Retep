@@ -90,13 +90,19 @@ class TodoStore:
             )
             return self._one(made.lastrowid)
 
-    def change(self, todo_id: int, **values) -> dict:
-        """Change fields of a to-do and return it."""
+    def change(self, todo_id: int, decided_at: float | None = None, **values) -> dict:
+        """Change fields of a to-do and return it.
+
+        decided_at is when the person chose this, which is saved with it. What Retep does by
+        itself has none.
+        """
         with self._writing():
             for name, value in values.items():
                 if name not in CHANGEABLE:
                     raise ValueError(f"{name} cannot be changed.")
                 self._connection.execute(f"UPDATE todos SET {name} = ? WHERE id = ?", (value, todo_id))
+            if decided_at is not None:
+                self._note_decided(todo_id, decided_at)
             return self._one(todo_id)
 
     def move(self, todo_id: int, state: str, now: float, by: str = "you") -> dict:
@@ -148,10 +154,13 @@ class TodoStore:
         )
         if due is not None:
             self._connection.execute("UPDATE todos SET due = ? WHERE id = ?", (due, todo_id))
+        self._note_decided(todo_id, now)
+
+    def _note_decided(self, todo_id: int, now: float) -> None:
         self._connection.execute("INSERT OR REPLACE INTO meta VALUES (?, ?)", (f"{KEPT}{todo_id}", now))
 
     def kept(self) -> dict[int, float]:
-        """Return when each to-do was last left as it is, by its number."""
+        """Return when the person last decided about each to-do, or chose its day, by its number."""
         with self._lock:
             rows = self._connection.execute("SELECT key, value FROM meta WHERE key LIKE ?", (KEPT + "%",)).fetchall()
         found = {}
@@ -160,7 +169,7 @@ class TodoStore:
         return found
 
     def seen(self) -> None:
-        """Take the mark "new" off every to-do."""
+        """Take the mark "new" off every to-do, once all were shown. This decides nothing about them."""
         with self._writing():
             self._connection.execute("UPDATE todos SET is_new = 0")
 

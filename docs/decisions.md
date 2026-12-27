@@ -274,6 +274,9 @@ Claude made these without asking Sanjay, on 21 and 22 December 2026. Each line s
   - If wrong: `todo` has a command for every one of these answers.
 - **I56** An item kept in `triage` is not asked about for two weeks, unless it becomes late meanwhile. This is stored in the table `meta`, which needs no new database version.
   - If wrong: change `KEEP_DAYS` in `triage.py`.
+- **I65** What Retep found in mail or notes is asked about in `triage` until the person decides: by an answer there, by choosing a day (also the suggested one, or none), or by finishing, deleting or reopening it. Seeing it in `todo all` only takes the word "new" off.
+  - Why: The list said that items need a decision, and showing them made `triage` forget them. What an older version had shown is asked about once, because it did not store decisions.
+  - If wrong: `triage._is_decided` is the only place that decides. `keep all` ends the questions about what is there.
 - **I57** Every command that needs the daemon, except `stop`, is refused while a daemon of another version runs.
   - Why: The older one ignores what it does not know, so a job would run with another model than asked for, without a word.
   - If wrong: set `any_version` for a command in `commands.py`.

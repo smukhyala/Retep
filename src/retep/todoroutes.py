@@ -9,7 +9,7 @@
                              "note": str | null if no model could be asked
     POST /todos/harvest      body {"text", "about"}: a paste, a mail or a note the person chose; Added
     POST /todos/read         looks through new mail and notes now; Added and "error"
-    POST /todos/seen         {"ok": true}: nothing is new any more
+    POST /todos/seen         {"ok": true}: all were shown, so none is marked as new
     POST /todos/later        body {"text"}: a task to do in Skydive later; {"item": Todo}
     POST /todos/{id}/change  body {"category"?, "due"?, "no_due"?, "title"?, "job_id"?}; {"item": Todo}
     POST /todos/{id}/move    body {"state": "open" | "done" | "deleted"}; {"item": Todo}
@@ -226,6 +226,8 @@ def add_todo_routes(app: FastAPI, harvester: Harvester, config: Config) -> None:
                     raise ValueError("A to-do needs a name.")
             if body.due is not None or body.no_due:
                 values["due"] = None if body.no_due else body.due
+                # Also when that is the day it had already, which nothing else would tell.
+                values["decided_at"] = time.time()
             if body.job_id is not None:
                 values["job_id"] = body.job_id
             return {"item": todos.change(todo_id, **values)}
