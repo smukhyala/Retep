@@ -38,11 +38,11 @@ class LaunchFailed(Exception):
     """The daemon did not start or stop. The message is one line to show."""
 
 
-def ensure_running() -> None:
+def ensure_running(quietly: bool = False) -> None:
     """Start the daemon in the background unless one is listening, and wait until it is."""
     if os.environ.get(OFF_SWITCH) or is_running():
         return
-    start()
+    start(quietly)
 
 
 def is_running() -> bool:
@@ -75,10 +75,11 @@ def check_can_start() -> None:
         raise NotSetUp("Retep is not set up yet. Run: retep init")
 
 
-def start() -> None:
+def start(quietly: bool = False) -> None:
     """Start the daemon and return once it listens."""
     check_can_start()
-    print("Starting Retep in the background.", file=sys.stderr, flush=True)
+    if not quietly:
+        print("Starting Retep in the background.", file=sys.stderr, flush=True)
     log = paths.home() / "daemon.log"
     end = time.monotonic() + START_SECONDS
     try:

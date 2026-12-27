@@ -45,6 +45,8 @@ def test_every_example_is_a_command_that_exists():
             for word in words[1:]:
                 if word.startswith("--"):
                     assert word in OPTIONS[command]
+            if words[1:] == ["PuzzleEngine"]:
+                continue  # Commands also take a project's name.
             if command in ("folders", "projects", "inbox", "awake", "guide", "connect") and len(words) > 1:
                 assert words[1] in SUBCOMMANDS[command]
     grouped = []
@@ -66,3 +68,12 @@ def test_the_picture_fits_its_width(width):
     for line in lines:
         assert len(line) <= portrait.WIDTH
         assert line.rstrip() == line.ljust(portrait.WIDTH)[::-1].rstrip()
+
+
+def test_help_for_one_command_explains_only_that():
+    for name, command in commands.COMMANDS.items():
+        output = " ".join(shell("help", name).output.split())
+        assert output.startswith(f"/{name} {command.help}"), name
+        for line in shell("help", name).output.splitlines():
+            if line.startswith("  /"):
+                assert line.split()[0] == "/" + name

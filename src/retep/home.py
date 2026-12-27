@@ -1,70 +1,163 @@
-"""The overview that the interface opens with. Its input is the JSON of GET /status and /jobs."""
+"""The overview that the interface opens with: what to do first, and the rest of the to-do list.
+
+It is read from the database and not asked of the daemon, so it shows at once, also while the
+daemon is busy, or not there. How old the facts are stands at the top.
+"""
+
+from contextlib import closing
+from dataclasses import asdict
 
 from rich.console import Group, RenderableType
 from rich.text import Text
 
-from retep.render import (
-    DAY,
-    add_jobs_and_processes,
-    add_personal,
-    add_section,
-    age,
-    clean,
-    first_line,
-    grid,
-    header,
-    project_lines,
-    stale_notes,
-    state_name,
-)
+from retep import config, launcher, paths, status, today, todocommands, waiting
+from retep.jobstore import JobStore, paths_to_text
+from retep.render import add_section, clean, due_when, event_rows, first_line, grid, header, primary
+from retep.store import Store
+from retep.todostore import TodoStore
 
 ACCENT = "#6b9e5b"  # cactus green
-MAX_PROJECTS = 6
-MAX_RECENT = 3
-ENDED = ("succeeded", "failed")
+MAX_LISTED = 8  # to-dos, in a window that is high enough
+MIN_LISTED = 3
 
 
-def render_home(view: dict, jobs: list[dict], now: float) -> RenderableType:
-    """Lay out what needs the person, what runs, the day, what ended lately, and projects."""
-    title = Text(header(view, now), style="dim")
-    title.stylize(f"not dim bold {ACCENT}", 0, len("Retep"))
-    parts = [Text(""), title]
-    # Other processes are left to /status: here they would hide the jobs.
-    only_jobs = dict(view)
-    only_jobs["running"] = []
-    add_jobs_and_processes(parts, only_jobs, set(), now)
-    add_personal(parts, view, now)
+def read(now: float) -> dict:
+    """Return what is stored, without changing anything.
 
+    {"view", "jobs"} are what GET /status and /jobs have, "first" is what today.first_items
+    returns, "listed" what also_to_do returns, "open" the number of open to-dos, and "chosen" what
+    today.pick returns. Raises launcher.NotSetUp, config.ConfigError, or RuntimeError if there is no
+    database that this version can read.
+    """
+    settings = config.load()
+    if settings is None:
+        raise launcher.NotSetUp("Retep is not set up yet. Run: retep init")
+    path = paths.location() / "retep.db"
+    course_mail = []
+    jobs = []
+    with (
+        closing(Store(path, read_only=True)) as store,
+        closing(JobStore(path, read_only=True)) as job_store,
+        closing(TodoStore(path, read_only=True)) as todo_store,
+    ):
+        view = status.to_dict(status.build_status(store, settings, now, False, job_store))
+        for fact in store.facts():
+            if fact.kind == "google.course_mail":
+                course_mail.append(fact.value)
+        for job in job_store.jobs():
+            jobs.append(waiting.add_to(paths_to_text(asdict(job))))
+        todos = todo_store.items()
+        off_list = todo_store.off_list()
+    # Pull requests are not stored, so only `today` knows them.
+    found = {
+        "jobs": view["jobs"], "projects": view, "todos": todos, "off_list": off_list,
+        "google": {"events": view["events"], "mail": view["mail"], "course_mail": course_mail},
+        "canvas": {"assignments": view["assignments"]},
+    }
+    chosen = today.pick(found, now)
+    first = today.first_items(chosen, now)
+    return {
+        "view": view, "jobs": jobs, "chosen": chosen, "first": first,
+        "listed": also_to_do(todos, chosen["due_this_week"], first, now), "open": len(todos),
+    }
+
+
+def also_to_do(todos: list[dict], due: list[dict], first: list[dict], now: float) -> list[tuple[str, str, str]]:
+    """Return number, day and title of the to-dos that are not among the first things.
+
+    What is due this week comes first, in the order of due_items, then new ones, later ones, and
+    those without a day.
+    """
     shown = set()
-    for job in view.get("to_review", []):
-        shown.add(job["id"])
+    pages = set()
+    for thing in first:
+        if thing["kind"] == "todo":
+            shown.add(thing["about"]["id"])
+        elif thing["kind"] == "assignment":
+            pages.add(thing["about"].get("url"))
+    known = {}
+    for item in todos:
+        if item["source"] == "canvas" and item["source_key"] in pages:
+            shown.add(item["id"])
+        known[item["id"]] = item
     rows = []
-    for job in jobs:
-        if job["state"] not in ENDED or job["finished_at"] is None or job["id"] in shown:
-            continue
-        if now - job["finished_at"] < DAY and len(rows) < MAX_RECENT:
-            details = f"{state_name(job['state'])} {age(job['finished_at'], now)}"
-            details += " · " + first_line(job["prompt"])
-            rows.append(("job " + clean(job["id"]), clean(job["project_name"]), details))
-    if rows:
-        add_section(parts, "FINISHED", grid(rows))
-        parts.append(Text("  Read one: retep jobs <id>", style="dim"))
+    for item in due:
+        # Canvas work without a number is off the list, or not on it yet.
+        if item["id"] is not None and item["id"] not in shown:
+            shown.add(item["id"])
+            rows.append((str(item["id"]), item["when"], " · ".join([first_line(item["title"], 80), *item["notes"]])))
 
+    def new_first(item: dict) -> tuple:
+        return not item["is_new"], *todocommands.order(item)
+
+    for item in sorted(known.values(), key=new_first):
+        # due_items left out what is late in Canvas, on purpose.
+        is_late = item["due"] is not None and item["due"] < now
+        if item["id"] not in shown and not is_late:
+            title = first_line(item["title"], 80) + ("  · new" if item["is_new"] else "")
+            rows.append((str(item["id"]), due_when(item, now), title))
+    return rows
+
+
+def render_home(stored: dict, now: float, limit: int = MAX_LISTED) -> RenderableType:
+    """Lay out what read returned, with at most limit to-dos below the first things."""
+    title = Text(header(stored["view"], now), style="dim")
+    title.stylize(f"not dim bold {ACCENT}", 0, len("Retep"))
+    parts = [title]
     rows = []
-    for project in view["active"][:MAX_PROJECTS]:
-        notes = stale_notes(project, view["refreshed_at"], set(), now)
-        rows.append((clean(project["name"]), project_lines(project, notes, now)[0]))
+    for number, thing in enumerate(stored["first"], 1):
+        rows.append((f"{number}.", thing["text"]))
     if rows:
-        add_section(parts, "ACTIVE PROJECTS", grid(rows))
-    left_out = []
-    if len(view["active"]) > MAX_PROJECTS:
-        left_out.append(f"{len(view['active']) - MAX_PROJECTS} more active")
-    if view["quiet"]:
-        left_out.append(f"{len(view['quiet'])} quiet")
-    if view["missing"]:
-        left_out.append(f"{len(view['missing'])} missing")
-    if view["errors"]:
-        left_out.append(f"{len(view['errors'])} with problems")
-    if left_out:
-        parts.append(Text("  " + ", ".join(left_out) + ": /status", style="dim"))
+        add_section(parts, "DO FIRST", grid(rows))
+    else:
+        parts.append(Text("\nNothing presses, as far as Retep can see."))
+    listed = stored["listed"][:limit]
+    if listed:
+        add_section(parts, "ALSO TO DO" if rows else "TO DO", grid(listed))
+        more = len(stored["listed"]) - len(listed)
+        note = f"and {more} more: /todo all · done" if more else "Done"
+        parts.append(Text(f"  {note} with one: /todo complete <its to-do number>", style="dim"))
+    elif stored["open"] == 0:
+        parts.append(Text("\nYour to-do list is empty. Add something: /work <what you need to do>", style="dim"))
+    parts.append(Text(""))
+    parts += _other_lines(stored, now)
+    tips = "/today checks your accounts too · /guide · /help"
+    parts.append(Text(("/do 1 begins the first · " if rows else "") + tips, style="dim"))
     return Group(*parts)
+
+
+def _other_lines(stored: dict, now: float) -> list[Text]:
+    """Return the next event, and a count of what `status` shows in full."""
+    lines = []
+    told = []
+    for thing in stored["first"]:
+        told.append(thing["about"])
+    for event in stored["chosen"]["events"]:
+        if not event["all_day"] and event not in told and not lines:
+            when, what = event_rows([event], now, with_day=True)[0]
+            lines.append(Text(f"Next: {when}  {what}"))
+    view = stored["view"]
+    needs_you = 0
+    running = 0
+    queued = 0
+    for job in view["jobs"]:
+        needs_you += job["state"] in ("needs_approval", "interrupted")
+        running += job["state"] == "running"
+        queued += job["state"] == "queued"
+    counts = []
+    for number, words in (
+        (needs_you, "job needs you|jobs need you"),
+        (running, "job at work|jobs at work"),
+        (queued, "job waits to start|jobs wait to start"),
+        (len(view["to_review"]), "job to review|jobs to review"),
+        (len(view["ended"]), "other job ended|other jobs ended"),
+        (len(primary(view["mail"])), "unread mail|unread mails"),
+        (len(view["active"]), "active project|active projects"),
+        (len(view["errors"]), "problem|problems"),
+    ):
+        if number:
+            one, many = words.split("|")
+            counts.append(f"{number} {one if number == 1 else many}")
+    if counts:
+        lines.append(Text(clean(" · ".join(counts)) + ": /status", style="dim"))
+    return lines

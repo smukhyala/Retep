@@ -300,14 +300,28 @@ def pull(title, checks):
     }
 
 
-def test_pull_requests_are_listed(daemon, tmp_path, monkeypatch, capsys):
-    answer = json.dumps({"data": {"r0": on_github([pull("[red]Fix\x1b[2J it", "FAILURE")])}})
-    log = tmp_path / "asked"
+def for_me(reviews=(), issues=()):
+    """What GitHub answers to the searches for the person's own work."""
+    found = {}
+    for name, nodes in (("pulls", ()), ("reviews", reviews), ("issues", issues)):
+        found[name] = {"nodes": [{"repository": {"nameWithOwner": "team/tool"}, **node} for node in nodes]}
+    return found
+
+
+def fake_gh(folder, monkeypatch, data):
+    """Answer every question with this data. Return the file that keeps what was asked."""
+    log = folder / "asked"
+    answer = json.dumps({"data": data})
     program(
-        tmp_path / "gh",
-        f"import sys\nopen({str(log)!r}, 'w').write(chr(10).join(sys.argv))\nprint({answer!r})",
+        folder / "gh",
+        f"import sys\nopen({str(log)!r}, 'a').write(chr(10).join(sys.argv) + chr(10))\nprint({answer!r})",
     )
-    monkeypatch.setenv("PATH", str(tmp_path), prepend=":")
+    monkeypatch.setenv("PATH", str(folder), prepend=":")
+    return log
+
+
+def test_pull_requests_are_listed(daemon, tmp_path, monkeypatch, capsys):
+    log = fake_gh(tmp_path, monkeypatch, {"r0": on_github([pull("[red]Fix\x1b[2J it", "FAILURE")]), **for_me()})
     assert commands.dispatch("github", []) == 0
     printed = capsys.readouterr().out
     assert "1 open, 1 failing" in printed and "open #7 [red]Fix" in printed and "two" not in printed
@@ -316,9 +330,52 @@ def test_pull_requests_are_listed(daemon, tmp_path, monkeypatch, capsys):
     assert commands.dispatch("github", ["ONE"]) == 0
     printed += capsys.readouterr().out
     assert "draft, checks failing" in printed and "Merged one" in printed and "2 open issues" in printed
-    assert "\x1b" not in printed
+    assert "\x1b" not in printed and "TO REVIEW" not in printed and "ASSIGNED" not in printed
     assert commands.dispatch("github", ["two"]) == 1 and "not on GitHub" in capsys.readouterr().err
     assert commands.dispatch("github", ["three"]) == 1 and "no project" in capsys.readouterr().err
+
+
+ISSUE = {"number": 12, "title": "[red]Crash\x1b[2J", "updatedAt": "2026-12-24T00:00:00Z", "author": None}
+
+
+def test_reviews_and_issues_that_wait_for_the_person_are_listed(daemon, tmp_path, monkeypatch, capsys):
+    data = {"r0": on_github([]), **for_me([{**pull("Add login", "PENDING"), "author": {"login": "ann"}}], [ISSUE])}
+    log = fake_gh(tmp_path, monkeypatch, data)
+    assert commands.dispatch("github", []) == 0
+    printed = capsys.readouterr().out
+    assert printed.index("PULL REQUESTS TO REVIEW") < printed.index("ISSUES ASSIGNED TO YOU") < printed.index("NO OPEN")
+    assert "team/tool #7" in printed and "by ann, draft, checks running" in printed
+    assert "team/tool #12" in printed and "[red]Crash" in printed and "\x1b" not in printed
+    asked = log.read_text()
+    assert "review-requested:@me" in asked and "assignee:@me" in asked and "mutation" not in asked
+    assert "repo:" not in asked
+    assert commands.dispatch("github", ["one"]) == 0
+    assert "PULL REQUESTS TO REVIEW" in capsys.readouterr().out
+    assert "assignee:@me repo:me/one" in log.read_text(), "one project shows only its own"
+    assert commands.dispatch("github", ["--json"]) == 0
+    answer = json.loads(capsys.readouterr().out)
+    assert answer["reviews"][0]["author"] == "ann" and answer["issues"][0]["number"] == 12
+
+
+def test_reviews_show_without_a_project_on_github(daemon, tmp_path, monkeypatch, capsys):
+    Daemon.answers["/projects"] = {"projects": []}
+    fake_gh(tmp_path, monkeypatch, for_me([pull("Add login", None)]))
+    assert commands.dispatch("github", []) == 0
+    assert "team/tool #7" in capsys.readouterr().out
+    fake_gh(tmp_path, monkeypatch, for_me())
+    assert commands.dispatch("github", []) == 1 and "No project is on GitHub" in capsys.readouterr().err
+
+
+def test_a_full_list_says_so_and_a_hidden_entry_is_passed_over(tmp_path, monkeypatch):
+    data = for_me([], [ISSUE] * github.MOST)
+    data["reviews"]["nodes"] = [None]
+    fake_gh(tmp_path, monkeypatch, data)
+    work = github.my_work()
+    assert work["reviews"] == [] and len(work["issues"]) == github.MOST
+    assert f"latest {github.MOST}" in show(github.render_overview([], NOW, work))
+    program(tmp_path / "gh", "print('{}')")
+    with pytest.raises(github.GitHubError, match="understands"):
+        github.my_work()
 
 
 def test_a_repository_that_is_gone_does_not_hide_the_others(tmp_path, monkeypatch):
@@ -327,7 +384,7 @@ def test_a_repository_that_is_gone_does_not_hide_the_others(tmp_path, monkeypatc
     monkeypatch.setenv("PATH", str(tmp_path), prepend=":")
     gone, there = github.read([("me", "gone"), ("me", "one")])
     projects = [{"name": "gone", "github": gone}, {"name": "one", "github": there}]
-    text = show(github.render_overview(projects, time.time()))
+    text = show(github.render_overview(projects, time.time(), {"reviews": [], "issues": []}))
     assert "does not show: gone" in text and "merged #3 Merged one" in text
     program(tmp_path / "gh", "import sys\nsys.exit('To get started, run: gh auth login')")
     with pytest.raises(github.GitHubError, match="not signed in"):

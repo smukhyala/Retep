@@ -18,6 +18,7 @@ DAY = 86400
 FUTURE_SECONDS = 300  # clocks may differ a little; further ahead, a time is wrong
 # Facts this much older than expected are shown with their age.
 STALE_SECONDS = 900
+STATE_WORDS = {"succeeded": "done", "needs_approval": "needs you"}  # the others are said as they are
 # Invisible, but emoji and some scripts are written wrongly without them.
 JOINERS = "\u200c\u200d"
 # How much of a job's task or reason a one-line listing shows.
@@ -128,8 +129,28 @@ def first_line(value: str, length: int = TASK_LENGTH) -> str:
 
 
 def state_name(state: str) -> str:
-    """Spell a job state or report outcome for reading."""
-    return clean(state).replace("_", " ")
+    """Spell a job state or report outcome for reading. Every screen uses these words."""
+    return STATE_WORDS.get(state) or clean(state).replace("_", " ")
+
+
+def job_state(job: dict, now: float) -> str:
+    """Return what to call the state of a job as the daemon sends it, such as "running"."""
+    if job.get("waits_until"):
+        return "waits until " + when(job["waits_until"], now)
+    if job.get("used_up"):
+        return "plan used up"
+    return state_name(job["state"])
+
+
+def when(at: float, now: float) -> str:
+    """Return a time to come as briefly as it stays clear."""
+    then = time.localtime(at)
+    clock = time.strftime("%H:%M", then)
+    if time.localtime(now)[:3] == then[:3]:
+        return clock
+    if at - now < 6 * DAY:
+        return time.strftime("%a ", then) + clock
+    return f"{then.tm_mday} {time.strftime('%b', then)} {clock}"
 
 
 def add_jobs_and_processes(parts: list, view: dict, failed: set, now: float) -> None:
@@ -142,6 +163,7 @@ def add_jobs_and_processes(parts: list, view: dict, failed: set, now: float) -> 
             name = clean(names.get(job["project_id"], job["project_name"]))
             running.append(("job " + clean(job["id"]), name, _job_progress(job, attempt, now)))
     add_waiting_jobs(parts, [*view.get("jobs", []), *view.get("to_review", [])], names, now)
+    add_ended_jobs(parts, view.get("ended", []), names, now)
     has_jobs = bool(running)
     for fact, count in _running_groups(view["running"]):
         stale = now - fact["observed_at"] > STALE_SECONDS
@@ -178,6 +200,19 @@ def add_waiting_jobs(parts: list, jobs: list[dict], names: dict, now: float) -> 
             parts.append(Text("  Look at one: retep review <id>", style="dim"))
 
 
+def add_ended_jobs(parts: list, jobs: list[dict], names: dict, now: float) -> None:
+    """Add the jobs that lately failed, or have an answer to read."""
+    rows = []
+    for job in jobs[:MAX_REVIEWS]:
+        name = clean(names.get(job.get("project_id"), job["project_name"]))
+        text = f"{job_state(job, now)} · {first_line(job['prompt'])} · {age(job['finished_at'], now)}"
+        rows.append(("job " + clean(job["id"]), name, text))
+    if rows:
+        add_section(parts, "ENDED IN THE LAST DAY", grid(rows))
+        more = f"and {len(jobs) - len(rows)} more: retep jobs · " if len(jobs) > len(rows) else ""
+        parts.append(Text(f"  {more}Read one: retep jobs <id>", style="dim"))
+
+
 def add_personal(parts: list, view: dict, now: float) -> None:
     """Add the day ahead, what is due, and mail."""
     ahead = next_day(view.get("events", []), now)
@@ -199,8 +234,8 @@ def add_personal(parts: list, view: dict, now: float) -> None:
             parts.append(Text("  All of it: retep mail", style="dim"))
 
 
-def next_day(events: list[dict], now: float) -> list[dict]:
-    """Return what is on now or starts within 24 hours, in order, each event once."""
+def next_day(events: list[dict], now: float, seconds: float = DAY) -> list[dict]:
+    """Return what is on now or starts within 24 hours, or seconds, in order, each event once."""
 
     def begin(event: dict) -> float:
         return event["start"]
@@ -210,7 +245,7 @@ def next_day(events: list[dict], now: float) -> list[dict]:
     for event in sorted(events, key=begin):
         # Somebody invited at two addresses has it in both accounts.
         same = (event["title"], event["start"], event["end"])
-        if event["end"] > now and event["start"] < now + DAY and same not in seen:
+        if event["end"] > now and event["start"] < now + seconds and same not in seen:
             seen.add(same)
             ahead.append(event)
     return ahead
@@ -430,7 +465,7 @@ def _request(job: dict) -> str:
     """Say what a job that needs approval is asking for."""
     report = job["report"]
     if report is None:
-        return "needs approval"
+        return "needs your approval"
     reason = first_line(report["reason"] or report["summary"], REASON_LENGTH)
     profile = report["requested_profile"]
     if profile is None:
@@ -448,7 +483,7 @@ def _job_progress(job: dict, attempt: dict | None, now: float) -> str:
         agent = attempt["agent"]
         parts.append(_duration(attempt["started_at"], now))
     else:
-        parts.append(state_name(job["state"]))
+        parts.append(job_state(job, now))
     return " · ".join([clean(agent), *parts, first_line(job["prompt"])])
 
 

@@ -175,7 +175,7 @@ def test_canvas_work_that_left_by_itself_says_so_and_comes_back(shell, world, to
     assert shell("todo", []) == 0 and "by itself" not in capsys.readouterr().out
     facts(world.store, "canvas.assignment", quiz)
     assert shell("todo", []) == 0
-    assert "no longer lists it: HW 5 (MATH 1). Not done? retep todo reopen 1" in capsys.readouterr().out
+    assert "no longer lists it as due: HW 5 (MATH 1). Not done? retep todo reopen 1" in capsys.readouterr().out
     facts(world.store, "canvas.assignment", work, quiz)
     assert shell("todo", []) == 0
     assert "by itself" not in capsys.readouterr().out and len(todos.items()) == 2
@@ -464,6 +464,38 @@ def test_a_day_the_person_chose_outlives_what_canvas_says(world, finder, todos):
     assert todos.items()[0]["due"] == NOW + 5
 
 
+def test_canvas_work_without_a_due_date_is_no_to_do(world, finder, todos):
+    world.config.canvas = "canvas.example.com"
+    work = {"name": "Practice", "course": "MATH 1", "url": "https://c/5", "due_at": None, "missing": False}
+    facts(world.store, "canvas.assignment", work)
+    finder.follow_canvas(NOW)
+    assert todos.items(None) == []
+    facts(world.store, "canvas.assignment", {**work, "due_at": NOW + 86400})
+    finder.follow_canvas(NOW)
+    assert len(todos.items()) == 1, "it is one once it has a date"
+
+
+def test_undated_canvas_work_that_an_older_retep_added_leaves(world, finder, todos):
+    world.config.canvas = "canvas.example.com"
+    works = []
+    for number in range(3):
+        url = f"https://c/{number}"
+        works.append({"name": f"Practice {number}", "course": "MATH 1", "url": url, "due_at": None, "missing": False})
+        todos.add(f"Practice {number} (MATH 1)", "School", NOW, None, "canvas", url, "MATH 1")
+    todos.change(2, due=NOW + 86400)
+    todos.move(3, "done", NOW)
+    todos.move(3, "open", NOW)
+    facts(world.store, "canvas.assignment", *works)
+    finder.follow_canvas(NOW)
+    finder.follow_canvas(NOW)
+    left = [item["id"] for item in todos.items()]
+    assert sorted(left) == [2, 3], "what the person dated or reopened stays"
+    works[0]["due_at"] = NOW + 86400
+    facts(world.store, "canvas.assignment", *works)
+    finder.follow_canvas(NOW)
+    assert len(todos.items()) == 3, "a date brings it back"
+
+
 def test_canvas_work_stays_while_its_course_cannot_be_read(world, finder, todos):
     world.config.canvas = "canvas.example.com"
     work = {"name": "HW 5", "course": "MATH 1", "url": "https://c/courses/1/5", "due_at": NOW, "missing": False}
@@ -544,8 +576,8 @@ def test_the_look_back_has_projects_and_jobs_too(shell, world, todos, capsys):
     world.wait(job.id)
     assert shell("todo", ["week"]) == 0
     text = capsys.readouterr().out
-    assert "HW 5  · Canvas no longer lists it" in text
-    assert "PROJECTS WORKED ON (2)" in text and "succeeded · Fix the parser" in text
+    assert "HW 5  · Canvas no longer lists it as due" in text
+    assert "PROJECTS WORKED ON (2)" in text and "done · Fix the parser" in text
     assert shell("todo", ["done"]) == 0 and "PROJECTS" not in capsys.readouterr().out
 
 
@@ -611,3 +643,42 @@ def test_a_job_that_starts_by_itself_gets_no_setup_on_unreviewed_work(world, fin
     refused = world.jobs.jobs()[0]
     assert (refused.origin, refused.state) == ("todo", "failed") and first.id in refused.error
     assert not marker.exists()
+
+
+def test_a_question_keeps_blocked_senders_here(web, world, thinker, monkeypatch):
+    seen = []
+    monkeypatch.setattr(daemon, "REASONER", "thinker")
+    monkeypatch.setattr(Thinker, "ask", lambda self, question, about, names: seen.extend(about) or [], raising=False)
+    world.config.todo_block = ["blocked@example.com"]
+    facts(world.store, "google.mail", mail("a1"), mail("d4", sender="X <blocked@example.com>"))
+    assert web.post("/ask", json={"question": "What now?", "personal": True}).json()["error"] is None
+    assert [found.value["ref"] for found in seen if found.kind == "google.mail"] == ["a1"]
+
+
+def test_one_mail_is_not_harvested_from_a_blocked_sender_or_with_a_code(shell, world, thinker, monkeypatch, capsys):
+    message = {"subject": "Plots", "from": "Sam <sam@example.com>", "text": "Please send the plots."}
+    get = client.Client.get
+    monkeypatch.setattr(client.Client, "get", lambda self, path, timeout=0: message if path.startswith("/google/") else get(self, path))
+    world.config.todo_block = ["SAM@example.com"]
+    assert shell("harvest", ["mail", "a1"]) == 1 and "blocked this sender" in capsys.readouterr().err
+    world.config.todo_block = []
+    message["text"] = "Your code is 482913"
+    assert shell("harvest", ["mail", "a1"]) == 1 and "signing in" in capsys.readouterr().err
+    assert thinker.prompts == []
+    message["text"] = "Please send the plots."
+    assert shell("harvest", ["mail", "a1"]) == 0 and len(thinker.prompts) == 1
+
+
+def test_a_key_is_masked_also_where_a_long_text_is_split(shell, thinker, monkeypatch):
+    key = "-----BEGIN RSA PRIVATE KEY-----\n" + ("MIIE" + "A" * 60 + "\n") * 40 + "-----END RSA PRIVATE KEY-----\n"
+    monkeypatch.setattr("sys.stdin", io.StringIO("word " * 2200 + "\n" + key + "word " * 2000))
+    assert shell("harvest", []) == 0
+    assert len(thinker.prompts) == 2 and "MIIE" not in "".join(thinker.prompts)
+
+
+def test_a_model_cannot_put_a_task_up_for_skydive(finder, thinker, todos):
+    """The next of those goes to the clipboard, for an agent that works on the desktop."""
+    thinker.items = [task("Open this page", source="mail:x", category="For Skydive")]
+    finder.harvest([{"id": "mail:x", "kind": "mail", "about": "password: hunter22", "text": "hello"}], NOW)
+    assert todos.items()[0]["category"] == "Personal"
+    assert "hunter22" not in todos.items()[0]["about"]

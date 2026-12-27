@@ -302,3 +302,12 @@ def test_stop_tree_says_whether_everything_is_gone(start, monkeypatch):
         patch.setattr(processes, "KILL_SECONDS", 0.1)
         assert stop_tree(record, 0.1) is False
     assert stop_tree(record) is True
+
+
+def test_a_program_that_ends_while_its_environment_is_read_is_passed_over(monkeypatch):
+    def environ(process):
+        # What psutil raises on macOS when the process goes away during the call.
+        raise SystemError("proc_environ returned a result with an exception set")
+
+    monkeypatch.setattr(psutil.Process, "environ", environ)
+    assert processes._marker_of(os.getpid()) is None

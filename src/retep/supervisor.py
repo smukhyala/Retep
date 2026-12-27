@@ -10,7 +10,9 @@ It reads two files from the attempt folder, which the runner writes before start
     prompt.txt     given to the agent on stdin
     launch.json    {"setup": {"command": [str], "environment": {}} | null,
                     "agent": {"command": [str], "environment": {}},
-                    "folder": str}    the folder both run in
+                    "folder": str,    the folder both run in
+                    "message": str | null}    what the person asked of this attempt; the
+                                      supervisor does not need it
 
 and writes these:
 

@@ -14,7 +14,7 @@ import pytest
 from fastapi.testclient import TestClient
 from rich.console import Console
 
-from retep import client, daemon, google, googlecommands, home, paths, plaintext, render
+from retep import client, daemon, google, googlecommands, paths, plaintext, render
 from retep import config as settings
 from retep.collectors import google as collecting
 from retep.collectors.google import COLLECTOR, confirmation, is_course_mail, pack, unpack
@@ -274,7 +274,7 @@ def test_what_is_shown_is_clean_and_does_not_go_to_codex(server, store, config):
     now = time.time()
     facts, _ = explain_input(build_status(store, config, now, False))
     assert facts == []
-    text = show(home.render_home(server.get("/status").json(), [], now))
+    text = show(render.render_status(server.get("/status").json(), now))
     assert "Lecture · Dwinelle 155" in text and "Later" not in text
     assert "UNREAD MAIL (2, 1 important)" in text and "[red]Lunch?" in text and "Notes" not in text
     answer = server.get("/google").json()
@@ -376,6 +376,7 @@ def test_signing_in_from_the_file_to_the_calendar(monkeypatch, capsys, person, r
     assert scopes == [google.SCOPES, [google.MAIL_SCOPE]]
     assert unpack(secrets["google:school@example.edu"])["mail_only"] is True
     answer = server.get("/google").json()
+    assert titles(answer, "accounts", "mail_only") == [False, True]
     assert titles(answer, "events", "account") and "school@example.edu" not in titles(answer, "events", "account")
     assert "school@example.edu" in titles(answer, "mail", "account")
     exchange = parse_qs(servers.requests[before].content.decode())

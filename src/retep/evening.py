@@ -3,10 +3,10 @@
 import logging
 import time
 from collections.abc import Callable
-from datetime import date
+from datetime import date, timedelta
 
-from retep import paths, todo
-from retep.render import DAY, clean, first_line
+from retep import paths
+from retep.render import clean, first_line
 
 EARLIEST = 12  # o'clock
 SHOWN = 2  # titles in one notification
@@ -28,7 +28,7 @@ class Evening:
             return None
         today = date.fromtimestamp(now)
         file = paths.home() / "evening-told"
-        if file.exists() and file.read_text(encoding="utf-8").strip() == today.isoformat():
+        if file.exists() and file.read_text(encoding="utf-8", errors="replace").strip() == today.isoformat():
             return None
         items = open_until_tomorrow(self._due(now), now)
         # First, so that a notification that fails is not tried every few seconds.
@@ -39,10 +39,10 @@ class Evening:
 def open_until_tomorrow(items: list[dict], now: float) -> list[dict]:
     """Return what is due today or tomorrow, also what was due earlier today."""
     today = date.fromtimestamp(now)
-    until = todo.end_of(date.fromtimestamp(now + DAY))
+    tomorrow = today + timedelta(days=1)
     found = []
     for item in items:
-        if item["due"] <= until and date.fromtimestamp(item["due"]) >= today:
+        if today <= date.fromtimestamp(item["due"]) <= tomorrow:
             found.append(item)
     return found
 

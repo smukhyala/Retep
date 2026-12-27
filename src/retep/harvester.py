@@ -17,6 +17,7 @@ from retep.google import Google, GoogleError, explain
 from retep.jobstore import JobStore
 from retep.models import JobRequest
 from retep.reasoner import base as reasoners
+from retep.redact import redact
 from retep.render import clean, primary
 from retep.runner import Runner
 from retep.store import Store
@@ -86,8 +87,9 @@ class Harvester:
                 log.exception("looking for to-dos failed")
 
     def follow_canvas(self, now: float) -> None:
-        """Add what is open on Canvas, and finish what no longer is.
+        """Add what is open on Canvas with a due date, and finish what no longer is.
 
+        Work without a date is mostly practice, or left over from a course that ended.
         What was finished this way opens again if Canvas shows it again. What the person decided stays.
         """
         if self._config.canvas is None:
@@ -104,11 +106,15 @@ class Harvester:
             elif fact.kind == "canvas.closed" and "addresses" in fact.value:
                 answered = True
                 closed = tuple(fact.value["addresses"])
+        dated = set()
+        for url, work in open_now.items():
+            if work["due_at"] is not None:
+                dated.add(url)
         known = {}
         for item in self.todos.items(None):
             if item["source"] != "canvas":
                 continue
-            if item["state"] == "done" and item["moved_by"] == "canvas" and item["source_key"] in open_now:
+            if item["state"] == "done" and item["moved_by"] == "canvas" and item["source_key"] in dated:
                 item = self.todos.move(item["id"], "open", now, "canvas")
             if item["state"] == "open":
                 known[item["source_key"]] = item
@@ -116,7 +122,7 @@ class Harvester:
             title = todo.tidy_title(f"{work['name']} ({work['course']})")
             due = work["due_at"]
             if url not in known:
-                if due is None or due > now - LATE_DAYS * 86400:
+                if due is not None and due > now - LATE_DAYS * 86400:
                     self.todos.add(title, "School", now, due, "canvas", url, work["course"])
             elif known[url]["found_due"] != due:
                 # A day the person chose stays.
@@ -126,7 +132,9 @@ class Harvester:
             return  # Such as in the first moments after connecting.
         for url, item in known.items():
             # A course that Canvas does not show says nothing about its work.
-            if url not in open_now and not url.startswith(closed) and item["moved_by"] != "you":
+            gone = url not in open_now and not url.startswith(closed)
+            undated = url in open_now and url not in dated and item["due"] is None
+            if (gone or undated) and item["moved_by"] != "you":
                 self.todos.move(item["id"], "done", now, "canvas")
 
     def read_new(self, now: float) -> list[dict]:
@@ -191,7 +199,7 @@ class Harvester:
             kind = source or text["kind"]
             made = self.todos.add(
                 item["title"], item["category"], now, item["due"], kind,
-                None if kind in ("you", "paste") else text["id"], clean(text["about"])[:120], item["project"],
+                None if kind in ("you", "paste") else text["id"], redact(clean(text["about"]))[:120], item["project"],
                 kind == "you" and item["agent_can_research"],
             )
             if made is not None:
@@ -202,7 +210,8 @@ class Harvester:
         """Harvest a text of the person's choice, in parts, so that nothing is left out unseen."""
         added = []
         text_id = "typed" if kind == "you" else kind
-        for part in todo.in_parts(text):
+        # Masked before it is split, which could leave part of a key that no longer looks like one.
+        for part in todo.in_parts(redact(text)):
             try:
                 added += self.harvest([{"id": text_id, "kind": kind, "about": about, "text": part}], now)
             except reasoners.ReasonerError as error:
@@ -299,10 +308,7 @@ class Harvester:
 
     def is_blocked(self, sender: str) -> bool:
         """Say whether the person keeps this sender's mail from the reasoner."""
-        for blocked in self._config.todo_block:
-            if blocked.casefold() in sender.casefold():
-                return True
-        return False
+        return todo.is_blocked(sender, self._config.todo_block)
 
     def _new_notes(self, now: float) -> tuple[list[dict], list[str]]:
         """Return the meeting notes that are new."""

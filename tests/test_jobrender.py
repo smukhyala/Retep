@@ -61,7 +61,7 @@ def test_job_list_keeps_the_given_order():
     text = show(render_jobs(jobs, NOW))
 
     assert text.index("aaaaaa") < text.index("bbbbbb")
-    assert "needs approval" in text and "Harbor" in text and "10 min ago" in text
+    assert "needs you" in text and "Harbor" in text and "10 min ago" in text
     assert "Fix the tests" in text and "Then tidy up" not in text
 
 
@@ -72,7 +72,7 @@ def test_no_jobs_says_how_to_start_one():
 def test_one_job_shows_report_branch_files_and_next_step():
     text = show(render_job(job(uncommitted=3, note="Started fresh."), NOW))
 
-    assert "job 7f3a01 · ledger · succeeded" in text
+    assert "job 7f3a01 · ledger · done" in text
     assert "Fix the tests" in text and "Then tidy up." in text
     assert "codex · edit · submitted 10 min ago · finished 2 min ago" in text
     assert "started from main at abc1234" in text
@@ -168,14 +168,14 @@ def test_job_list_never_cuts_ids_and_states(width):
     assert text.count("b035ab") == 3
     assert "ProjectEngine" in text
     if width >= 40:
-        for state in ["needs approval", "running", "succeeded"]:
+        for state in ["needs you", "running", "done"]:
             assert state in text
     for line in text.splitlines():
         assert len(line.rstrip()) <= width
     if 40 <= width < 80:
         # Two lines for each, of which the second may wrap, and an empty one between them.
         assert len(text.splitlines()) <= 3 * 3 + 2
-        assert "b035ab · needs approval · 10 min ago\n" in text
+        assert "b035ab · needs you · 10 min ago\n" in text
 
 
 @pytest.mark.parametrize("width", [30, 45, 80])
@@ -202,3 +202,14 @@ def test_a_phone_job_says_so():
 def test_failed_job_can_be_tried_again_without_a_message():
     text = show(render_job(job(state="failed"), NOW))
     assert "\n    retep resume 7f3a01\n" in text and "Ask for more" not in text
+
+
+def test_a_job_whose_copy_was_cleared_is_not_said_to_go_on():
+    text = show(render_job(job(worktree=None), NOW))
+    assert "branch retep/7f3a01" in text and "retep resume" not in text
+    # In a folder without a repository there never was a copy.
+    assert "retep resume" in show(render_job(job(worktree=None, branch=None), NOW))
+
+
+def test_a_chosen_model_is_shown():
+    assert "codex (opus) · edit" in show(render_job(job(model="opus"), NOW))

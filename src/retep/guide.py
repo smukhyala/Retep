@@ -25,7 +25,8 @@ TOPICS: dict[str, Topic] = {
         "START HERE",
         "Your day on one screen, and answers about your own work.",
         [
-            ("/today", "Calendar, what is due, important mail, your pull requests, and what to do first. Uses no AI."),
+            ("/today", "Calendar, what is due, important mail, pull requests, issues, and what to do first. Uses no AI."),
+            ("/week", "The next seven days: events, what is due, and the free time between events. Uses no AI."),
             ("/ask What did I leave unfinished last week?", "Codex answers from facts about your projects and jobs, and says which."),
             (
                 "/ask What should I finish before Friday? --personal",
@@ -39,7 +40,7 @@ TOPICS: dict[str, Topic] = {
     ),
     "todo": Topic(
         "YOUR TO-DO LIST",
-        "Say what you need to do, and Retep sorts it. Canvas work adds itself, and leaves when you hand it in.",
+        "Say what you need to do, and Retep sorts it. Canvas work with a due date adds itself, and leaves when you hand it in.",
         [
             ("/work email Sam the plots by Friday, finish hw5, fix the login page", "Codex splits, sorts and dates it."),
             ("/todo", "What is due this week, and what is new."),
@@ -69,11 +70,16 @@ TOPICS: dict[str, Topic] = {
             ("/status", "What is running, your active projects and their latest commits. Uses no AI."),
             ("/status --refresh", "Look again now. Without it, that happens when the facts are over a minute old."),
             ("/status --explain", "Add a summary written by Codex, marked as inferred."),
+            ("/status yesterday", "What happened since yesterday: commits, merged work, jobs and to-dos, by project."),
             ("/projects", "Every project Retep found."),
+            (
+                "/projects PuzzleEngine",
+                "One project on a page: unfinished work, commits, pull requests, to-dos, notes, jobs and your last session.",
+            ),
             ("/status projects all", "Which projects count as active, and which do not."),
             ("/status project mint off", "Keep a project off the active list. Nothing in it changes."),
             ("/status project mint on", "Keep it active, however quiet. With auto, its activity decides again."),
-            ("/github", "Open pull requests, and what was last worked on, for each project on GitHub."),
+            ("/github", "Reviews asked of you, issues assigned to you, and open pull requests of each project on GitHub."),
             ("/github PuzzleEngine", "One project: its pull requests, failing checks and latest commits."),
             ("/agents", "Every agent at work: Retep's jobs, and Claude and Codex sessions you opened."),
             (
@@ -111,6 +117,7 @@ TOPICS: dict[str, Topic] = {
                 "/run PuzzleEngine Fix the slow page --agent claude",
                 "Use Claude Code. Without this, jobs use Codex.",
             ),
+            ("/run PuzzleEngine Rename the helpers --agent claude --model haiku", "Choose the model too, by the name its agent uses."),
             (
                 "/run PuzzleEngine Write tests for the parser --async",
                 "You are leaving: the agent decides small things itself and lists them. Keep the lid open.",
@@ -129,6 +136,8 @@ TOPICS: dict[str, Topic] = {
         "Every job has a short ID, such as e8a40d. Tab completes it.",
         [
             ("/jobs", "All jobs, newest first."),
+            ("/jobs PuzzleEngine", "Only those of one project."),
+            ("/jobs copies", "What finished jobs left on your disk, with sizes. Clears what is merged, and asks first."),
             ("/jobs e8a40d", "One job's report, branch and next step."),
             ("/review e8a40d", "See what changed, run the tests, then open a pull request, ask for a fix or drop it."),
             ("/notify on", "A notification when a job ends or an agent needs you. Off until you turn it on."),
@@ -136,6 +145,10 @@ TOPICS: dict[str, Topic] = {
             ("/logs e8a40d --follow", "Watch it live. Ctrl-C ends only the watching."),
             ("/resume e8a40d Show me the smallest fix", "Ask a follow-up, or continue a stopped job."),
             ("/resume e8a40d --agent claude", "Hand it over to Claude."),
+            (
+                "/resume e8a40d --after-reset",
+                "Its agent's plan was used up: go on by itself once that has reset. Only if you ask.",
+            ),
             ("/stop e8a40d", "Cancel it. Its work is kept."),
             ("/approve e8a40d", "Answer a job that asks for more permission."),
         ],
@@ -234,7 +247,7 @@ MORE = {
 
 # Every command, by what it is for, as /help lists them.
 GROUPS: dict[str, list[str]] = {
-    "YOUR DAY": ["today", "do", "ask", "work", "todo", "harvest", "calendar", "mail", "assignments", "school", "notes"],
+    "YOUR DAY": ["today", "week", "do", "ask", "work", "todo", "harvest", "calendar", "mail", "assignments", "school", "notes"],
     "YOUR PROJECTS": ["status", "projects", "github", "folders"],
     "AGENTS AND JOBS": [
         "run", "jobs", "review", "logs", "resume", "approve", "stop", "remember", "forget", "context",

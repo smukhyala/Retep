@@ -247,7 +247,9 @@ def create_app(
             done = [] if jobs is None else jobs.jobs()
             notes = [] if jobs is None else jobs.memories()
             todos = [] if harvester is None else harvester.todos.items()
-            return ask_input(body.question, current_view(), store.facts(), done, body.personal, notes, todos)
+            return ask_input(
+                body.question, current_view(), store.facts(), done, body.personal, notes, todos, config.todo_block
+            )
 
         return reason(about, lambda reasoner, facts, names: reasoner.ask(body.question, facts, names))
 
@@ -308,10 +310,14 @@ def _add_todos(view: status.StatusView, store: Store, harvester: Harvester, now:
 
 
 def _due(store: Store, config: Config, harvester: Harvester, now: float) -> list[dict]:
-    """Return what is due, as status shows it."""
+    """Return what is due, as status shows it, without what the person took off the list."""
     view = status.build_status(store, config, now, False)
     _add_todos(view, store, harvester, now)
-    return due_items(view.todos, view.assignments, now)
+    assignments = []
+    for assignment in view.assignments:
+        if not assignment["off_list"]:
+            assignments.append(assignment)
+    return due_items(view.todos, assignments, now)
 
 
 def serve() -> None:

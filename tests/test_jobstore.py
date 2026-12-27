@@ -1,3 +1,5 @@
+import hashlib
+import json
 import re
 import shutil
 import sqlite3
@@ -11,7 +13,7 @@ from conftest import git, make_project, make_repo
 from retep import paths
 from retep.config import Config
 from retep.discovery import discover
-from retep.jobstore import DuplicateSubmission, JobStore, SubmissionCancelled
+from retep.jobstore import DuplicateSubmission, JobStore, SubmissionCancelled, _content_hash
 from retep.models import Checkout, FoundProject, JobRequest, Report
 
 PROJECT = make_project(Path("/p/app"))
@@ -122,6 +124,7 @@ def test_submissions_without_an_id_are_separate_jobs(jobs):
         {"profile": "read"},
         {"agent": "other"},
         {"from_ref": "dev"},
+        {"model": "opus"},
     ],
 )
 def test_same_submission_id_with_other_content_is_refused(jobs, change):
@@ -567,3 +570,17 @@ def test_other_folder_at_the_same_path_gets_no_permission(store, jobs, tmp_path)
     (app / "README.md").write_text("# other\n")
     replaced = sync(store, root)
     assert jobs.permission(replaced[0].id) == (False, None)
+
+
+def test_jobs_of_one_project_are_not_crowded_out_by_others(jobs):
+    mine = submit(jobs)
+    for _ in range(3):
+        jobs.submit(JobRequest("other", "x"), replace(PROJECT, id="p9", name="other"), "fake", 50.0)
+    assert jobs.jobs(2, PROJECT.id) == [mine]
+    assert len(jobs.jobs(2)) == 2
+
+
+def test_a_submission_from_before_models_is_still_known():
+    """Its hash is in the database, and the phone may send it again."""
+    content = json.dumps(["app", "fix it", "edit", None, None]).encode()
+    assert _content_hash(JobRequest("app", "fix it")) == hashlib.sha256(content).hexdigest()

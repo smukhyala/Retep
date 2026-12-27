@@ -11,7 +11,7 @@ from rich.console import Console, Group
 from rich.text import Text
 
 from retep import client, jobcommands, todo
-from retep.render import DAY, DUE_DAYS, add_section, ago, clean, due_when, due_words, first_line, grid, last_activity, state_name
+from retep.render import DAY, DUE_DAYS, add_section, ago, clean, due_when, due_words, first_line, grid, job_state, last_activity
 
 WORK_USAGE = "work <what you need to do, in your own words> [--json]"
 TODO_USAGE = (
@@ -157,6 +157,12 @@ def run_harvest(args: list[str], as_json: bool) -> int:
         if args[0] == "mail":
             found = daemon.get("/google/mail/" + args[1], timeout=client.OPEN_TIMEOUT)
             about = f"{found['subject']} · {found['from']}"
+            if todo.is_blocked(found["from"], daemon.get("/todos/settings")["block"]):
+                print("You blocked this sender, so the mail was not sent to Codex. See: retep todo unblock <sender>", file=sys.stderr)
+                return 1
+            if todo.is_sign_in(found["subject"], found["text"]):
+                print("This mail looks like it is about signing in, so it was not sent to Codex.", file=sys.stderr)
+                return 1
         else:
             found = daemon.get("/granola/note/" + args[1], timeout=client.OPEN_TIMEOUT)
             about = found["title"]
@@ -203,7 +209,7 @@ def run_todo(args: list[str], as_json: bool) -> int:
         Console().print(render_todos(answer["items"], time.time(), verb == "all"))
         for item in answer["left"]:
             title = first_line(item["title"], todo.MAX_TITLE)
-            print(f"Off by itself, because Canvas no longer lists it: {title}. Not done? retep todo reopen {item['id']}")
+            print(f"Off by itself, because Canvas no longer lists it as due: {title}. Not done? retep todo reopen {item['id']}")
         if answer["error"]:
             print("Problem: " + clean(answer["error"]), file=sys.stderr)
         if verb == "all":
@@ -382,7 +388,7 @@ def _finished(daemon, week: bool, as_json: bool) -> int:
     for item in done[:MAX_DONE]:
         text = first_line(item["title"], todo.MAX_TITLE)
         if item["moved_by"] == "canvas":
-            text += "  · Canvas no longer lists it"
+            text += "  · Canvas no longer lists it as due"
         rows.append((str(item["id"]), ago(item["finished_at"], now), text))
     add_section(parts, "DONE THIS WEEK" if week else "DONE", grid(rows) if rows else Text("  Nothing yet."))
     if len(done) > MAX_DONE:
@@ -399,7 +405,7 @@ def _finished(daemon, week: bool, as_json: bool) -> int:
     if jobs:
         rows = []
         for job in jobs[:MAX_WORKED_ON]:
-            rows.append(("job " + clean(job["id"]), clean(job["project_name"]), f"{state_name(job['state'])} · {first_line(job['prompt'])}"))
+            rows.append(("job " + clean(job["id"]), clean(job["project_name"]), f"{job_state(job, now)} · {first_line(job['prompt'])}"))
         add_section(parts, f"JOBS THAT ENDED ({len(jobs)})", grid(rows))
         parts.append(Text("  Changes that wait for you: retep review", style="dim"))
     Console().print(Group(*parts))

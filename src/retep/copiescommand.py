@@ -1,0 +1,92 @@
+"""jobs copies: show what finished jobs left on the disk, and clear what is merged, after a yes."""
+
+import sys
+
+from rich.console import Console, Group
+from rich.text import Text
+
+from retep import client, jobcommands
+from retep.render import add_section, clean, first_line, grid
+
+USAGE = "jobs copies [--json]"
+# Large copies take a while to measure, and to remove.
+TIMEOUT = 600
+
+
+def run_copies(args: list[str], as_json: bool) -> int:
+    """List the copies with their sizes, then clear those that can go. --json only lists."""
+    if args:
+        raise jobcommands._usage(USAGE)
+    daemon = client.Client()
+    copies = daemon.get("/copies", timeout=TIMEOUT)["copies"]
+    if as_json:
+        jobcommands._print_json({"copies": copies})
+        return 0
+    if not copies:
+        print("No finished job has a copy of its project left.")
+        return 0
+    ready = []
+    for copy in copies:
+        if copy["kept"] is None:
+            ready.append(copy)
+    Console().print(render_copies(copies))
+    print()
+    if not ready:
+        print("None can go yet. To drop work you do not want: retep review <id>")
+        return 0
+    print("Clearing also removes what git ignores in them, such as node_modules or a .env file.")
+    print("The jobs stay in the list, with their branches, but cannot be resumed.")
+    question = f"Clear {_count(ready)}, about {size_text(_total(ready))}?"
+    if not jobcommands._commands()._ask_yes(question, sys.stdout):
+        print("Nothing was removed.")
+        return 0
+    cleared = []
+    for copy in ready:
+        try:
+            # The daemon checks again: something may have changed since.
+            daemon.post(jobcommands._job_path(copy["id"]) + "/clear", timeout=TIMEOUT)
+        except client.RequestFailed as error:
+            print(clean(f"{copy['id']} stays: {error}"), file=sys.stderr)
+        else:
+            cleared.append(copy)
+    print(f"Cleared {_count(cleared)}, about {size_text(_total(cleared))}.")
+    return 0 if len(cleared) == len(ready) else 1
+
+
+def render_copies(copies: list[dict]) -> Group:
+    """Lay out the copies that can go, and those that stay with the reason."""
+    ready = []
+    kept = []
+    for copy in copies:
+        row = (clean(copy["id"]), clean(copy["project_name"]), size_text(copy["size"]))
+        if copy["kept"] is None:
+            ready.append((*row, first_line(copy["prompt"])))
+        else:
+            kept.append((*row, clean(copy["kept"])))
+    parts = [Text("\nEach job worked in its own copy of the project.")]
+    if ready:
+        add_section(parts, f"CAN GO ({len(ready)}), because all work in them is merged", grid(ready))
+    if kept:
+        add_section(parts, f"STAY ({len(kept)})", grid(kept))
+    return Group(*parts)
+
+
+def size_text(size: int) -> str:
+    """Say a number of bytes as Finder does."""
+    millions = round(size / 1_000_000)
+    if size and not millions:
+        return "under 1 MB"
+    if millions < 1000:
+        return f"{millions} MB"
+    return f"{size / 1_000_000_000:.1f} GB"
+
+
+def _count(copies: list[dict]) -> str:
+    return f"{len(copies)} {'copy' if len(copies) == 1 else 'copies'}"
+
+
+def _total(copies: list[dict]) -> int:
+    total = 0
+    for copy in copies:
+        total += copy["size"]
+    return total

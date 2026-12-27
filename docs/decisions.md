@@ -230,7 +230,7 @@ Claude made these without asking Sanjay, on 21 and 22 December 2026. Each line s
 - **I42** Canvas work that Retep finished by itself opens again if Canvas shows it again. What the person finished or reopened stays so.
   - Why: A wrong "done" goes unnoticed. For a day, `todo` also says what left by itself.
   - If wrong: `todo complete` takes it off for good.
-- **I43** Finished jobs with changes are listed as READY TO REVIEW for a week, apart from NEEDS YOU.
+- **I43** Finished jobs with changes are listed as READY TO REVIEW for a week, apart from NEEDS YOU. Those that failed, or ended with only an answer, are listed for a day.
   - Why: They wait for a look, but nothing stands still because of them, and the bar counts only what does.
   - If wrong: change `REVIEW_DAYS` in `status.py`.
 - **I44** Sessions that the person opens get their notes by asking `retep context`, which a few lines in the agents' own instruction files tell them to do.
@@ -245,6 +245,44 @@ Claude made these without asking Sanjay, on 21 and 22 December 2026. Each line s
 - **I47** One reminder an evening, only with notifications on, and none if nothing is due.
   - Why: Several would soon be ignored. It says "still open", because Retep may not know of work handed in elsewhere.
   - If wrong: `notify evening off`.
+- **I48** A pull request that asks for the person's review can come first in `today`, unless it is a draft or untouched for a month. Issues assigned to them are shown, but not put first.
+  - Why: Somebody waits for a review. An issue has no date, and people often assign themselves more than a day's work.
+  - If wrong: change `first_items` in `today.py`. A review asked of a team they are in counts too: `user-review-requested` in `github.py` would leave those out.
+- **I49** `jobs copies` removes only a finished job's worktree, and keeps its branch, record and diff. Such a job cannot be resumed.
+  - Why: The worktree is what takes the space, and with the branch no commit can be lost. What git ignores in it goes too, and the question says so.
+  - It decides by what git finds on this Mac at that moment, and not by an earlier note that the work was merged: somebody may have committed since. Work merged only on GitHub counts after a `git pull`.
+  - If wrong: `git worktree add <folder> retep/<id>` makes the copy again.
+- **I50** Retep checks only the form of a model's name, and hands it to the agent as one value. It stays with the job, but not when another agent takes over.
+  - Why: The vendors change their models too often for a list here.
+  - If wrong: a name that does not exist makes the job fail with what the agent says.
+- **I51** The opening screen reads the database itself. It shows what to do first and the to-do list, and only counts the rest, which `status` shows.
+  - Why: It opens at once, also while the daemon is busy or starting, and fits a window of 24 lines. What is wrong with the daemon is told above the prompt.
+  - It chooses by the rules of `today`, but without pull requests, which are not stored (I18). `do` goes by whichever list was shown last.
+  - If wrong: the facts can be old, so their age stands at the top. `today` asks the accounts.
+- **I52** `week` shows free time only from 09:00 to 21:00, in stretches of an hour or more, and none if a calendar is missing or was last read over a day ago.
+  - Why: An empty day in a calendar that was not read is not a free day. All-day events are often reminders, so they do not count as busy, and the screen says so.
+  - If wrong: change `FROM_HOUR`, `TO_HOUR` and `FREE_SECONDS` in `week.py`.
+- **I53** `projects <name>` shows only pull requests that `review` made of a job, and names `github <project>` for the rest.
+  - Why: Retep stores no others, and a page that waits for GitHub is slower.
+  - If wrong: ask `github.read` for the one repository in `projectpage.py`.
+- **I54** `status yesterday` reads git itself, on every branch but Retep's own, and begins at midnight before today's. Commits that others made count too.
+  - Why: The stored facts hold only the last five commits of one branch. An agent's commit counts once the person has taken it over.
+  - If wrong: change `_commits` in `yesterday.py`.
+
+## Used-up plans
+
+- **W1** A job that stopped because its plan is used up goes on by itself only after `resume --after-reset`, and only once. If the plan is used up again, the person is asked again.
+  - Why: Going on uses the allowance that the person may want for something else.
+  - If wrong: `resume <id>` starts the job at once. `stop <id>` ends the job itself, as it does for every queued job, and it cannot be resumed then.
+- **W2** Such a job is `queued`, and a file in its folder, `plan.json`, says when it may start.
+  - Why: The queue already survives restarts, starts nothing twice and can be stopped. A new state would have to be known everywhere.
+  - If wrong: without the file, the job starts at once.
+- **W3** The reset is read from what the agent said, plus a minute. If it said none, its own program is asked when the person wants to wait, as for `usage`. If that does not know either, Retep refuses to wait.
+  - Why: A guessed time would start the job in vain.
+  - If wrong: `resume <id>` works at any time.
+- **W4** A spend limit or missing credits do not count as a used-up plan.
+  - Why: Waiting for the reset of the plan does not help there.
+  - If wrong: the words are in `planlimit.py`.
 
 ## Safety
 
@@ -264,6 +302,12 @@ Claude made these without asking Sanjay, on 21 and 22 December 2026. Each line s
 - **S4** The model that answers `ask` and finds to-dos gets no variables of the daemon's environment but the harmless ones that jobs get.
   - Why: It reads what others wrote, and can run commands. A try showed that these saw the whole environment.
   - If wrong: a Codex that is signed in only through a variable cannot answer.
+- **S5** A blocked sender's mail goes to no model in any way: not with `ask --personal`, and not with `harvest mail <id>`, which also refuses mail about signing in.
+  - Why: `todo block` says "never sent to Codex", and a code is easily sent by mistake.
+  - If wrong: `todo unblock`, or copy the text and use `harvest`.
+- **S6** `context` leaves out a job whose task is a to-do from a mail, a note or a paste, also once the to-do is deleted.
+  - Why: Otherwise words that others wrote reach every later session through the list of jobs.
+  - If wrong: `jobs` shows all of them to the person.
 
 ## Claude Code (plan 4)
 

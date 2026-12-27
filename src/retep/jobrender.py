@@ -10,7 +10,7 @@ from rich.console import Console, ConsoleOptions, Group, RenderableType, RenderR
 from rich.table import Table
 from rich.text import Text
 
-from retep.render import age, clean, first_line, state_name
+from retep.render import age, clean, first_line, job_state, state_name, when
 
 MAX_FILES = 50
 # How much of a failed command's output the log shows.
@@ -25,6 +25,8 @@ NEXT = {
     "needs_approval": ("Decide", "approve"),
     "interrupted": ("Continue it", "resume"),
 }
+# Whom to offer a job to when the plan of its agent is used up.
+OTHER_AGENT = {"codex": "claude", "claude": "codex"}
 
 
 def render_jobs(jobs: list[dict], now: float) -> RenderableType:
@@ -52,7 +54,7 @@ def _job_lines(jobs: list[dict], now: float) -> Group:
     parts = []
     for job in jobs:
         head = Text(clean(job["id"]), style="cyan")
-        head.append(f" · {state_name(job['state'])} · {age(job['created_at'], now)}", style="default")
+        head.append(f" · {job_state(job, now)} · {age(job['created_at'], now)}", style="default")
         parts.append(head)
         parts.append(Text(f"{clean(job['project_name'])}: {first_line(job['prompt'])}"))
         parts.append(Text(""))
@@ -71,7 +73,7 @@ def _job_table(jobs: list[dict], now: float) -> Table:
         table.add_row(
             Text(clean(job["id"]), style="cyan"),
             Text(clean(job["project_name"])),
-            Text(state_name(job["state"])),
+            Text(job_state(job, now)),
             Text(age(job["created_at"], now)),
             Text(clean(job["agent"])),
             Text(first_line(job["prompt"]), overflow="fold"),
@@ -91,7 +93,7 @@ def render_job(job: dict, now: float) -> RenderableType:
     job is "job" from GET /jobs/{id}. Print it with crop=False: its commands are single lines
     of any length, so that the terminal wraps them and they are copied whole.
     """
-    title = f"job {clean(job['id'])} · {clean(job['project_name'])} · {state_name(job['state'])}"
+    title = f"job {clean(job['id'])} · {clean(job['project_name'])} · {job_state(job, now)}"
     parts = [Text(title, style="bold")]
     _add_section(parts, "Task", _text_lines(job["prompt"]))
     parts.append(Text(""))
@@ -112,7 +114,7 @@ def render_job(job: dict, now: float) -> RenderableType:
         if len(changed) > MAX_FILES:
             lines.append(f"and {len(changed) - MAX_FILES} more")
         _add_section(parts, f"Changed files ({len(changed)})", lines)
-    steps = _next_steps(job)
+    steps = _next_steps(job, now)
     if steps:
         _add_section(parts, "Next", [])
         for label, command in steps:
@@ -167,9 +169,21 @@ def has_landed(job: dict) -> bool:
     return job.get("landed_at") is not None and job["landed_at"] >= (job["finished_at"] or 0)
 
 
+def is_cleared(job: dict) -> bool:
+    """Say of a job as the daemon gives it what models.Job.is_cleared says."""
+    return job.get("worktree") is None and job.get("branch") is not None
+
+
+def agent_name(job: dict) -> str:
+    """Name a job's agent, with the model if one was chosen."""
+    if job.get("model"):
+        return f"{clean(job['agent'])} ({clean(job['model'])})"
+    return clean(job["agent"])
+
+
 def _fact_lines(job: dict, now: float) -> list[Text]:
     """Say who runs the job, when, and where its work is."""
-    summary = [clean(job["agent"]), clean(job["profile"])]
+    summary = [agent_name(job), clean(job["profile"])]
     if job["origin"] == "icloud":
         summary.append("from phone")
     summary.append("submitted " + age(job["created_at"], now))
@@ -201,11 +215,15 @@ def _fact_lines(job: dict, now: float) -> list[Text]:
     return result
 
 
-def _next_steps(job: dict) -> list[tuple[str, str]]:
+def _next_steps(job: dict, now: float) -> list[tuple[str, str]]:
     """Say what can be done with the job now, each with its command, which may be empty."""
     job_id = clean(job["id"])
     state = job["state"]
     steps = []
+    if job.get("waits_until"):
+        steps.append(("Start it now instead:", f"retep resume {job_id}"))
+        steps.append(("Stop it for good, so that it cannot be resumed:", f"retep stop {job_id}"))
+        return steps
     if state in ("queued", "running"):
         steps.append(("Watch it:", f"retep logs {job_id} --follow"))
         steps.append(("Stop it:", f"retep stop {job_id}"))
@@ -215,6 +233,17 @@ def _next_steps(job: dict) -> list[tuple[str, str]]:
         start = shlex.quote(clean(job["base_commit"])[:COMMIT_LENGTH])
         command = f"git diff {start} {shlex.quote(clean(job['branch']))}"
         steps.append(("Or compare it yourself, in the project folder:", command))
+    used_up = job.get("used_up")
+    if used_up:
+        label = "Have it go on by itself after the reset:"
+        if used_up["resets_at"] is not None:
+            label = f"Have it go on by itself after the reset, {when(used_up['resets_at'], now)}:"
+        steps.append((label, f"retep resume {job_id} --after-reset"))
+        other = OTHER_AGENT.get(used_up["agent"])
+        # Claude Code takes no jobs without a repository.
+        if other is not None and job["base_commit"] is not None:
+            steps.append((f"Or hand it to {other} now:", f"retep resume {job_id} --agent {other}"))
+        return steps
     report = job["report"]
     if state == "needs_approval":
         if report is not None and report["requested_profile"]:
@@ -228,8 +257,9 @@ def _next_steps(job: dict) -> list[tuple[str, str]]:
     elif state in ("failed", "succeeded"):
         if state == "failed":
             steps.append(("See all output, with setup:", f"retep logs {job_id} --raw"))
-            steps.append(("Try again, with a message if you like:", f"retep resume {job_id}"))
-        else:
+            if not is_cleared(job):
+                steps.append(("Try again, with a message if you like:", f"retep resume {job_id}"))
+        elif not is_cleared(job):
             steps.append(("Ask for more:", f'retep resume {job_id} "<message>"'))
     return steps
 

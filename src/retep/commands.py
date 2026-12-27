@@ -34,12 +34,14 @@ from retep import (
     notecommands,
     paths,
     phonecommands,
+    projectpage,
     render,
     review,
     sessionscommand,
     skydive,
     todocommands,
     usage,
+    yesterday,
 )
 
 # Adding or relinking a project waits for a refresh, like status --refresh.
@@ -49,7 +51,7 @@ NARROW = 70  # columns
 FRESH_TIMEOUT = 45  # then what is known shows, with its age
 OTHER_CODE = "it runs another version of Retep; run: retep daemon restart"
 STATUS_USAGE = (
-    "status [--refresh] [--explain] | status projects [all]"
+    "status [--refresh] [--explain] | status yesterday | status projects [all]"
     " | status project <name> on|off|auto [--json]"
 )
 MARKS = {"on": True, "off": False, "auto": None}
@@ -129,6 +131,8 @@ def run_status(args: list[str], as_json: bool) -> int:
     """Show the current state of projects, or choose which of them count as active."""
     if args and args[0] in ("projects", "project"):
         return _status_projects(args[1:], as_json)
+    if args == ["yesterday"]:
+        return yesterday.run_yesterday(as_json)
     for arg in args:
         if arg not in ("--refresh", "--explain"):
             raise UsageError(STATUS_USAGE)
@@ -180,6 +184,12 @@ def _run_today(args: list[str], as_json: bool) -> int:
     from retep import today  # It imports this module.
 
     return today.run_today(args, as_json)
+
+
+def _run_week(args: list[str], as_json: bool) -> int:
+    from retep import week  # It imports this module.
+
+    return week.run_week(args, as_json)
 
 
 def _run_do(args: list[str], as_json: bool) -> int:
@@ -247,12 +257,12 @@ def run_init(args: list[str], as_json: bool) -> int:
     # With --json, stdout carries only the JSON answer.
     out = sys.stderr if as_json else sys.stdout
     target = config.file()
-    print("Retep will look for projects in:", file=out)
-    found = False
+    if current.roots:
+        print("Retep will look for projects in:", file=out)
+    else:
+        print("Retep has no folder to look in yet. You choose it in the next step.", file=out)
     for root in current.roots:
-        there = root.is_dir()
-        found = found or there
-        print(f"  {one_line(str(root))}{'' if there else '  (it is not there)'}", file=out)
+        print(f"  {one_line(str(root))}{'' if root.is_dir() else '  (it is not there)'}", file=out)
     if exclude:
         print("and will skip:", file=out)
     for folder in exclude:
@@ -260,13 +270,13 @@ def run_init(args: list[str], as_json: bool) -> int:
     written = False
     if existing:
         print("These are already set. To change them: retep folders", file=out)
-    elif _confirm(f"Write these to {target}?", out):
+    elif _confirm(f"Write these settings to {target}?", out):
         config.save(current)
         written = True
-        if found:
+        if current.roots:
             print("Saved. Next: retep status", file=out)
         else:
-            print("Saved. None of them is there, so choose your own: retep folders add <path>", file=out)
+            print("Saved. Now choose a folder: retep folders add <path>", file=out)
     else:
         print("Nothing was written.", file=out)
     if as_json:
@@ -275,7 +285,7 @@ def run_init(args: list[str], as_json: bool) -> int:
 
 
 def run_projects(args: list[str], as_json: bool) -> int:
-    """List projects, add or reconnect one, or say whether agents may run in one."""
+    """List projects, show, add or reconnect one, or say whether agents may run in one."""
     if args and args[0] == "allow":
         return jobcommands.run_allow(args[1:], as_json)
     if args and args[0] == "disallow":
@@ -289,9 +299,12 @@ def run_projects(args: list[str], as_json: bool) -> int:
     elif args[0] == "relink" and len(args) == 3:
         body = {"name": args[1], "path": _absolute(args[2])}
         answer = client.Client().post("/projects/relink", body, timeout=REFRESH_TIMEOUT)
+    elif args[0] not in ("add", "relink") and not args[0].startswith("-"):
+        # A name with spaces may come unquoted.
+        return projectpage.run_page(" ".join(args), as_json)
     else:
         raise UsageError(
-            "projects [add <path> | relink <name> <path> | allow <name> [--setup CMD | --no-setup]"
+            "projects [<name> | add <path> | relink <name> <path> | allow <name> [--setup CMD | --no-setup]"
             " | disallow <name>] [--json]"
         )
     if as_json:
@@ -316,6 +329,8 @@ def run_projects(args: list[str], as_json: bool) -> int:
             cells.extend([Text(one_line(project["kind"])), Text(str(project["checkouts"]))])
         table.add_row(*cells, Text(one_line(path), overflow="fold"))
     console.print(table)
+    if answer["projects"]:
+        console.print(Text("\nAll about one: retep projects <name>", style="dim"))
     return 0
 
 
@@ -633,13 +648,13 @@ COMMANDS: dict[str, Command] = {
     "init": Command("init", "Approve the folders Retep may look in.", run_init, needs_daemon=False),
     "status": Command(
         "status",
-        "Show the current state of projects. Options: --refresh, --explain."
+        "Show the current state of projects. What happened lately: status yesterday. Options: --refresh, --explain."
         " Which are active: status projects, status project <name> on|off|auto.",
         run_status,
     ),
     "projects": Command(
         "projects",
-        "List projects. Also: add <path>, relink <name> <path>, allow <name>, disallow <name>.",
+        "List projects, or show one on a page: projects <name>. Also: add <path>, relink <name> <path>, allow <name>, disallow <name>.",
         run_projects,
     ),
     "banner": Command(
@@ -662,6 +677,11 @@ COMMANDS: dict[str, Command] = {
         "today",
         "Show your day on one screen, and what to do first.",
         _run_today,
+    ),
+    "week": Command(
+        "week",
+        "Show the next seven days, day by day: events, what is due, and free time.",
+        _run_week,
     ),
     "ask": Command(
         "ask",
@@ -729,7 +749,7 @@ COMMANDS: dict[str, Command] = {
     ),
     "github": Command(
         "github",
-        "Show open pull requests and what was last worked on. One project: github <project>.",
+        "Show reviews and issues that wait for you, open pull requests and what was last worked on. One project: github <project>.",
         github.run_github,
     ),
     "usage": Command(
@@ -751,10 +771,14 @@ COMMANDS: dict[str, Command] = {
     ),
     "run": Command(
         "run",
-        "Start a job: run <project> <task>. Options: --profile, --from, --agent, --follow, --async.",
+        "Start a job: run <project> <task>. Options: --profile, --from, --agent, --model, --follow, --async.",
         jobcommands.run_run,
     ),
-    "jobs": Command("jobs", "List jobs, or show one: jobs <id>.", jobcommands.run_jobs),
+    "jobs": Command(
+        "jobs",
+        "List jobs, those of one project, or show one: jobs [<project> or <id>]. Free disk space: jobs copies.",
+        jobcommands.run_jobs,
+    ),
     "review": Command(
         "review",
         "Look at a job's work, test it, then open a pull request, ask for more or drop it: review <id>.",
@@ -773,7 +797,7 @@ COMMANDS: dict[str, Command] = {
     "stop": Command("stop", "Stop a job: stop <id>.", jobcommands.run_stop),
     "resume": Command(
         "resume",
-        "Give a job another attempt: resume <id> [message]. Option: --agent.",
+        "Give a job another attempt: resume <id> [message]. Options: --agent, --after-reset.",
         jobcommands.run_resume,
     ),
     "approve": Command(

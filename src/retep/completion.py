@@ -28,7 +28,7 @@ SUBCOMMANDS = {
     "projects": ["add", "relink", "allow", "disallow"],
     "banner": ["off"],
     "calendar": ["day", "week", "all"],
-    "status": ["projects", "project"],
+    "status": ["yesterday", "projects", "project"],
     "agents": ["stop"],
     "daemon": ["start", "stop", "restart", "run", "install", "uninstall"],
     "inbox": ["on", "off"],
@@ -37,6 +37,7 @@ SUBCOMMANDS = {
     "context": ["setup"],
     "sessions": ["find"],
     "do": ["1", "2", "3"],
+    "jobs": ["copies"],
     "todo": ["all", "add", "complete", "assign", "delete", "move", "run", "done", "week", "read", "reopen", "auto", "block", "unblock"],
     "harvest": ["mail", "note"],
     "skydive": ["next"],
@@ -63,6 +64,7 @@ OPTIONS = {
         "--profile": ["read", "edit", "edit+network"],
         "--agent": ["codex", "claude"],
         "--from": None,
+        "--model": None,
         "--follow": [],
         "--async": [],
     },
@@ -78,7 +80,7 @@ OPTIONS = {
     "mail": {"--all": [], "--refresh": []},
     "sessions": {"--days": ["90", "365"]},
     "logs": {"--follow": [], "--raw": []},
-    "resume": {"--agent": ["codex", "claude"]},
+    "resume": {"--agent": ["codex", "claude"], "--after-reset": []},
     "projects": {"--setup": None, "--no-setup": []},
 }
 NAMED_PROJECT = ("relink", "allow", "disallow")
@@ -115,10 +117,10 @@ class RetepCompleter(Completer):
             yield from _matching(typed, values)
         elif not before:
             yield from _matching(typed, SUBCOMMANDS.get(command, []))
-            if command in ("run", "github", "handoff", "remember", "context", "sessions"):
+            if command in ("run", "github", "handoff", "remember", "context", "sessions", "jobs", "projects"):
                 yield from self._projects(typed)
             if command in jobcommands.STATES_FOR:
-                yield from self._jobs(typed, jobcommands.STATES_FOR[command])
+                yield from self._jobs(typed, command)
         elif (command, *before) in THEN:
             yield from _matching(typed, THEN[(command, *before)])
         elif command == "projects" and len(before) == 1 and before[0] in NAMED_PROJECT:
@@ -136,9 +138,9 @@ class RetepCompleter(Completer):
             if clean(name) == name and name.casefold().startswith(wanted):
                 yield Completion(shlex.quote(name), -len(typed), display=name)
 
-    def _jobs(self, typed: str, states: list[str] | None) -> Iterable[Completion]:
+    def _jobs(self, typed: str, command: str) -> Iterable[Completion]:
         for job in self.state.jobs():
-            if states is not None and job["state"] not in states:
+            if not jobcommands.fits(command, job):
                 continue
             job_id = clean(job["id"])
             if job_id.startswith(typed):

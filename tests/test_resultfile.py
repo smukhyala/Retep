@@ -20,7 +20,7 @@ def test_result_tells_the_story_of_a_job():
         note="Two changes were left out.",
     )
     text = resultfile.render(job)
-    assert "# Job 7f3a01: succeeded" in text
+    assert "# Job 7f3a01: done" in text
     assert "- Project: app" in text
     assert time.strftime("%Y-%m-%d %H:%M", time.localtime(job.created_at)) in text
     assert time.strftime("%Y-%m-%d %H:%M", time.localtime(job.finished_at)) in text

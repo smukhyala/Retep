@@ -32,7 +32,7 @@ There is no service to start. The first command that needs the daemon starts it 
 
 ## The interface
 
-`retep` alone opens the interface: an overview, then a prompt that stays open.
+`retep` alone opens the interface: up to three things to do first and the rest of your to-do list, then a prompt that stays open. It shows what Retep has stored, so it opens at once, also when the background service is busy or not running. The top line says how old that is.
 
 - Type `/` to see the commands. Tab completes projects, jobs and options. The slash may be left out.
 - A task needs no quotation marks: `/run engine Fix the parser, it's slow --profile read`. Options count only before and after it. If the task itself ends in one, put it in quotation marks.
@@ -49,22 +49,23 @@ Every command works in the shell, as `retep status`, and in the interface, as `/
 |---|---|
 | `guide`, `guide <topic>`, `guide all` | Show how to begin, or explain one part or everything with examples |
 | `help`, `help <command>` | List all commands, or explain one with its examples |
-| `init` | Approve the folders to look in |
+| `init` | Approve the folders to look in. It suggests only usual ones that are there |
 | `connect canvas`, `connect canvas off` | Connect Canvas for reading, after asking for a token, or disconnect it. `connect canvas <site>` is for a Canvas other than bCourses |
 | `assignments` | List what is not handed in on Canvas. Canvas is slow, so an answer under two minutes old is shown again. `--refresh` asks in any case |
 | `connect google` | Connect Gmail and Google Calendar for reading, with a Google client of your own. It explains the steps. `connect google add` adds another account, such as a school one, which needs a client of its own. `connect google <address>` signs in again. With `--mail-only`, Retep asks for no access to that account's calendar |
 | `connect google off [<address>]` | Take the access back and remove the sign-in |
 | `today` | The day on one screen, with to-dos and Canvas work as one list, and up to three things to do first, chosen by rules without a model |
+| `week` | The next seven days, day by day: events, what is due, and free time between 09:00 and 21:00. It says so when a calendar is missing or was not read lately |
 | `ask <question>` | Codex answers from facts about projects and jobs, and says which. Only with `--personal` do to-dos, calendar, assignments, mail subjects, course file names and note titles go along, for that one question |
 | `connect school <folder>`, `connect school off` | Choose a folder with a folder per term in it, such as `Fall2026`. Nothing else in it is looked at |
 | `work <what you need to do>` | Sort what you say into your to-do list, with dates and categories |
 | `todo`, `todo all` | What is due and new, or everything by category. `todo <number>` shows one, and `todo week` looks back on the week, with projects and jobs. Also `add`, `complete`, `assign date`, `move`, `delete`, `run` and `auto` |
 | `harvest`, `harvest mail <id>` | Find to-dos in notes you copied, or in one mail |
-| `do <number>` | Act on one of the things `today` put first. It opens it, or suggests a job and asks before starting it |
+| `do <number>` | Act on one of the things that `today` or the opening screen put first, whichever you saw last. It opens it, or suggests a job and asks before starting it |
 | `school` | List courses by term, and the documents changed last. Only names and dates are read |
 | `connect granola`, `connect granola off` | Connect Granola for reading, with a personal API key, which needs its Business plan |
 | `notes`, `notes <id>` | List the meeting notes of the last 30 days, or open one. Its text is not stored |
-| `github`, `github <project>` | Open pull requests, checks and what was last worked on, read through `gh` |
+| `github`, `github <project>` | Pull requests that wait for your review and issues assigned to you, in any repository. Then each project's open pull requests, checks and what was last worked on. Read through `gh` |
 | `usage` | What is left of the Codex and Claude plans, on which accounts, when each resets, and which to use first |
 | `skydive`, `skydive <task>` | Open the Skydive app, with the task on the clipboard to paste |
 | `agents` | Every agent at work on this Mac: Retep's jobs, and Claude and Codex sessions |
@@ -77,15 +78,17 @@ Every command works in the shell, as `retep status`, and in the interface, as `/
 | `status` | Show jobs that need you or wait for a review, running jobs and agents, what is due, active projects, quiet projects and problems |
 | `status --refresh` | Look again now. Without it, that happens when the facts are over a minute old |
 | `status --explain` | Add a summary written by Codex, with the facts it rests on |
+| `status yesterday` | What happened since the start of yesterday, by project: commits, merged work, jobs that ended and to-dos you finished |
 | `status projects` | List which projects are active and which are not |
 | `status project <name> on`, `off`, `auto` | Keep a project active, keep it off the active list, or let its activity decide |
-| `projects` | List projects |
+| `projects`, `projects <name>` | List projects, or show one on a page: unfinished work, last commits, pull requests made of its jobs, to-dos, notes, jobs, your last agent session and what to type next |
 | `projects add <path>` | Add a folder as a project |
 | `projects relink <name> <path>` | Reconnect a project that moved |
 | `projects allow <name>` | Let agents run in a project, after showing its folder and setup command. `--setup CMD` or `--no-setup` replaces the proposed command |
 | `projects disallow <name>` | Refuse new jobs there |
-| `run <project> <task>` | Start a job. Options: `--profile read`, `edit` (the default) or `edit+network`, `--from REF`, `--agent codex` (the default) or `claude`, `--follow`. With `--follow` it exits with 1 unless the job succeeds |
-| `jobs`, `jobs <id>` | List jobs, newest first, or show one with its report, branch, changed files and next step |
+| `run <project> <task>` | Start a job. Options: `--profile read`, `edit` (the default) or `edit+network`, `--from REF`, `--agent codex` (the default) or `claude`, `--model NAME` in that agent's own words, `--follow`. With `--follow` it exits with 1 unless the job succeeds |
+| `jobs`, `jobs <project>`, `jobs <id>` | List jobs, newest first, also those of one project alone, or show one with its report, branch, changed files and next step |
+| `jobs copies` | Show the copies that finished jobs left, with their sizes, and clear those whose work is merged, after asking. One with uncommitted or unmerged work stays. `--json` only lists |
 | `review`, `review <id>` | List the jobs whose changes wait for you, or show what one changed, then run the tests, open a pull request, ask for a fix or discard the work. Each asks first. `--diff` prints the changes at once |
 | `handoff <project or id>` | Go on with a Claude session in Codex, or the other way, in the same folder. `--show` prints what the other agent would be told, `--to` chooses it |
 | `remember <project> <note>`, `remember` | Keep a note that every new agent job there gets, or list the notes. `--everywhere` is for all projects |
@@ -96,7 +99,7 @@ Every command works in the shell, as `retep status`, and in the interface, as `/
 | `sessions find <words>` | Search them, on this Mac only. `--days N` looks further back |
 | `logs <id>` | Show a job's events. `--follow` keeps watching, and Ctrl-C ends only the watching. `--raw` shows all output of the setup command and the agent |
 | `stop <id>` | Stop a job, or drop an interrupted one. Its work is kept |
-| `resume <id> [message]` | Give a job another attempt. `--agent A` hands it to another agent |
+| `resume <id> [message]` | Give a job another attempt. `--agent A` hands it to another agent. `--after-reset` is for a job whose plan was used up: it goes on by itself once the plan has reset |
 | `approve <id>` | Show what a job asks for, then approve or refuse it. Needs a terminal |
 | `inbox` | Say whether jobs are taken from iCloud Drive, from which folder, and any problem |
 | `inbox on [folder]`, `inbox off` | Turn that on, after asking, or off. Files stay |
@@ -128,6 +131,7 @@ retep logs <id> --follow
 - Two jobs run at once and the rest wait. Change `max_jobs` in `config.toml` for more.
 - A job keeps running when you close the terminal or restart the daemon. Retep never starts the same attempt twice.
 - When an attempt ends or is stopped, Retep ends everything the agent started in its sandbox. A setup command has no sandbox: a program it leaves behind can go unnoticed if it detaches itself and hides or clears its environment, as macOS's own programs do. Do not start services in a setup command.
+- If the plan of its agent is used up, a job stops and says so, with the time of the reset if it is known. It goes on by itself only if you ask for that: `retep resume <id> --after-reset`. Until then it waits in the queue, also over a restart, and `resume` alone starts it at once. `stop` ends the job for good.
 - An agent cannot ask while it works. A job that needs more stops and appears under NEEDS YOU; `approve` grants the request for one attempt.
 - The setup command runs before a job's agent first starts, with network access and outside the agent's sandbox. If it fails or is interrupted, `resume` runs it again; once an agent has worked in the folder, it never runs.
 - Setup runs the code of the commit a job starts from. If that is the work of an earlier job which is on no branch of your own, `run` warns you, and a job from the phone is refused. Review such work first.
