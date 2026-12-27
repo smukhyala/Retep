@@ -99,7 +99,7 @@ def _is_decided(item: dict, kept: dict[int, float]) -> bool:
 
     The mark "new" does not tell: it goes when the list is shown, and looking decides nothing.
     """
-    has_own_day = item["due"] != item["found_due"]
+    has_own_day = item["due"] != item["found_due"]  # Older versions noted no choice of a day.
     return item["id"] in kept or item["moved_by"] == "you" or has_own_day
 
 

@@ -226,6 +226,8 @@ def add_todo_routes(app: FastAPI, harvester: Harvester, config: Config) -> None:
                     raise ValueError("A to-do needs a name.")
             if body.due is not None or body.no_due:
                 values["due"] = None if body.no_due else body.due
+                # Also when that is the day it had already, which nothing else would tell.
+                values["decided_at"] = time.time()
             if body.job_id is not None:
                 values["job_id"] = body.job_id
             return {"item": todos.change(todo_id, **values)}
