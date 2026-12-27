@@ -34,7 +34,7 @@ def run_copies(args: list[str], as_json: bool) -> int:
     if not ready:
         print("None can go yet. To drop work you do not want: retep review <id>")
         return 0
-    print("Clearing also removes what git ignores in them, such as node_modules or a .env file.")
+    print("What git ignores in these is also in your own folder, or was compiled by Python from what is merged.")
     print("The jobs stay in the list, with their branches, but cannot be resumed.")
     question = f"Clear {_count(ready)}, about {size_text(_total(ready))}?"
     if not jobcommands._commands()._ask_yes(question, sys.stdout):

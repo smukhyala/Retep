@@ -2,6 +2,7 @@
 
 import json
 import os
+import py_compile
 import subprocess
 import sys
 import time
@@ -66,9 +67,12 @@ def test_a_merged_copy_is_cleared_and_its_branch_and_record_stay(world, web, tak
     job = finished(world)
     assert why(web, job) == copies.NOT_MERGED
     take_over(world, job)
-    # What git ignores can be made again, and is most of the size.
-    (paths.true_path(world.repo) / ".git" / "info" / "exclude").write_text("built\n")
-    (job.worktree / "built").write_text("x\n")
+    # What the project has too can go.
+    (paths.true_path(world.repo) / ".git" / "info" / "exclude").write_text("node_modules\n")
+    (job.worktree / "node_modules").mkdir()
+    (job.worktree / "node_modules" / "built").write_text("x\n")
+    (world.repo / "node_modules").mkdir()
+    (world.repo / "node_modules" / "built").write_text("x\n")
     copy = web.get("/copies").json()["copies"][0]
     assert copy["kept"] is None and copy["size"] > 0 and copy["project_name"] == "app"
     diff = (paths.job_folder(job.id) / "diff.patch").read_text()
@@ -170,6 +174,214 @@ def test_a_copy_in_use_is_kept(world, web):
     finally:
         process.communicate(b"\n")
     assert why(web, job) is None
+
+
+def test_a_program_that_works_elsewhere_but_uses_the_copy_keeps_it(world, web):
+    job = finished(world)
+    merge(world, job)
+    said = "import sys; print(flush=True); input()"
+    opened = "import sys; kept = open(sys.stdin.readline().strip()); print(flush=True); input()"
+    file = job.worktree / "fake.txt"
+    # One was given the folder, as an editor is. The other has a file of it open.
+    for words, first in (([said, f"--folder={job.worktree}"], ""), ([opened], f"{file}\n")):
+        process = subprocess.Popen(
+            [sys.executable, "-c", *words], cwd="/", stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True
+        )
+        process.stdin.write(first)
+        process.stdin.flush()
+        process.stdout.readline()
+        try:
+            assert why(web, job) == copies.IN_USE
+            assert web.post(f"/jobs/{job.id}/clear").status_code == 400
+        finally:
+            process.communicate("\n")
+        assert file.exists()
+    assert why(web, job) is None
+
+
+def test_ignored_files_that_are_only_in_the_copy_keep_it_and_are_named(world, web):
+    job = finished(world)
+    merge(world, job)
+    (paths.true_path(world.repo) / ".git" / "info" / "exclude").write_text(".env\nresults/\n__pycache__/\n*.log\n")
+    (job.worktree / ".env").write_text("MADE_UP=1\n")
+    (world.repo / ".env").write_text("MADE_UP=1\n")
+    (job.worktree / "results").mkdir()
+    assert why(web, job) is None, "the project has the same .env, and the folder is empty"
+    (job.worktree / ".env").write_text("MADE_UP=2\n")
+    assert why(web, job) == copies.IGNORED + ".env"
+    (job.worktree / "results" / "run.csv").write_text("a,b\n")
+    for number in range(3):
+        (job.worktree / f"{number}.log").write_text("x")
+    reason = why(web, job)
+    assert reason.startswith(copies.IGNORED) and reason.endswith(" and more") and "MADE_UP" not in reason
+    answer = web.post(f"/jobs/{job.id}/clear")
+    assert answer.status_code == 400 and (job.worktree / "results" / "run.csv").exists()
+
+
+@pytest.mark.parametrize("folder", ["node_modules/pkg", ".venv/lib", "__pycache__", ".cache", ".next/cache", "a.egg-info"])
+def test_no_name_makes_a_file_replaceable(world, web, folder):
+    job = finished(world)
+    merge(world, job)
+    (paths.true_path(world.repo) / ".git" / "info" / "exclude").write_text(folder.split("/")[0] + "\n")
+    only = job.worktree / folder / "notes.pyc"
+    only.parent.mkdir(parents=True)
+    only.write_text("only here\n")
+    assert why(web, job) == f"{copies.IGNORED}{folder}/notes.pyc"
+    assert web.post(f"/jobs/{job.id}/clear").status_code == 400
+    assert only.read_text() == "only here\n"
+    same = world.repo / folder / "notes.pyc"
+    same.parent.mkdir(parents=True)
+    same.write_text("Only here\n")
+    assert why(web, job) is not None, "the same name and size is not the same file"
+    same.unlink()
+    same.symlink_to(only)
+    assert why(web, job) is not None, "a link into the copy keeps nothing"
+    same.unlink()
+    same.write_text("only here\n")
+    assert web.post(f"/jobs/{job.id}/clear").status_code == 200
+    assert same.read_text() == "only here\n"
+
+
+def ignored(world, job, name: str) -> tuple[Path, Path]:
+    """Have git ignore a folder, and return a place in it in the copy and in the project."""
+    (paths.true_path(world.repo) / ".git" / "info" / "exclude").write_text("kept\n")
+    found = []
+    for folder in (job.worktree, world.repo):
+        (folder / "kept").mkdir()
+        found.append(folder / "kept" / name)
+    return found[0], found[1]
+
+
+def test_a_link_that_leads_elsewhere_from_the_copy_keeps_it(world, web, tmp_path):
+    job = finished(world)
+    merge(world, job)
+    here, there = ignored(world, job, "link")
+    reason = copies.IGNORED + "kept/link"
+    # The same words, but beside the copy and beside the project are two different files.
+    (job.worktree.parent / "beside").write_text("of the copy\n")
+    (world.repo.parent / "beside").write_text("of the project\n")
+    for link in (here, there):
+        link.symlink_to("../../beside")
+    assert here.read_text() != there.read_text() and why(web, job) == reason
+    # Leading nowhere, nothing can be compared.
+    for link in (here, there):
+        link.unlink()
+        link.symlink_to("nowhere")
+    assert why(web, job) == reason
+    # By its full path, into the copy that would be gone.
+    for link in (here, there):
+        link.unlink()
+        link.symlink_to(job.worktree / "fake.txt")
+    assert why(web, job) == reason
+    # To one and the same file outside both.
+    (tmp_path / "shared").write_text("x")
+    for link in (here, there):
+        link.unlink()
+        link.symlink_to(tmp_path / "shared")
+    assert why(web, job) is None
+
+
+def test_a_link_within_the_copy_needs_the_same_file_in_the_project(world, web):
+    job = finished(world)
+    merge(world, job)
+    here, there = ignored(world, job, "link")
+    for link in (here, there):
+        link.symlink_to("../fake.txt")
+    assert why(web, job) is None
+    (world.repo / "fake.txt").write_text("changed since\n")
+    assert why(web, job) == copies.IGNORED + "kept/link"
+
+
+def test_a_file_that_is_a_link_in_the_project_is_not_the_same(world, web, tmp_path):
+    job = finished(world)
+    merge(world, job)
+    here, there = ignored(world, job, "data.csv")
+    reason = copies.IGNORED + "kept/data.csv"
+    here.write_text("a,b\n")
+    (tmp_path / "data.csv").write_text("a,b\n")
+    there.symlink_to(tmp_path / "data.csv")
+    assert there.read_text() == here.read_text() and why(web, job) == reason
+    # Nor if the folder is a link.
+    there.unlink()
+    there.parent.rmdir()
+    there.parent.symlink_to(tmp_path)
+    assert there.is_file() and not there.is_symlink() and why(web, job) == reason
+    # The other way around too.
+    there.parent.unlink()
+    there.parent.mkdir()
+    there.write_text("a,b\n")
+    here.unlink()
+    here.symlink_to(tmp_path / "data.csv")
+    assert why(web, job) == reason
+
+
+def test_other_permissions_or_another_kind_of_file_keep_the_copy(world, web):
+    job = finished(world)
+    merge(world, job)
+    here, there = ignored(world, job, "tool")
+    reason = copies.IGNORED + "kept/tool"
+    for file in (here, there):
+        file.write_text("#!/bin/sh\n")
+        file.chmod(0o644)
+    assert why(web, job) is None
+    here.chmod(0o755)
+    assert why(web, job) == reason
+    there.chmod(0o755)
+    assert why(web, job) is None
+    there.unlink()
+    there.mkdir()
+    assert why(web, job) == reason
+    here.unlink()
+    os.mkfifo(here)
+    there.rmdir()
+    os.mkfifo(there)
+    assert why(web, job) == reason
+
+
+def test_a_change_that_keeps_size_and_time_is_seen(world, web):
+    job = finished(world)
+    merge(world, job)
+    here, there = ignored(world, job, "data")
+    for file in (here, there):
+        file.write_text("one\n")
+        os.utime(file, (1000, 1000))
+    assert why(web, job) is None
+    here.write_text("two\n")
+    os.utime(here, (1000, 1000))
+    assert why(web, job) == copies.IGNORED + "kept/data"
+
+
+def test_only_what_python_compiled_from_a_source_that_is_there_can_be_made_again(world, web):
+    job = finished(world)
+    (job.worktree / "part.py").write_text("x = 1\n")
+    git(job.worktree, "add", "part.py")
+    git(job.worktree, "commit", "--quiet", "-m", "Add a part")
+    merge(world, job)
+    (paths.true_path(world.repo) / ".git" / "info" / "exclude").write_text("__pycache__\n")
+    compiled = Path(py_compile.compile(str(job.worktree / "part.py")))
+    assert compiled.is_relative_to(job.worktree) and why(web, job) is None
+    lonely = compiled.with_name("gone.cpython-313.pyc")
+    lonely.write_bytes(compiled.read_bytes())
+    assert why(web, job) == f"{copies.IGNORED}__pycache__/{lonely.name}", "its source is gone"
+    lonely.unlink()
+    compiled.write_bytes(b"not compiled")
+    assert why(web, job) is not None
+
+
+def test_what_cannot_be_read_keeps_the_copy(world, web):
+    job = finished(world)
+    merge(world, job)
+    (paths.true_path(world.repo) / ".git" / "info" / "exclude").write_text("closed\n")
+    closed = job.worktree / "closed"
+    closed.mkdir()
+    (closed / "a").write_text("x")
+    closed.chmod(0)
+    try:
+        assert why(web, job) is not None
+        assert web.post(f"/jobs/{job.id}/clear").status_code == 400
+    finally:
+        closed.chmod(0o700)
+    assert (closed / "a").exists()
 
 
 def test_a_link_or_a_locked_copy_is_not_removed(world, web, tmp_path):
