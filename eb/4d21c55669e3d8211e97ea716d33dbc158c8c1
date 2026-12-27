@@ -1,0 +1,39 @@
+docs/decisions.md
+  s_cc40409b0fa6e7::t_d9e0dabbbcb3ba 283-284,289-292
+src/retep/collectors/processes.py
+  s_cc40409b0fa6e7::t_2afa0369c77e5b 57,116,168
+src/retep/gitio.py
+  s_cc40409b0fa6e7::t_0f990213d73fa9 19,98-99,104-109,113,121,123-124,130-151,156-184
+src/retep/harvester.py
+  s_cc40409b0fa6e7::t_167d7c58efb496 348,350,371
+src/retep/todocommands.py
+  s_cc40409b0fa6e7::t_dc20f528fddd21 159-162,358-363,375-376
+src/retep/todoroutes.py
+  s_cc40409b0fa6e7::t_0ad3b159ca0d08 117-164,204,209,211-212,215-217,219-236,266-278
+src/retep/todostore.py
+  s_cc40409b0fa6e7::t_22a9ebb7c27a70 163-165,223
+tests/test_gitio_processes.py
+  s_cc40409b0fa6e7::t_21687e40dbd024 1-147
+tests/test_isolation.py
+  s_cc40409b0fa6e7::t_722fd100a2ee61 1014
+tests/test_triage.py
+  s_cc40409b0fa6e7::t_82a32bcf046778 201-203
+tests/test_typed.py
+  s_cc40409b0fa6e7::t_653d9431108f63 101,113,132,495-710
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "eb4d21c55669e3d8211e97ea716d33dbc158c8c1",
+  "prompts": {},
+  "sessions": {
+    "s_cc40409b0fa6e7": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "672c1a94-5895-4cfc-9d61-40e03d0aa4b5",
+        "model": "unknown"
+      },
+      "human_author": "smukhyala <smukhyala@gmail.com>"
+    }
+  }
+}
