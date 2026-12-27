@@ -1,0 +1,21 @@
+src/retep/schema.py
+  s_cc40409b0fa6e7::t_a687072f4c775f 3-6,8-9,11,257,268-269,276-352
+tests/test_upgrade.py
+  s_cc40409b0fa6e7::t_0fc798ede31ea1 1-301
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "3a7db88e5513e1c8119475b469c32d25b1e46cb4",
+  "prompts": {},
+  "sessions": {
+    "s_cc40409b0fa6e7": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "672c1a94-5895-4cfc-9d61-40e03d0aa4b5",
+        "model": "unknown"
+      },
+      "human_author": "smukhyala <smukhyala@gmail.com>"
+    }
+  }
+}
