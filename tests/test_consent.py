@@ -199,6 +199,116 @@ def test_notes_of_the_old_key_do_not_follow_a_key_change(agreed, monkeypatch, ye
     assert not agreed.todos.looked_through(f"granola:{harvester.MAX_TEXTS}")
 
 
+class Pause:
+    """Holds a step up until it is told to go on, and can let it fail then."""
+
+    def __init__(self, monkeypatch, where, name, error=None):
+        self.reached, self.go_on = threading.Event(), threading.Event()
+        real = getattr(where, name)
+
+        def step(*args):
+            self.reached.set()
+            assert self.go_on.wait(20)
+            if error is not None:
+                raise error
+            return real(*args)
+
+        monkeypatch.setattr(where, name, step)
+
+
+def in_background(work):
+    answers = []
+    thread = threading.Thread(target=lambda: answers.append(work()), daemon=True)
+    thread.start()
+    return thread, answers
+
+
+@pytest.mark.parametrize("before", [True, False])
+@pytest.mark.parametrize("fails", [False, True])
+def test_a_yes_while_the_key_is_saved_is_refused(desk, any_key, monkeypatch, before, fails):
+    """It could be meant for the old key, or stay for the new one."""
+    desk.web.post("/granola", json={"key": KEY})
+    if before:
+        allow(desk, "granola")
+    keys = []
+
+    def read(now):
+        keys.append(keychain.load(SECRET))
+        return texts("granola", 2), []
+
+    monkeypatch.setattr(desk.finder, "_new_notes", read)
+    with monkeypatch.context() as patch:
+        pause = Pause(patch, keychain, "save", keychain.KeychainError("It is locked.") if fails else None)
+        thread, answers = in_background(lambda: desk.web.post("/granola", json={"key": OTHER}))
+        assert pause.reached.wait(20)
+        asked = allow(desk, "granola")
+        assert asked.status_code == 400 and "Try again in a moment" in asked.json()["detail"]
+        # Not even by hand, with another setting changed at that moment.
+        by_hand = settings.load()
+        by_hand.todo_granola = True
+        settings.save(by_hand)
+        assert allow(desk, "jobs", False).status_code == 200
+        assert not desk.config.todo_granola and not settings.load().todo_granola
+        desk.finder.read_new(time.time())
+        assert keys == [] and desk.thinker.prompts == []
+        pause.go_on.set()
+        assert ended(thread)
+    assert answers[0].status_code == (400 if fails else 200)
+    assert keychain.load(SECRET) == (KEY if fails else OTHER)
+    assert not desk.config.todo_granola and not settings.load().todo_granola
+    desk.finder.read_new(time.time())
+    assert desk.thinker.prompts == []
+    # Now it is clear which key a yes is for.
+    assert allow(desk, "granola").status_code == 200
+    desk.finder.read_new(time.time())
+    assert keys == [KEY if fails else OTHER] and len(desk.thinker.prompts) == 1
+
+
+def test_notes_being_read_with_the_old_key_are_dropped_under_a_new_yes(agreed, monkeypatch):
+    first = [True]
+
+    def read(now):
+        if not first:
+            return [], []
+        first.clear()
+        found = texts("granola", 2)
+        # The key changes, and the person says yes to the new one, before the reading ends.
+        assert agreed.web.post("/granola", json={"key": OTHER}).status_code == 200
+        assert allow(agreed, "granola").status_code == 200
+        return found, []
+
+    monkeypatch.setattr(agreed.finder, "_new_notes", read)
+    agreed.finder.read_new(time.time())
+    assert agreed.config.todo_granola and agreed.thinker.prompts == []
+    assert not agreed.todos.looked_through("granola:0")
+
+
+def test_a_yes_while_granola_is_disconnected_is_refused(agreed, monkeypatch):
+    with monkeypatch.context() as patch:
+        pause = Pause(patch, keychain, "delete")
+        thread, answers = in_background(lambda: agreed.web.post("/granola/off"))
+        assert pause.reached.wait(20)
+        assert allow(agreed, "granola").status_code == 400
+        pause.go_on.set()
+        assert ended(thread) and answers[0].status_code == 200
+    assert not settings.load().todo_granola and not settings.load().granola
+
+
+def test_a_yes_and_a_key_change_at_any_moment(agreed):
+    """Many times: whatever comes first, a yes that stays was given after the new key was active."""
+    keys = [OTHER, KEY]
+    for number in range(40):
+        agreed.web.post("/todos/settings", json={"name": "granola", "on": True})
+        thread, answers = in_background(lambda: agreed.web.post("/granola", json={"key": keys[number % 2]}))
+        time.sleep(number % 10 * 0.0005)
+        keychain_before = keychain.load(SECRET)
+        said_yes = allow(agreed, "granola").status_code == 200
+        assert ended(thread) and answers[0].status_code == 200
+        if settings.load().todo_granola:
+            assert said_yes and keychain.load(SECRET) == keys[number % 2]
+        assert keychain_before in (KEY, OTHER)
+
+
 def test_the_person_is_told_that_the_yes_ended(monkeypatch, capsys):
     class Answers:
         def post(self, path, body=None, timeout=0):

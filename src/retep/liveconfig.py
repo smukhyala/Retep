@@ -2,7 +2,8 @@
 
 import threading
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from copy import deepcopy
 from dataclasses import fields, replace
 
@@ -13,6 +14,7 @@ from retep.config import Config
 _changing = threading.Lock()
 # How often each setting went from on to off since the daemon began.
 _times_off: Counter[str] = Counter()
+_held: list[str] = []  # settings that stay off for now, whatever is asked for
 
 
 def unchanged() -> threading.Lock:
@@ -31,6 +33,33 @@ def times_off(name: str) -> int:
     return _times_off[name]
 
 
+@contextmanager
+def held_off(config: Config, name: str) -> Iterator[bool]:
+    """Turn a setting off, and let nothing turn it on until the block ends. Gives whether it was on.
+
+    Both are one step, so no yes can come between. If it cannot be saved, the block does not run.
+    """
+    was_on = []
+
+    def note(latest: Config) -> None:
+        was_on.append(getattr(latest, name) or getattr(config, name))
+        setattr(latest, name, False)
+
+    with _changing:
+        _held.append(name)
+    try:
+        change(config, note)
+        yield was_on[0]
+    finally:
+        with _changing:
+            _held.remove(name)
+
+
+def is_held(name: str) -> bool:
+    """Say whether a setting cannot be turned on now. Ask within change, which nothing can interrupt."""
+    return name in _held
+
+
 def change(config: Config, apply: Callable[[Config], None]) -> None:
     """Let apply change the settings on disk, keeping edits the user made by hand.
 
@@ -45,6 +74,8 @@ def change(config: Config, apply: Callable[[Config], None]) -> None:
             latest = replace(config)
         before = deepcopy(latest)
         apply(latest)
+        for name in _held:
+            setattr(latest, name, False)  # Also if it was edited by hand.
         if is_new or latest != before:
             settings.save(latest)
         # Other threads share this object. Exclusions go first, so they apply soonest.

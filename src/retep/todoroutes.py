@@ -189,6 +189,14 @@ def add_todo_routes(app: FastAPI, harvester: Harvester, config: Config) -> None:
             for sender in latest.todo_block:
                 if sender.casefold() != (body.unblock or "").strip().casefold():
                     blocked.append(sender)
+            # Asked here, where no connection can come or go before the yes is saved.
+            if body.name == "granola" and body.on:
+                if liveconfig.is_held(SWITCHES["granola"]):
+                    raise ValueError("Granola is being connected or disconnected now. Try again in a moment.")
+                if not latest.granola:
+                    raise ValueError("Granola is not connected. First: retep connect granola")
+            if body.name == "mail" and body.on and not latest.google:
+                raise ValueError("No mail account is connected. First: retep connect google")
             if body.name is not None:
                 setattr(latest, SWITCHES[body.name], body.on)
             sender = (body.block or "").strip()
@@ -199,10 +207,6 @@ def add_todo_routes(app: FastAPI, harvester: Harvester, config: Config) -> None:
         def work() -> dict:
             if body.name is not None and body.name not in SWITCHES:
                 raise ValueError("Choose one of: " + ", ".join(SWITCHES))
-            if body.name == "granola" and body.on and not config.granola:
-                raise ValueError("Granola is not connected. First: retep connect granola")
-            if body.name == "mail" and body.on and not config.google:
-                raise ValueError("No mail account is connected. First: retep connect google")
             liveconfig.change(config, apply)
             return settings()
 

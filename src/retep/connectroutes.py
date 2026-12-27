@@ -24,7 +24,6 @@ from fastapi import FastAPI
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, SecretStr
 
-from retep import config as settings
 from retep import granola, keychain, liveconfig, paths, refresh
 from retep.collectors import base as collectors
 from retep.collectors.granola import COLLECTOR, SECRET
@@ -42,12 +41,6 @@ ENDED = "Looking for to-dos in your notes was turned off before that."
 
 class KeyRequest(BaseModel):
     key: SecretStr
-
-
-def _saved_consent() -> bool:
-    """Say whether config.toml has the yes, which the person may have edited by hand."""
-    latest = settings.load()
-    return latest is not None and latest.todo_granola
 
 
 def _is_known(key: str, config: Config) -> bool:
@@ -95,6 +88,10 @@ def add_connect_routes(app: FastAPI, store: Store, config: Config) -> None:
         COLLECTOR.forget()
         refresh.run_machine_collector(config, store, COLLECTOR)
 
+    def after_reading(ended: bool) -> dict:
+        read_granola()
+        return {**granola_state(), "auto_ended": ended}
+
     def read_school() -> None:
         for collector in collectors.machine_collectors():
             if collector.name == "school":
@@ -140,27 +137,28 @@ def add_connect_routes(app: FastAPI, store: Store, config: Config) -> None:
                 finally:
                     notes.close()
                 # A yes was given for one account. Granola does not say whose a key is, so only the
-                # very same key keeps it. It ends before the new key is there for anyone to use.
-                if (config.todo_granola or _saved_consent()) and not _is_known(key, config):
-                    switch("todo_granola", False)
-                    ended = True
-                keychain.save(SECRET, key)
-                switch("granola", True)
+                # very same key keeps it. For another one it ends before that is there for anyone
+                # to use, and a new yes counts only once it is.
+                if _is_known(key, config):
+                    return after_reading(False)
+                with liveconfig.held_off(config, "todo_granola") as was_on:
+                    ended = was_on
+                    keychain.save(SECRET, key)
+                    switch("granola", True)
+                    return after_reading(ended)
             except (KeyError, AttributeError):
                 return _refusal("Granola gave an answer that Retep does not understand.")
             except (granola.GranolaError, keychain.KeychainError, ValueError, TypeError, OSError) as error:
                 return _refusal(f"{error} {ENDED}" if ended else error)
-            read_granola()
-            return {**granola_state(), "auto_ended": ended}
 
     @app.post("/granola/off")
     def disconnect():
         with switching:
             try:
                 # First, so that no note goes to a model even if the rest fails.
-                switch("todo_granola", False)
-                keychain.delete(SECRET)
-                switch("granola", False)
+                with liveconfig.held_off(config, "todo_granola"):
+                    keychain.delete(SECRET)
+                    switch("granola", False)
             except (keychain.KeychainError, ValueError, TypeError, OSError) as error:
                 return _refusal(error)
             read_granola()

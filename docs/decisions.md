@@ -336,7 +336,7 @@ Claude made these without asking Sanjay, on 21 and 22 December 2026. Each line s
 - **S7** Disconnecting Granola, or the last mail account, also turns off looking through it for to-dos. Connecting again does not turn it on.
   - Why: The yes was given for that connection.
   - If wrong: `todo auto granola on` turns it on again.
-- **S9** Connecting Granola with another key, or when the earlier key cannot be read, turns that off too, before the new key is saved. Only the very same key keeps the yes. A restart or an upgrade changes nothing. Texts that were read before an "off" are never sent under a later yes.
+- **S9** Connecting Granola with another key, or when the earlier key cannot be read, turns that off too, before the new key is saved. Only the very same key keeps the yes. Until the new one is active, a new yes is refused. A restart or an upgrade changes nothing. Texts that were read before an "off" are never sent under a later yes.
   - Why: Granola's API does not say whose a key is, so the new one may open another person's notes.
   - If wrong: `todo auto granola on` turns it on again.
 - **S8** Whether a batch of mail or notes may be sent is checked in one step with noting that it begins, while no setting can change. After an "off", a disconnection or a blocked sender is confirmed, no batch with that begins. One that began before cannot be taken back, its to-dos still appear, and the person is told.
