@@ -1,6 +1,6 @@
 """triage: go through the to-dos that need a decision, one short answer each.
 
-They are late ones, new ones that Retep found, old ones without a day, and Canvas work without a
+They are late ones, those that Retep found and nobody decided about, old ones without a day, and Canvas work without a
 due date, which is not on the list unless the person wants it there. Nothing here asks a model,
 starts an agent or sends anything.
 """
@@ -20,7 +20,7 @@ STALE_DAYS = 14  # without a day for so long, a to-do is asked about
 KEEP_DAYS = 14  # for so long, one that was kept as it is is not asked about again
 KINDS = {
     "late": "LATE",
-    "new": "NEW, FOUND BY RETEP",
+    "new": "FOUND BY RETEP, NOT DECIDED YET",
     "canvas": "ON CANVAS WITHOUT A DUE DATE",
     "stale": "WAITING WITHOUT A DATE",
 }
@@ -62,7 +62,7 @@ def queue(todos: list[dict], kept: dict[int, float], assignments: list[dict], no
             continue
         if is_late:
             kind = "late"
-        elif item["is_new"] and item["source"] != "canvas":
+        elif item["source"] in ("mail", "granola") and not _is_decided(item, kept):
             kind = "new"
         elif item["due"] is None and item["created_at"] < now - STALE_DAYS * DAY:
             kind = "stale"
@@ -92,6 +92,15 @@ def queue(todos: list[dict], kept: dict[int, float], assignments: list[dict], no
     for kind in KINDS:
         entries += sorted(found[kind], key=by_day)
     return entries
+
+
+def _is_decided(item: dict, kept: dict[int, float]) -> bool:
+    """Say whether the person ever decided about a to-do that Retep found.
+
+    The mark "new" does not tell: it goes when the list is shown, and looking decides nothing.
+    """
+    has_own_day = item["due"] != item["found_due"]
+    return item["id"] in kept or item["moved_by"] == "you" or has_own_day
 
 
 def read_answer(text: str, now: float) -> tuple[str, float | None, bool] | None:

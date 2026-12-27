@@ -9,7 +9,7 @@
                              "note": str | null if no model could be asked
     POST /todos/harvest      body {"text", "about"}: a paste, a mail or a note the person chose; Added
     POST /todos/read         looks through new mail and notes now; Added and "error"
-    POST /todos/seen         {"ok": true}: nothing is new any more
+    POST /todos/seen         {"ok": true}: all were shown, so none is marked as new
     POST /todos/later        body {"text"}: a task to do in Skydive later; {"item": Todo}
     POST /todos/{id}/change  body {"category"?, "due"?, "no_due"?, "title"?, "job_id"?}; {"item": Todo}
     POST /todos/{id}/move    body {"state": "open" | "done" | "deleted"}; {"item": Todo}

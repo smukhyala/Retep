@@ -160,7 +160,7 @@ class TodoStore:
         return found
 
     def seen(self) -> None:
-        """Take the mark "new" off every to-do."""
+        """Take the mark "new" off every to-do, once all were shown. This decides nothing about them."""
         with self._writing():
             self._connection.execute("UPDATE todos SET is_new = 0")
 

@@ -6,8 +6,11 @@ import time
 
 import pytest
 from test_todo import facts, finder, shell, thinker, todos, web, world  # noqa: F401
+from test_upgrade import make_old
 
-from retep import client, commands, jobcommands, launcher, triage
+from retep import client, commands, home, jobcommands, launcher, triage
+from retep import config as settings
+from retep.todostore import TodoStore
 
 DAY = 86400
 
@@ -136,6 +139,74 @@ def test_without_a_terminal_it_only_lists(desk, todos, monkeypatch, capsys):  # 
 def test_the_list_says_how_many_need_a_decision(desk, capsys):
     assert desk("todo", ["all"]) == 0
     assert "4 could use a quick decision: retep triage" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("words", [["all"], []])
+def test_looking_at_the_list_decides_nothing(desk, todos, world, capsys, words):  # noqa: F811
+    """`todo all` once said "9 could use a quick decision", and triage then found none."""
+    for number in range(8):
+        todos.add(f"Answer letter {number}", "Personal", time.time(), None, ("mail", "granola")[number % 2], f"mail:b{number}")
+    settings.save(world.config)  # The start screen reads it, and counts by itself.
+    before = listed(desk, capsys)
+    assert len(before) == 12
+    for _ in range(2):
+        assert desk("todo", words) == 0
+        assert "12 could use a quick decision: retep triage" in capsys.readouterr().out
+        assert listed(desk, capsys) == before
+        assert home.read(time.time())["to_sort"] == 12
+    # Only the word "new" goes, once everything was shown.
+    marked = [item["title"] for item in todos.items() if item["is_new"] and item["source"] != "canvas"]
+    assert len(marked) == (0 if words else 9)
+
+
+def test_what_the_person_decided_elsewhere_is_not_asked_about(desk, todos, capsys):  # noqa: F811
+    now = time.time()
+    dated = todos.add("Book the room", "Personal", now, None, "mail", "mail:c1")
+    back = todos.add("Call the bank", "Personal", now, None, "mail", "mail:c2")
+    given = todos.add("Send the form", "Personal", now, now + 3 * DAY, "mail", "mail:c3")
+    # An agent's job for it, which Retep may start by itself, is no decision of the person.
+    helped = todos.add("Compare the prices", "Personal", now, None, "granola", "granola:c4")
+    todos.change(helped["id"], job_id="aaaa01")
+    assert desk("todo", ["assign", "date", str(dated["id"]), "tomorrow"]) == 0
+    assert desk("todo", ["complete", str(back["id"])]) == 0 and desk("todo", ["reopen", str(back["id"])]) == 0
+    asked = [title for kind, title in listed(desk, capsys) if kind == "new"]
+    assert sorted(asked) == sorted(["Send Sam the plots", given["title"], helped["title"]])
+
+
+def test_found_items_that_an_older_retep_had_shown_are_asked_about_once(tmp_path):
+    """Version 8 took the mark "new" off as well, and did not store what was decided."""
+    path = tmp_path / "older.db"
+    make_old(path)
+    now = 1_780_000_000.0
+    with sqlite3.connect(path) as connection:
+        for number, (source, due, found_due, state, by) in enumerate(
+            [("mail", None, None, "open", None), ("granola", now + DAY, now + DAY, "open", None),
+             ("mail", now + DAY, None, "open", None), ("mail", None, None, "open", "you"),
+             ("mail", None, None, "done", "you"), ("paste", None, None, "open", None)]
+        ):
+            connection.execute(
+                "INSERT INTO todos (title, category, state, due, source, source_key, about, is_new, can_research, created_at, found_due, moved_by)"
+                " VALUES (?, 'School', ?, ?, ?, ?, '', 0, 0, ?, ?, ?)",
+                (f"Found {number}", state, due, source, f"{source}:{number}", now - DAY, found_due, by),
+            )
+    connection.close()
+    migrated = TodoStore(path)
+
+    def new():
+        entries = triage.queue(migrated.items(None), migrated.kept(), [], now)
+        return [entry["title"] for entry in entries if entry["kind"] == "new"]
+
+    try:
+        assert sorted(new()) == ["Found 0", "Found 1"]
+        for item in migrated.items():
+            if item["title"] in ("Found 0", "Found 1"):
+                migrated.decide(item["id"], now)
+        assert new() == []
+        # After the two weeks of rest it may count as forgotten, but never as new again.
+        later = triage.queue(migrated.items(None), migrated.kept(), [], now + 20 * DAY)
+        assert "new" not in [entry["kind"] for entry in later]
+    finally:
+        migrated.close()
 
 
 def snapshot(todos):  # noqa: F811

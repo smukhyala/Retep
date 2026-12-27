@@ -60,7 +60,7 @@ Every command works in the shell, as `retep status`, and in the interface, as `/
 | `connect school <folder>`, `connect school off` | Choose a folder with a folder per term in it, such as `Fall2026`. Nothing else in it is looked at |
 | `work <what you need to do>` | Sort what you say into your to-do list, with dates and categories |
 | `todo`, `todo all` | What is due and new, or everything by category. `todo <number>` shows one, and `todo week` looks back on the week, with projects and jobs. Also `add`, `complete`, `assign date`, `move`, `delete`, `run` and `auto` |
-| `triage` | Go through late, new and forgotten to-dos, and Canvas work without a due date, one by one: done, a new day, keep, drop or skip. Uses no model. `--json` only lists |
+| `triage` | Go through to-dos that are late, that Retep found and you have not decided about, or that were forgotten, and Canvas work without a due date, one by one: done, a new day, keep, drop or skip. Uses no model. `--json` only lists |
 | `harvest`, `harvest mail <id>` | Find to-dos in notes you copied, or in one mail |
 | `do <number>` | Act on one of the things that `today` or the opening screen put first, whichever you saw last. It opens it, or suggests a job and asks before starting it |
 | `school` | List courses by term, and the documents changed last. Only names and dates are read |
