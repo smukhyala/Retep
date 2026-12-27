@@ -1,0 +1,27 @@
+docs/decisions.md
+  s_cc40409b0fa6e7::t_5ff08841571699 339
+src/retep/connectroutes.py
+  s_cc40409b0fa6e7::t_5338dd7db8f47d 91-94,140-148,159-161
+src/retep/liveconfig.py
+  s_cc40409b0fa6e7::t_d3e712568affad 5-6,17,36-62,77-78
+src/retep/todoroutes.py
+  s_cc40409b0fa6e7::t_fb65b630fa2b37 192-199
+tests/test_consent.py
+  s_cc40409b0fa6e7::t_c4db7ac1c416a1 202-311
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "51204c72d6acb6a749f172b046a6a6c39d148745",
+  "prompts": {},
+  "sessions": {
+    "s_cc40409b0fa6e7": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "672c1a94-5895-4cfc-9d61-40e03d0aa4b5",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "smukhyala <smukhyala@gmail.com>"
+    }
+  }
+}
