@@ -287,8 +287,10 @@ Claude made these without asking Sanjay, on 21 and 22 December 2026. Each line s
   - Why: The person will delete the folder one day, and should be told what is only there.
   - If wrong: copies with a `.venv` or packages of their own stay where they are.
 - **I61** After the move, Retep looks once more, and the job's note says what changed. It never calls a folder that was set aside safe to delete.
-- **I62** A worktree is made without files first, and filled in a second step.
-  - Why: If filling it fails, `git worktree add` removes the folder with all that is in it by then.
+- **I62** Git makes a worktree at a private path with a random name, without files. A second step fills it and replaces no file, and it is moved to its place in one step that replaces nothing, not even an empty folder. What somebody else put there stays, and the job says so.
+  - Why: If `git worktree add` fails, it deletes the folder with all that is in it by then. `rename` and `git worktree move` replace an empty folder with its tags.
+  - Left: A program that lists the private folder and writes into the new one in the moment before git fails would still lose that.
+- **I64** After a project moved, the copy's `.git` file is exchanged for a new one in one step, and the old one is kept in `worktrees/old-links`. If it is not the file that git made, the job stops and nothing is changed.
 - **I63** Each answer in `triage` is saved in one step or not at all. If no answer comes from the daemon, `triage` stops, names the item it cannot be sure of, and counts only what was confirmed.
 
 ## Used-up plans

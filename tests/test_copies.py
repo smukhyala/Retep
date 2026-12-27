@@ -20,15 +20,14 @@ from retep import (
     copies,
     copiescommand,
     daemon,
-    isolation,
     landing,
     metadata,
     notifier,
     paths,
+    renames,
     status,
     waiting,
 )
-from retep.gitio import GitError
 from retep.planlimit import UsedUp
 from retep.runner import JobError
 
@@ -478,11 +477,11 @@ def test_a_git_file_with_something_else_in_it_keeps_the_copy(world, web):
 @pytest.mark.parametrize("moment", ["before", "after"])
 @pytest.mark.parametrize("what", ["new file", "changed file", "metadata", "root metadata"])
 def test_what_changes_between_looking_and_moving_is_kept_and_told(world, web, monkeypatch, moment, what):
-    """The change comes right before git moves the folder, or right after."""
+    """The change comes right before the folder is moved, or right after."""
     job = finished(world)
     merge(world, job)
     (paths.true_path(world.repo) / ".git" / "info" / "exclude").write_text("late\n")
-    real = isolation.run_git_write
+    real = renames.move_new
 
     def alter(folder):
         if what == "new file":
@@ -494,16 +493,14 @@ def test_what_changes_between_looking_and_moving_is_kept_and_told(world, web, mo
         else:
             xattr(folder)
 
-    def move(git_dir, work_tree, args, **more):
-        is_move = args[:2] == ["worktree", "move"]
-        if is_move and moment == "before":
-            alter(job.worktree)
-        answer = real(git_dir, work_tree, args, **more)
-        if is_move and moment == "after":
-            alter(Path(args[-1]))
-        return answer
+    def move(source, target):
+        if moment == "before":
+            alter(source)
+        real(source, target)
+        if moment == "after":
+            alter(target)
 
-    monkeypatch.setattr(isolation, "run_git_write", move)
+    monkeypatch.setattr(renames, "move_new", move)
     answer = web.post(f"/jobs/{job.id}/clear")
     assert answer.status_code == 200, answer.text
     assert "It changed while it was moved" in answer.json()["job"]["note"]
@@ -531,15 +528,12 @@ def test_a_program_that_writes_on_after_the_move_loses_nothing(world, web, monke
 def test_a_move_that_fails_leaves_the_copy_and_the_job(world, web, monkeypatch):
     job = finished(world)
     merge(world, job)
-    real = isolation.run_git_write
 
-    def fail(git_dir, work_tree, args, **more):
-        if args[:2] == ["worktree", "move"]:
-            raise GitError("the disk is gone")
-        return real(git_dir, work_tree, args, **more)
+    def fail(source, target):
+        raise OSError(5, "the disk is gone")
 
     with monkeypatch.context() as patch:
-        patch.setattr(isolation, "run_git_write", fail)
+        patch.setattr(renames, "move_new", fail)
         answer = web.post(f"/jobs/{job.id}/clear")
     assert answer.status_code == 400 and "the disk is gone" in answer.json()["detail"]
     assert (job.worktree / "fake.txt").exists() and world.jobs.job(job.id).worktree == job.worktree

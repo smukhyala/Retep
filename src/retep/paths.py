@@ -2,6 +2,7 @@
 
 import ctypes
 import os
+import secrets
 import struct
 import sys
 from pathlib import Path
@@ -107,10 +108,30 @@ def worktree_folder(job_id: str) -> Path:
 
     It is not created here, because a git that fails removes the folder it was given.
     """
-    folder = _private_folder("worktrees") / _checked_name(job_id)
+    # Only the folder above may be a link. This one is never followed, also if it becomes one.
+    folder = _private_folder("worktrees").resolve() / _checked_name(job_id)
     if folder.is_symlink():
         raise RuntimeError(f"{folder} is a link, so it is not used.")
     return folder
+
+
+def new_worktree_place(job_id: str) -> Path:
+    """Return a path for git to make a worktree at. Nothing is there, and nobody can guess it.
+
+    A git that fails deletes the folder it was making, with all in it. So it never makes one
+    where a person or a program could know to put something.
+    """
+    return Path(worktree_places(job_id) + secrets.token_hex(16))
+
+
+def worktree_places(job_id: str) -> str:
+    """Return what every new_worktree_place of a job begins with."""
+    return str(_private_folder("worktrees", "being-made").resolve() / _checked_name(job_id)) + "."
+
+
+def old_links() -> Path:
+    """Return the folder for .git files that were exchanged after a project moved."""
+    return _private_folder("worktrees", "old-links")
 
 
 def set_aside_root() -> Path:
@@ -127,7 +148,7 @@ def new_set_aside_folder(job_id: str) -> Path:
     One that is empty is used again, and never removed: it may have been given tags or an
     access list, which removing it would lose.
     """
-    root = _private_folder("worktrees", SET_ASIDE)
+    root = _private_folder("worktrees", SET_ASIDE).resolve()
     number = 1
     while True:
         folder = root / (job_id if number == 1 else f"{job_id}.{number}")

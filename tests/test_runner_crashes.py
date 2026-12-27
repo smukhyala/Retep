@@ -148,7 +148,7 @@ def test_job_succeeds_after_a_crash_that_a_slow_checkout_outlived(world, tmp_pat
         os.killpg(daemon.pid, signal.SIGKILL)
         daemon.wait(10)
     job_id = world.jobs.jobs()[0].id
-    copy = paths.worktree_folder(job_id).resolve()
+    (copy,) = Path(paths.worktree_places(job_id)).parent.iterdir()
     assert gitio.is_running_in(copy, copy)
     world.runner.start()
     done = world.wait(job_id, seconds=30)

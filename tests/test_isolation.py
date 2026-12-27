@@ -11,7 +11,7 @@ from types import SimpleNamespace
 import pytest
 from conftest import git, make_project, make_repo
 
-from retep import gitio, isolation, metadata, paths
+from retep import gitio, isolation, metadata, paths, renames
 from retep.isolation import IsolationError
 
 
@@ -44,7 +44,7 @@ def test_starts_from_checked_out_commit_not_default_branch(repo):
     assert workspace.base_commit == feature
     assert workspace.base_ref == "feature"
     assert workspace.branch == "retep/7f3a01"
-    assert workspace.path == paths.worktree_folder("7f3a01").resolve()
+    assert workspace.path == paths.worktree_folder("7f3a01")
     assert workspace.common_dir == paths.true_path(repo / ".git")
     assert workspace.git_dir.parent == workspace.common_dir / "worktrees"
     assert git(workspace.path, "rev-parse", "HEAD") == feature
@@ -312,10 +312,10 @@ def test_failed_creation_makes_room_and_deletes_nothing(repo, monkeypatch):
     real = isolation.run_git_write
 
     def write(git_dir, work_tree, args, **more):
-        if args == isolation.CHECK_OUT:
+        if args[0] == "checkout":
             # Somebody else's, while git is at work.
-            (path / "someone's.txt").write_text("only here\n")
-            tag(path)
+            (work_tree / "someone's.txt").write_text("only here\n")
+            tag(work_tree)
         return real(git_dir, work_tree, args, **more)
 
     monkeypatch.setattr(isolation, "run_git_write", write)
@@ -326,7 +326,7 @@ def test_failed_creation_makes_room_and_deletes_nothing(repo, monkeypatch):
     kept = paths.set_aside_root() / "7f3a01" / "app"
     assert (kept / "someone's.txt").read_text() == "only here\n" and "mine" in str(metadata.of(kept))
     git(repo, "config", "filter.broken.smudge", "cat")
-    assert isolation.create(make_project(repo), "7f3a01", None).path == path.resolve()
+    assert isolation.create(make_project(repo), "7f3a01", None).path == path
 
 
 def test_existing_branch_is_refused_and_kept(repo):
@@ -358,40 +358,6 @@ def tag(path, name="com.example.note", value="mine"):
         os.setxattr(path, "user." + name, value.encode())
 
 
-def test_an_empty_folder_in_the_way_keeps_its_metadata(repo):
-    path = paths.worktree_folder("7f3a01")
-    path.mkdir()
-    tag(path)
-    about = path.stat().st_ino
-    workspace = isolation.create(make_project(repo), "7f3a01", None)
-    assert workspace.path == path.resolve() and "mine" not in str(metadata.of(path))
-    kept = paths.set_aside_root() / "7f3a01" / "app"
-    assert kept.stat().st_ino == about and "mine" in str(metadata.of(kept))
-
-
-@pytest.mark.parametrize("what", ["metadata", "file"])
-def test_what_appears_at_the_moment_of_cleaning_up_is_kept(repo, monkeypatch, what):
-    git(repo, "branch", "retep/7f3a01")
-    tip = git(repo, "rev-parse", "HEAD").strip()
-    path = paths.worktree_folder("7f3a01").resolve()
-    path.mkdir()
-    real = os.listdir
-
-    def look(folder):
-        found = real(folder)
-        if folder == path:
-            # Right after it was seen to be empty.
-            tag(path)
-            if what == "file":
-                (path / "late.txt").write_text("late\n")
-        return found
-
-    monkeypatch.setattr(isolation.os, "listdir", look)
-    isolation._put_leftovers_away((repo / ".git").resolve(), repo, path, "retep/7f3a01", tip)
-    assert "mine" in str(metadata.of(path))
-    assert what == "metadata" or (path / "late.txt").read_text() == "late\n"
-
-
 def test_an_empty_set_aside_folder_is_used_again_with_its_metadata(retep_home):
     first = paths.new_set_aside_folder("7f3a01")
     tag(first)
@@ -401,12 +367,410 @@ def test_an_empty_set_aside_folder_is_used_again_with_its_metadata(retep_home):
     assert second.name == "7f3a01.2" and (first / "a").exists()
 
 
+# Something that comes at the worst moment
+
+
+def empty_with_tag(path):
+    path.mkdir()
+    tag(path)
+    return path.stat().st_ino
+
+
+@pytest.mark.parametrize("what", ["empty folder", "folder", "file", "link", "other worktree"])
+@pytest.mark.parametrize("moment", ["before", "after the link check", "while git works", "at the move"])
+def test_what_somebody_puts_where_a_copy_goes_stays_there(repo, monkeypatch, tmp_path, what, moment):
+    """It is neither replaced, followed nor moved, and once it is gone a retry works."""
+    place_of_copy = paths.home().resolve() / "worktrees" / "7f3a01"
+    real_folder, real_write, real_move = paths.worktree_folder, isolation.run_git_write, renames.move_new
+    target = tmp_path / "target"
+    target.mkdir()
+    placed = []
+
+    def place():
+        if placed:
+            return
+        if what == "empty folder":
+            empty_with_tag(place_of_copy)
+        elif what == "folder":
+            place_of_copy.mkdir()
+            (place_of_copy / "mine.txt").write_text("only here\n")
+        elif what == "file":
+            place_of_copy.write_text("only here\n")
+        elif what == "link":
+            place_of_copy.symlink_to(target)
+        else:
+            git(repo, "worktree", "add", "-q", "-b", "somebody", str(place_of_copy))
+        placed.append(place_of_copy.lstat().st_ino)
+
+    def folder(job_id):
+        found = real_folder(job_id)
+        if moment == "after the link check":
+            place()
+        return found
+
+    def write(git_dir, work_tree, args, **more):
+        if args[0] == "checkout" and moment == "while git works":
+            place()
+        assert str(place_of_copy) not in args
+        return real_write(git_dir, work_tree, args, **more)
+
+    def move(source, to):
+        if to == place_of_copy and moment == "at the move":
+            place()
+        return real_move(source, to)
+
+    paths.worktree_folder("7f3a01")
+    if moment == "before":
+        place()
+    monkeypatch.setattr(paths, "worktree_folder", folder)
+    monkeypatch.setattr(isolation, "run_git_write", write)
+    monkeypatch.setattr(renames, "move_new", move)
+    project = make_project(repo)
+    for _ in range(2):
+        with pytest.raises((IsolationError, RuntimeError)) as caught:
+            isolation.create(project, "7f3a01", None)
+        assert str(place_of_copy) in str(caught.value) or "7f3a01 is a link" in str(caught.value)
+        assert place_of_copy.lstat().st_ino == placed[0], "it is still in its place"
+        assert not git(repo, "branch", "--list", "retep/7f3a01")
+        assert list(target.iterdir()) == []
+    if what != "link":
+        isolation.discard_unused(project, "7f3a01")  # As after a crash.
+    assert place_of_copy.lstat().st_ino == placed[0]
+    if what == "empty folder":
+        assert "mine" in str(metadata.of(place_of_copy))
+    elif what == "folder":
+        assert (place_of_copy / "mine.txt").read_text() == "only here\n"
+    elif what == "file":
+        assert place_of_copy.read_text() == "only here\n"
+    elif what == "link":
+        assert place_of_copy.readlink() == target
+    else:
+        assert git(place_of_copy, "rev-parse", "--abbrev-ref", "HEAD").strip() == "somebody"
+    place_of_copy.rename(tmp_path / "taken away")
+    workspace = isolation.create(project, "7f3a01", None)
+    assert workspace.path == place_of_copy and git(place_of_copy, "status", "--porcelain") == ""
+    assert f"worktree {place_of_copy}\n" in git(repo, "worktree", "list", "--porcelain")
+
+
+@pytest.mark.parametrize("what", ["link", "folder", "file"])
+@pytest.mark.parametrize("moment", ["after the path is known", "after it was looked at"])
+@pytest.mark.parametrize("way", ["discard_unused", "set_aside"])
+def test_cleaning_up_follows_no_link_and_moves_nothing_of_others(repo, monkeypatch, tmp_path, what, moment, way):
+    """Something takes the place of a copy just before it is cleaned up."""
+    project = make_project(repo)
+    workspace = isolation.create(project, "7f3a01", None)
+    (workspace.path / "work.txt").write_text("the job's\n")
+    # Even one that looks like a copy.
+    target = tmp_path / "target"
+    target.mkdir()
+    (target / ".git").write_text((workspace.path / ".git").read_text())
+    (target / "mine.txt").write_text("only here\n")
+    before = sorted(target.iterdir())
+    elsewhere = tmp_path / "elsewhere"
+    real_folder, real_move = paths.worktree_folder, renames.move_new
+    placed = []
+
+    def exchange():
+        if placed:
+            return
+        workspace.path.rename(elsewhere)
+        if what == "link":
+            workspace.path.symlink_to(target)
+        elif what == "folder":
+            workspace.path.mkdir()
+            (workspace.path / "mine.txt").write_text("only here\n")
+        else:
+            workspace.path.write_text("only here\n")
+        placed.append(workspace.path.lstat().st_ino)
+
+    def folder(job_id):
+        found = real_folder(job_id)
+        if moment == "after the path is known":
+            exchange()
+        return found
+
+    def move(source, to):
+        if moment == "after it was looked at":
+            exchange()
+        return real_move(source, to)
+
+    monkeypatch.setattr(paths, "worktree_folder", folder)
+    monkeypatch.setattr(renames, "move_new", move)
+    if way == "set_aside":
+        paths.worktree_folder("7f3a01")
+        if what == "folder" and moment == "after the path is known":
+            return  # Nothing tells it from the job's own any more. It would be kept all the same.
+        with pytest.raises(IsolationError):
+            isolation.set_aside(workspace, repo)
+    elif moment == "after it was looked at":
+        with pytest.raises(IsolationError, match="left alone"):
+            isolation.discard_unused(project, "7f3a01")
+    else:
+        isolation.discard_unused(project, "7f3a01")
+    assert workspace.path.lstat().st_ino == placed[0], "it is still in its place"
+    if what == "link":
+        assert workspace.path.readlink() == target
+    assert sorted(target.iterdir()) == before and (target / "mine.txt").read_text() == "only here\n"
+    assert (elsewhere / "work.txt").read_text() == "the job's\n"
+
+
+def test_only_the_jobs_own_unfinished_copies_are_moved(repo):
+    """Others with a name that begins the same stay."""
+    being_made = Path(paths.worktree_places("7f3a01")).parent
+    own = being_made / ("7f3a01." + "a" * 32)
+    git(repo, "worktree", "add", "-q", "-b", "retep/7f3a01", str(own))
+    others = [being_made / "7f3a01.notes", being_made / ("7f3a01." + "b" * 32)]
+    others[0].mkdir()
+    (others[0] / "mine.txt").write_text("only here\n")
+    git(repo, "worktree", "add", "-q", "-b", "somebody", str(others[1]))
+    isolation.discard_unused(make_project(repo), "7f3a01")
+    assert not own.exists() and (paths.set_aside_root() / "7f3a01" / "app" / ".git").exists()
+    assert (others[0] / "mine.txt").read_text() == "only here\n"
+    assert git(others[1], "rev-parse", "--abbrev-ref", "HEAD").strip() == "somebody"
+
+
+def test_a_git_that_fails_deletes_only_the_folder_it_made(repo, monkeypatch):
+    """Real git, failing after it made the folder, with things of others at every place they can know."""
+    path = paths.worktree_folder("7f3a01")
+    about = []
+    being_made = Path(paths.worktree_places("7f3a01")).parent
+    (being_made / "mine.txt").write_text("only here\n")
+    names = []
+    real = isolation.run_git_write
+
+    def write(git_dir, work_tree, args, **more):
+        if args[:2] == ["worktree", "add"]:
+            names.append(args[-2])
+            about.append(empty_with_tag(path))
+            # The folder's own HEAD cannot be written.
+            admin = repo / ".git" / "worktrees"
+            admin.mkdir()
+            admin.chmod(0o500)
+            try:
+                return real(git_dir, work_tree, args, **more)
+            finally:
+                admin.chmod(0o700)
+        return real(git_dir, work_tree, args, **more)
+
+    monkeypatch.setattr(isolation, "run_git_write", write)
+    with pytest.raises(IsolationError):
+        isolation.create(make_project(repo), "7f3a01", None)
+    assert not Path(names[0]).exists() and len(Path(names[0]).suffix) == 33
+    assert path.stat().st_ino == about[0] and "mine" in str(metadata.of(path))
+    assert (being_made / "mine.txt").read_text() == "only here\n"
+    assert not git(repo, "branch", "--list", "retep/7f3a01")
+
+
+@pytest.mark.parametrize("name", ["a.txt", "ignored.txt"])
+def test_filling_a_copy_replaces_no_file(repo, monkeypatch, name):
+    commit_file(repo, "a.txt", "from git\n")
+    (repo / "ignored.txt").write_text("from git\n")
+    git(repo, "add", "-f", "ignored.txt")
+    git(repo, "commit", "-q", "-m", "x")
+    (repo / ".git" / "info" / "exclude").write_text("ignored.txt\n")
+    real = isolation.run_git_write
+
+    def write(git_dir, work_tree, args, **more):
+        if args[0] == "checkout":
+            (work_tree / name).write_text("only here\n")
+        return real(git_dir, work_tree, args, **more)
+
+    monkeypatch.setattr(isolation, "run_git_write", write)
+    with pytest.raises(IsolationError):
+        isolation.create(make_project(repo), "7f3a01", None)
+    assert (paths.set_aside_root() / "7f3a01" / "app" / name).read_text() == "only here\n"
+
+
+def test_an_empty_folder_that_appears_where_one_is_set_aside_is_kept(repo, monkeypatch):
+    workspace = isolation.create(make_project(repo), "7f3a01", None)
+    real = renames.move_new
+    placed = []
+
+    def move(source, target):
+        if not placed:
+            placed.append((target, empty_with_tag(target)))
+        return real(source, target)
+
+    monkeypatch.setattr(renames, "move_new", move)
+    target = isolation.set_aside(workspace, repo)
+    first, about = placed[0]
+    assert first.stat().st_ino == about and "mine" in str(metadata.of(first))
+    assert target != first and f"worktree {target}\n" in git(repo, "worktree", "list", "--porcelain")
+    assert git(target, "status", "--porcelain") == ""
+
+
+def test_a_move_that_git_cannot_be_told_of_is_undone(repo, monkeypatch):
+    workspace = isolation.create(make_project(repo), "7f3a01", None)
+    noted = (workspace.git_dir / "gitdir").read_text()
+
+    def fail(git_dir, path):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(isolation, "_note_place", fail)
+    with pytest.raises(IsolationError, match="No space left"):
+        isolation.set_aside(workspace, repo)
+    assert (workspace.path / ".git").exists() and (workspace.git_dir / "gitdir").read_text() == noted
+    assert git(workspace.path, "status", "--porcelain") == ""
+
+    def fail_and_block(git_dir, path):
+        empty_with_tag(workspace.path)
+        fail(git_dir, path)
+
+    monkeypatch.setattr(isolation, "_note_place", fail_and_block)
+    with pytest.raises(IsolationError, match="git worktree repair") as caught:
+        isolation.set_aside(workspace, repo)
+    kept = paths.set_aside_root().resolve() / "7f3a01" / "app"
+    assert str(kept) in str(caught.value) and (kept / ".git").exists()
+    assert "mine" in str(metadata.of(workspace.path))
+
+
+def test_moves_replace_nothing(tmp_path):
+    source = tmp_path / "source"
+    source.mkdir()
+    about = empty_with_tag(tmp_path / "empty")
+    (tmp_path / "file").write_text("x")
+    (tmp_path / "link").symlink_to("nowhere")
+    for name in ("empty", "file", "link"):
+        with pytest.raises(FileExistsError):
+            renames.move_new(source, tmp_path / name)
+    assert (tmp_path / "empty").stat().st_ino == about and source.is_dir()
+    renames.move_new(source, tmp_path / "new")
+    assert (tmp_path / "new").is_dir() and not source.exists()
+
+
+# After a project moved
+
+
+@pytest.fixture
+def moved(repo):
+    """A copy whose project is elsewhere now: its project, workspace and .git file."""
+    workspace = isolation.create(make_project(repo), "7f3a01", None)
+    elsewhere = repo.with_name("elsewhere")
+    repo.rename(elsewhere)
+    project = make_project(elsewhere)
+    return project, workspace, workspace.path / ".git"
+
+
+def test_a_copy_follows_its_project_and_leaves_files_beside_it_alone(moved, tmp_path):
+    project, workspace, link = moved
+    old = link.read_text()
+    victim = tmp_path / "victim"
+    victim.write_text("only here\n")
+    # The name that Retep used to write to.
+    beside = workspace.path.with_name("7f3a01.link")
+    beside.symlink_to(victim)
+    after = isolation.follow_move(project, workspace)
+    assert after.git_dir.is_relative_to(project.path) and link.read_text() == f"gitdir: {after.git_dir}\n"
+    assert git(workspace.path, "status", "--porcelain") == ""
+    assert victim.read_text() == "only here\n" and beside.readlink() == victim
+    (kept,) = paths.old_links().rglob("git")
+    assert kept.read_text() == old, "the old file is kept"
+
+
+@pytest.mark.parametrize("what", ["text", "link", "folder", "gone"])
+@pytest.mark.parametrize("moment", ["before", "between"])
+def test_what_is_put_in_the_place_of_the_git_file_stays(moved, monkeypatch, tmp_path, what, moment):
+    project, workspace, link = moved
+    victim = tmp_path / "victim"
+    victim.write_text(link.read_text())
+    real = renames.swap
+    calls = []
+
+    def put():
+        link.unlink()
+        if what == "text":
+            link.write_text("only here\n")
+        elif what == "link":
+            link.symlink_to(victim)  # Even to a file with the right words.
+        elif what == "folder":
+            link.mkdir()
+            (link / "mine").write_text("only here\n")
+
+    def swap(one, other, folder):
+        if not calls and moment == "between":
+            put()
+        calls.append(other)
+        return real(one, other, folder)
+
+    if moment == "before":
+        put()
+    monkeypatch.setattr(renames, "swap", swap)
+    with pytest.raises(IsolationError, match="could not be connected again") as caught:
+        isolation.follow_move(project, workspace)
+    if what != "gone":
+        assert "It was left alone" in str(caught.value)
+    assert len(calls) == (0 if moment == "before" else 1 if what == "gone" else 2)
+    if what == "text":
+        assert link.read_text() == "only here\n"
+    elif what == "link":
+        assert link.readlink() == victim and str(workspace.git_dir) in victim.read_text()
+    elif what == "folder":
+        assert (link / "mine").read_text() == "only here\n"
+    else:
+        assert not os.path.lexists(link)
+
+
+@pytest.mark.parametrize("moment", ["before", "between"])
+def test_a_link_in_the_place_of_a_copy_is_not_followed_to_its_git_file(moved, monkeypatch, tmp_path, moment):
+    project, workspace, link = moved
+    target = tmp_path / "target"
+    target.mkdir()
+    (target / ".git").write_text(link.read_text())
+    text = link.read_text()
+    real = renames.swap
+
+    def exchange():
+        workspace.path.rename(tmp_path / "the copy")
+        workspace.path.symlink_to(target)
+
+    def swap(one, other, folder):
+        exchange()
+        return real(one, other, folder)
+
+    if moment == "before":
+        exchange()
+        with pytest.raises(IsolationError, match="could not be connected"):
+            isolation.follow_move(project, workspace)
+    else:
+        monkeypatch.setattr(renames, "swap", swap)
+        isolation.follow_move(project, workspace)
+    assert workspace.path.readlink() == target and (target / ".git").read_text() == text
+
+
+def test_a_copy_that_was_connected_already_is_fine(moved):
+    """As after a Retep that ended before it could record it."""
+    project, workspace, link = moved
+    first = isolation.follow_move(project, workspace)
+    text = link.read_text()
+    assert isolation.follow_move(project, workspace) == first and link.read_text() == text
+
+
+def test_what_cannot_be_put_back_is_kept_and_named(moved, monkeypatch):
+    project, workspace, link = moved
+    real = renames.swap
+    calls = []
+
+    def swap(one, other, folder):
+        calls.append(one)
+        if len(calls) == 2:
+            raise OSError(5, "Input/output error")
+        link.write_text("only here\n")
+        return real(one, other, folder)
+
+    monkeypatch.setattr(renames, "swap", swap)
+    with pytest.raises(IsolationError, match="was changed meanwhile, and is now") as caught:
+        isolation.follow_move(project, workspace)
+    assert str(calls[0]) in str(caught.value) and calls[0].read_text() == "only here\n"
+
+
 def test_no_code_deletes_a_folder():
     """Any that has to is a decision, not an oversight."""
     source = Path(isolation.__file__).parent
     found = []
     for file in sorted(source.rglob("*.py")):
         if re.search(r"rmtree|\brmdir\(|removedirs|\"worktree\", \"remove\"|\"clean\", \"-", file.read_text()):
+            found.append(file.name)
+        if file.name in ("isolation.py", "copies.py", "jobwork.py", "paths.py") and "os.rename(" in file.read_text():
             found.append(file.name)
     assert found == []
 
@@ -424,7 +788,7 @@ class KillsItsOwnCheckout:
 
     def __call__(self, command, **settings):
         started = subprocess.Popen(command, **settings)
-        if command[-len(isolation.CHECK_OUT) :] == isolation.CHECK_OUT:
+        if isolation.CHECK_OUT[2] in command:
             while not self.begun.exists():
                 assert started.poll() is None
                 time.sleep(0.02)
@@ -449,7 +813,7 @@ def test_copy_cut_off_during_the_checkout_is_set_aside(repo, monkeypatch, tmp_pa
             isolation.create(project, "7f3a01", None)
     assert len(start.killed) == 1
     assert git(repo, "branch", "--list", "retep/*") != ""
-    path = paths.worktree_folder("7f3a01")
+    (path,) = (paths.home() / "worktrees" / "being-made").iterdir()
     (path / "someone's.txt").write_text("only here\n")
     git(repo, "config", "filter.fatal.smudge", "cat")
     isolation.discard_unused(project, "7f3a01")
@@ -464,8 +828,9 @@ def test_git_that_has_not_made_the_branch_yet_is_ended(repo, tmp_path):
     hook.parent.mkdir(exist_ok=True)
     hook.write_text(f"#!/bin/sh\ntouch '{begun}'\nsleep 20\n")
     hook.chmod(0o755)
-    path = paths.worktree_folder("7f3a01").resolve()
-    command = ["git", "-C", str(repo), "worktree", "add", "-b", "retep/7f3a01", str(path)]
+    path = paths.worktree_folder("7f3a01")
+    command = ["git", "-C", str(repo), "worktree", "add", "-b", "retep/7f3a01"]
+    command.append(str(paths.new_worktree_place("7f3a01")))
     old = subprocess.Popen(command, process_group=0, stderr=subprocess.DEVNULL)
     try:
         while not begun.exists():
