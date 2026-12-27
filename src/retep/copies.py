@@ -1,4 +1,8 @@
-"""Clears the copies of projects that finished jobs left, once nothing in them can be lost."""
+"""Sets aside the copies of projects that finished jobs left, once all in them is elsewhere too.
+
+Nothing is deleted here: see isolation.set_aside. The checks are for the person, who deletes the
+folder later and should not have to look through it.
+"""
 
 import importlib.util
 import os
@@ -8,7 +12,7 @@ from pathlib import Path
 
 import psutil
 
-from retep import isolation, landing, waiting
+from retep import isolation, jobwork, landing, metadata, paths, waiting
 from retep.gitio import GitError, run_git, run_git_write
 from retep.jobinput import JobError
 from retep.jobstore import JobStore
@@ -28,9 +32,11 @@ SUBMODULES = "its project has submodules"
 NOT_MERGED = "its work is not merged"
 NOT_PULLED = "not all its work is in your folder yet; git pull there may help"
 PLAN = "it can go on once its plan has reset"
-UNREADABLE = "git cannot read it"
+UNREADABLE = "it cannot be read"
+NOT_GITS = "its .git is not the file that git made"
 IGNORED = "git ignores files in it that your own folder does not have, or not the same: "
 
+METADATA = "it has Finder tags, permissions or other details that your own folder does not have, on "
 MAX_NAMED = 3
 CHUNK = 1 << 20  # bytes compared at once
 
@@ -58,8 +64,11 @@ def left_copies(jobs: JobStore, store: Store) -> list[dict]:
     return result
 
 
-def remove(job: Job, project: Project) -> None:
-    """Remove a finished job's worktree, or raise JobError if anything in it could be lost."""
+def set_aside(job: Job, project: Project) -> tuple[Path, str | None]:
+    """Move a finished job's worktree away, or raise JobError if it has to stay.
+
+    Returns its new place and, if something came into it at the last moment, what to look for.
+    """
     if job.state not in FINISHED:
         raise JobError(f"Job {job.id} is {job.state}, so its copy stays.")
     if job.worktree is None or not job.worktree.exists():
@@ -68,10 +77,19 @@ def remove(job: Job, project: Project) -> None:
     if reason is not None:
         raise JobError(f"The copy of job {job.id} stays: {reason}.")
     try:
-        # Without --force, git looks once more, and refuses a copy that somebody locked.
-        run_git_write(job.common_dir, project.path, ["worktree", "remove", str(job.worktree)])
-    except GitError as error:
+        target = isolation.set_aside(jobwork.workspace_of(job), project.path)
+    except isolation.IsolationError as error:
         raise JobError(f"The copy of job {job.id} stays: {error}") from error
+    return target, _why_kept(replace(job, worktree=target), project, _places_in_use())
+
+
+def folders_set_aside() -> dict:
+    """Return where the folders are that were set aside, how many, and their size."""
+    root = paths.set_aside_root()
+    count = 0
+    if root.is_dir():
+        count = len(os.listdir(root))
+    return {"folder": str(root), "count": count, "size": size_of(root) if count else 0}
 
 
 def size_of(folder: Path) -> int:
@@ -124,12 +142,54 @@ def _why_kept(job: Job, project: Project | None, busy: list[str]) -> str | None:
         if not _is_merged(project.path, job):
             # Such as a pull request that was merged on GitHub.
             return NOT_PULLED if job.has_landed() else NOT_MERGED
+        link = copy / ".git"
+        if link.is_symlink() or not link.is_file() or not _leads_to(link, job.git_dir):
+            return NOT_GITS
         own = _only_here(job, project.path)
         if own:
             more = " and more" if len(own) > MAX_NAMED else ""
             return IGNORED + ", ".join(own[:MAX_NAMED]) + more
-    except GitError:
+        marked = _own_metadata(copy, project.path)
+        if marked is not None:
+            return METADATA + marked
+    except (GitError, OSError):
         return UNREADABLE
+    return None
+
+
+def _leads_to(link: Path, git_dir: Path) -> bool:
+    """Say whether a worktree's .git file has only what git wrote there."""
+    kind, _, place = link.read_text(encoding="utf-8", errors="replace").rstrip("\n").partition(": ")
+    return kind == "gitdir" and (link.parent / place).resolve() == git_dir.resolve()
+
+
+def _own_metadata(copy: Path, main: Path) -> str | None:
+    """Return the first file or folder with metadata that git does not keep and the project lacks.
+
+    That is also for files that are committed, and for the copy's own folder. Times are not looked at. Raises OSError if any
+    cannot be read.
+    """
+    left = [copy]
+    while left:
+        here = left.pop()
+        name = here.relative_to(copy)
+        if here.is_dir() and not here.is_symlink():
+            for inside in sorted(os.listdir(here), reverse=True):
+                left.append(here / inside)
+        found = metadata.of(here)
+        if not found and metadata.has_usual_mode(here):
+            continue
+        there = main / name
+        try:
+            is_same = (
+                (here == copy or _is_in_place(main, there))
+                and here.lstat().st_mode == there.lstat().st_mode
+                and found == metadata.of(there)
+            )
+        except (FileNotFoundError, NotADirectoryError):
+            is_same = False
+        if not is_same:
+            return "the folder itself" if here == copy else str(name)
     return None
 
 
@@ -166,7 +226,7 @@ def _is_elsewhere(copy: Path, main: Path, name: str) -> bool:
     """Say whether the project's own folder surely has the same at the same place. Any doubt means no.
 
     A link counts only if it leads to the same from both places. Raises OSError if either
-    cannot be read. Extended attributes, such as Finder tags, are not compared.
+    cannot be read. _own_metadata compares what is not in the bytes.
     """
     here = copy / name
     there = main / name

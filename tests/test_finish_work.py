@@ -155,7 +155,13 @@ def test_discard_keeps_the_changes_and_ends_the_job(world, web):
     assert answer.status_code == 200, answer.text
     after = answer.json()["job"]
     assert after["state"] == "cancelled" and after["branch"] is None and after["worktree"] is None
-    assert not done.worktree.exists() and not git(world.repo, "branch", "--list", "retep/*").strip()
+    kept = paths.set_aside_root() / made.id / world.repo.name
+    assert not done.worktree.exists() and (kept / "later.txt").read_text() == "by hand\n"
+    assert not git(world.repo, "branch", "--list", done.branch).strip()
+    branch = f"retep/set-aside/{made.id}"
+    assert git(world.repo, "show", f"{branch}:later.txt").strip() == "by hand"
+    assert str(kept) in after["note"].replace("/private/", "/") or str(kept.resolve()) in after["note"]
+    assert branch in after["note"] and git(kept, "rev-parse", "--abbrev-ref", "HEAD").strip() == branch
     assert git(world.repo, "rev-parse", "HEAD") == before
     patch = (paths.job_folder(made.id) / "diff.patch").read_text()
     assert "fake work" in patch and "by hand" in patch
@@ -336,7 +342,8 @@ def test_work_is_not_stranded_when_its_project_moves(world, web):
     assert git(moved, "show", f"retep/{made.id}:fake.txt").strip().split("\n") == ["fake work", "fake work"]
     answer = web.post(f"/jobs/{made.id}/discard")
     assert answer.status_code == 200, answer.text
-    assert not git(moved, "branch", "--list", "retep/*").strip()
+    assert not git(moved, "branch", "--list", f"retep/{made.id}").strip()
+    assert git(moved, "branch", "--list", "retep/set-aside/*").strip()
 
 
 def test_own_commits_that_would_go_along_are_named(github_repo, monkeypatch, capsys):

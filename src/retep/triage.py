@@ -28,6 +28,7 @@ ANSWERS = {
     "d": "done", "done": "done", "x": "drop", "drop": "drop", "delete": "drop", "k": "keep", "keep": "keep",
     "": "skip", "s": "skip", "skip": "skip", "q": "quit", "quit": "quit", "exit": "quit",
 }
+STATES = {"done": "done", "drop": "deleted"}
 SAID = {"done": "Done", "drop": "Dropped", "keep": "Kept"}
 HELP = (
     "d  done · x  drop it · k  keep it as it is · a day, such as friday or jan 3 · Enter  skip · q  stop\n"
@@ -107,18 +108,11 @@ def read_answer(text: str, now: float) -> tuple[str, float | None, bool] | None:
 
 
 def decide(daemon, entry: dict, action: str, due: float | None) -> dict:
-    """Carry out a decision and return the to-do."""
+    """Carry out a decision, in one request that is saved as a whole or not at all, and return the to-do."""
+    decision = {"state": STATES.get(action, "open"), "due": due}
     if entry["url"] is not None:
-        state = {"done": "done", "drop": "deleted"}.get(action, "open")
-        return daemon.post("/todos/canvas", {"url": entry["url"], "state": state, "due": due})["item"]
-    path = f"/todos/{entry['id']}/"
-    if action == "keep":
-        return daemon.post(path + "keep")["item"]
-    if action == "date":
-        daemon.post(path + "change", {"due": due})
-        # With a day, it need not be called new any more.
-        return daemon.post(path + "keep")["item"]
-    return daemon.post(path + "move", {"state": {"done": "done", "drop": "deleted"}[action]})["item"]
+        return daemon.post("/todos/canvas", {"url": entry["url"], **decision})["item"]
+    return daemon.post(f"/todos/{entry['id']}/decide", decision)["item"]
 
 
 def run_triage(args: list[str], as_json: bool) -> int:
@@ -175,16 +169,24 @@ def _ask_each(daemon, console: Console, entries: list[dict]) -> int:
                     group.append(other)
         if for_all and action != "skip" and not _is_sure(action, due, len(group)):
             continue
-        place += len(group)
         if action == "skip":
+            place += len(group)
             continue
         for each in group:
+            place += 1
             try:
                 item = decide(daemon, each, action, due)
             except client.RequestFailed as error:
                 failed += 1
-                print(f"  {first_line(each['title'], 70)}: {clean(error)}", file=sys.stderr)
+                print(f"  Not saved: {first_line(each['title'], 70)}: {clean(error)}", file=sys.stderr)
                 continue
+            except client.DaemonUnavailable as error:
+                # Without an answer, nobody knows about this one. Those before it are saved.
+                sent = type(error) is client.NoAnswer
+                what = "No answer came, so this may or may not be saved" if sent else "Not saved, because Retep's daemon is gone"
+                print(f"  {what}: {first_line(each['title'], 70)}", file=sys.stderr)
+                _sum_up(counts, len(entries) - place + 1, last_taken)
+                return 3
             counts[action] += 1
             if action in ("done", "drop"):
                 last_taken = item["id"]

@@ -1,6 +1,7 @@
 """Deciding about to-dos one by one, and refusing a daemon of another version. All to-dos are made up."""
 
 import json
+import sqlite3
 import time
 
 import pytest
@@ -135,6 +136,81 @@ def test_without_a_terminal_it_only_lists(desk, todos, monkeypatch, capsys):  # 
 def test_the_list_says_how_many_need_a_decision(desk, capsys):
     assert desk("todo", ["all"]) == 0
     assert "4 could use a quick decision: retep triage" in capsys.readouterr().out
+
+
+def snapshot(todos):  # noqa: F811
+    return [*todos.items(None), *todos.items("deleted")], todos.kept()
+
+
+def break_at_the_last_step(todos):  # noqa: F811
+    """Let the database refuse the last part of a decision, for as long as this trigger is there."""
+    todos._connection.execute(
+        "CREATE TRIGGER broken BEFORE INSERT ON meta WHEN NEW.key LIKE 'todo kept:%'"
+        " BEGIN SELECT RAISE(ABORT, 'made to fail'); END"
+    )
+
+
+@pytest.mark.parametrize("answer", ["friday", "d", "x", "k"])
+def test_a_decision_is_saved_as_a_whole_or_not_at_all(world, todos, answer):  # noqa: F811
+    now = time.time()
+    todos.add("Pay the bill", "Personal", now, now - DAY)
+    before = snapshot(todos)
+    action, due, _ = triage.read_answer(answer, now)
+    state = triage.STATES.get(action, "open")
+    break_at_the_last_step(todos)
+    with pytest.raises(sqlite3.Error, match="made to fail"):
+        todos.decide(1, now, state, due)
+    with pytest.raises(sqlite3.Error, match="made to fail"):
+        todos.decide_canvas("HW 5", "https://c.example/5", "MATH 1", now, state, due)
+    assert snapshot(todos) == before
+    todos._connection.execute("DROP TRIGGER broken")
+    assert todos.decide(1, now, state, due)["state"] == state
+
+
+class Unsteady:
+    """Passes requests on, but fails at one decision, before or after it is saved."""
+
+    def __init__(self, real, number, error, saved):
+        self.real, self.number, self.error, self.saved = real, number, error, saved
+
+    def get(self, path, timeout=0):
+        return self.real.get(path)
+
+    def post(self, path, body=None, timeout=0):
+        self.number -= 1
+        if self.number != 0:
+            return self.real.post(path, body)
+        if self.saved:
+            self.real.post(path, body)
+        raise self.error
+
+
+@pytest.mark.parametrize(
+    "error, saved, code, told",
+    [
+        (client.RequestFailed("The disk is full."), False, 1, "Not saved: Water the plants: The disk is full."),
+        (client.NoAnswer(), True, 3, "may or may not be saved: Water the plants"),
+        (client.NoAnswer(), False, 3, "may or may not be saved: Water the plants"),
+        (client.DaemonUnavailable(), False, 3, "Not saved, because Retep's daemon is gone: Water the plants"),
+    ],
+)
+def test_a_group_that_fails_midway_says_what_was_saved(desk, todos, monkeypatch, capsys, error, saved, code, told):  # noqa: F811
+    now = time.time()
+    todos.add("Water the plants", "Personal", now, now - 3 * DAY)
+    todos.add("Call the dentist", "Personal", now, now - 4 * DAY)
+    real = client.Client()
+    monkeypatch.setattr(client, "Client", lambda: Unsteady(real, 2, error, saved))
+    type_in(monkeypatch, "in 3 days all", "y", "q")
+    assert desk("triage", []) == code
+    said = capsys.readouterr()
+    late = {}
+    for item in todos.items():
+        late[item["title"]] = item["due"] < now if item["due"] else None
+    assert told in said.err and late["Pay the bill"] is False and late["Water the plants"] is not saved
+    if code == 1:
+        assert "2 given a date." in said.out and late["Call the dentist"] is False
+    else:
+        assert "1 given a date. 5 not looked at yet" in said.out and late["Call the dentist"] is True
 
 
 # A daemon of another version

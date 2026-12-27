@@ -1,13 +1,17 @@
 import os
+import re
 import signal
 import subprocess
+import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from conftest import git, make_project, make_repo
 
-from retep import isolation, paths
+from retep import gitio, isolation, metadata, paths
 from retep.isolation import IsolationError
 
 
@@ -295,17 +299,34 @@ def test_repository_without_commits_is_refused_with_one_line(tmp_path):
     assert str(caught.value) == "app has no commit to start from."
 
 
-def test_failed_creation_leaves_nothing(repo):
+def break_checkout(repo):
     commit_file(repo, ".gitattributes", "*.bin filter=broken\n")
     commit_file(repo, "large.bin", "x\n")
     git(repo, "config", "filter.broken.smudge", "false")
     git(repo, "config", "filter.broken.required", "true")
+
+
+def test_failed_creation_makes_room_and_deletes_nothing(repo, monkeypatch):
+    break_checkout(repo)
+    path = paths.worktree_folder("7f3a01")
+    real = isolation.run_git_write
+
+    def write(git_dir, work_tree, args, **more):
+        if args == isolation.CHECK_OUT:
+            # Somebody else's, while git is at work.
+            (path / "someone's.txt").write_text("only here\n")
+            tag(path)
+        return real(git_dir, work_tree, args, **more)
+
+    monkeypatch.setattr(isolation, "run_git_write", write)
     with pytest.raises(IsolationError) as caught:
         isolation.create(make_project(repo), "7f3a01", None)
     assert "\n" not in str(caught.value)
-    assert git(repo, "branch", "--list", "retep/*") == ""
-    assert len(git(repo, "worktree", "list").splitlines()) == 1
-    assert list((paths.home() / "worktrees").iterdir()) == []
+    assert not path.exists() and not git(repo, "branch", "--list", "retep/7f3a01")
+    kept = paths.set_aside_root() / "7f3a01" / "app"
+    assert (kept / "someone's.txt").read_text() == "only here\n" and "mine" in str(metadata.of(kept))
+    git(repo, "config", "filter.broken.smudge", "cat")
+    assert isolation.create(make_project(repo), "7f3a01", None).path == path.resolve()
 
 
 def test_existing_branch_is_refused_and_kept(repo):
@@ -315,30 +336,124 @@ def test_existing_branch_is_refused_and_kept(repo):
     assert git(repo, "branch", "--list", "retep/7f3a01") != ""
 
 
-def test_unrecorded_copy_is_removed_and_can_be_made_again(repo):
+def test_unrecorded_copy_is_set_aside_and_can_be_made_again(repo):
     project = make_project(repo)
     first = isolation.create(project, "7f3a01", None)
+    (first.path / "someone's.txt").write_text("only here\n")
     isolation.discard_unused(project, "7f3a01")
-    assert git(repo, "branch", "--list", "retep/*") == ""
-    assert len(git(repo, "worktree", "list").splitlines()) == 1
+    assert not git(repo, "branch", "--list", "retep/7f3a01")
+    kept = paths.set_aside_root() / "7f3a01" / "app"
+    assert (kept / "someone's.txt").read_text() == "only here\n"
+    assert str(kept.resolve()) in git(repo, "worktree", "list")
     isolation.discard_unused(project, "7f3a01")  # Nothing is left, which is fine.
-    assert isolation.create(project, "7f3a01", None) == first
+    again = isolation.create(project, "7f3a01", None)
+    assert (again.path, again.branch, again.base_commit) == (first.path, first.branch, first.base_commit)
 
 
-def test_copy_cut_off_during_the_checkout_is_removed(repo, monkeypatch):
+def tag(path, name="com.example.note", value="mine"):
+    """Give a file or folder an extended attribute."""
+    if sys.platform == "darwin":
+        subprocess.run(["/usr/bin/xattr", "-w", name, value, str(path)], check=True)
+    else:
+        os.setxattr(path, "user." + name, value.encode())
+
+
+def test_an_empty_folder_in_the_way_keeps_its_metadata(repo):
+    path = paths.worktree_folder("7f3a01")
+    path.mkdir()
+    tag(path)
+    about = path.stat().st_ino
+    workspace = isolation.create(make_project(repo), "7f3a01", None)
+    assert workspace.path == path.resolve() and "mine" not in str(metadata.of(path))
+    kept = paths.set_aside_root() / "7f3a01" / "app"
+    assert kept.stat().st_ino == about and "mine" in str(metadata.of(kept))
+
+
+@pytest.mark.parametrize("what", ["metadata", "file"])
+def test_what_appears_at_the_moment_of_cleaning_up_is_kept(repo, monkeypatch, what):
+    git(repo, "branch", "retep/7f3a01")
+    tip = git(repo, "rev-parse", "HEAD").strip()
+    path = paths.worktree_folder("7f3a01").resolve()
+    path.mkdir()
+    real = os.listdir
+
+    def look(folder):
+        found = real(folder)
+        if folder == path:
+            # Right after it was seen to be empty.
+            tag(path)
+            if what == "file":
+                (path / "late.txt").write_text("late\n")
+        return found
+
+    monkeypatch.setattr(isolation.os, "listdir", look)
+    isolation._put_leftovers_away((repo / ".git").resolve(), repo, path, "retep/7f3a01", tip)
+    assert "mine" in str(metadata.of(path))
+    assert what == "metadata" or (path / "late.txt").read_text() == "late\n"
+
+
+def test_an_empty_set_aside_folder_is_used_again_with_its_metadata(retep_home):
+    first = paths.new_set_aside_folder("7f3a01")
+    tag(first)
+    assert paths.new_set_aside_folder("7f3a01") == first and "mine" in str(metadata.of(first))
+    (first / "a").write_text("x")
+    second = paths.new_set_aside_folder("7f3a01")
+    assert second.name == "7f3a01.2" and (first / "a").exists()
+
+
+def test_no_code_deletes_a_folder():
+    """Any that has to is a decision, not an oversight."""
+    source = Path(isolation.__file__).parent
+    found = []
+    for file in sorted(source.rglob("*.py")):
+        if re.search(r"rmtree|\brmdir\(|removedirs|\"worktree\", \"remove\"|\"clean\", \"-", file.read_text()):
+            found.append(file.name)
+    assert found == []
+
+
+class KillsItsOwnCheckout:
+    """Starts programs as subprocess does, and kills the one checkout that it started itself.
+
+    Only by the object it got for it, which cannot stand for another program: until its end is
+    asked for, the system gives its number to nobody else.
+    """
+
+    def __init__(self, begun: Path):
+        self.begun = begun
+        self.killed = []
+
+    def __call__(self, command, **settings):
+        started = subprocess.Popen(command, **settings)
+        if command[-len(isolation.CHECK_OUT) :] == isolation.CHECK_OUT:
+            while not self.begun.exists():
+                assert started.poll() is None
+                time.sleep(0.02)
+            # Its own group, so the waiting filter ends too, and nothing else.
+            assert os.getpgid(started.pid) == started.pid != os.getpgid(0)
+            os.killpg(started.pid, signal.SIGKILL)
+            self.killed.append(started.pid)
+        return started
+
+
+def test_copy_cut_off_during_the_checkout_is_set_aside(repo, monkeypatch, tmp_path):
     commit_file(repo, ".gitattributes", "*.bin filter=fatal\n")
     commit_file(repo, "large.bin", "x\n")
-    # The filter's parent does the checkout, for the git that makes the worktree.
-    git(repo, "config", "filter.fatal.smudge", "kill -9 $(ps -o ppid= -p $PPID); cat")
+    begun = tmp_path / "begun"
+    git(repo, "config", "filter.fatal.smudge", f"touch '{begun}'; sleep 20; cat")
+    start = KillsItsOwnCheckout(begun)
     project = make_project(repo)
     with monkeypatch.context() as patch:
-        patch.setattr(isolation, "_discard", lambda *args: None)
+        patch.setattr(isolation, "_put_leftovers_away", lambda *args: None)
+        patch.setattr(gitio, "subprocess", SimpleNamespace(**{**vars(subprocess), "Popen": start}))
         with pytest.raises(IsolationError):
             isolation.create(project, "7f3a01", None)
+    assert len(start.killed) == 1
     assert git(repo, "branch", "--list", "retep/*") != ""
-    assert "locked" in git(repo, "worktree", "list", "--porcelain")
+    path = paths.worktree_folder("7f3a01")
+    (path / "someone's.txt").write_text("only here\n")
     git(repo, "config", "filter.fatal.smudge", "cat")
     isolation.discard_unused(project, "7f3a01")
+    assert (paths.set_aside_root() / "7f3a01" / "app" / "someone's.txt").read_text() == "only here\n"
     copy = isolation.create(project, "7f3a01", None)
     assert (copy.path / "large.bin").read_text() == "x\n"
 
@@ -441,9 +556,9 @@ def test_copies_of_one_project_are_made_one_at_a_time(tmp_path, monkeypatch):
     now_adding = []
     together = []
 
-    def slowly(common_dir, work_tree, args):
+    def slowly(common_dir, work_tree, args, **more):
         if args[:2] != ["worktree", "add"]:
-            return real(common_dir, work_tree, args)
+            return real(common_dir, work_tree, args, **more)
         now_adding.append(args)
         together.append(len(now_adding))
         time.sleep(0.1)

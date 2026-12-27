@@ -220,7 +220,7 @@ class Runner:
             return self._jobs.job(job_id)
 
     def discard(self, job_id: str) -> Job:
-        """Remove the worktree and branch of a job that has ended. Its record and diff stay."""
+        """Set aside the worktree and branch of a job that has ended. Its record and diff stay."""
         with self._lock_of(job_id):
             job = self._jobs.job(job_id)
             if job.state not in [*RESUMABLE, "cancelled"]:
@@ -230,7 +230,7 @@ class Runner:
             for attempt in self._jobs.attempts(job_id):
                 _end_earlier(job, attempt)
             job = self._find_copy(job)
-            jobwork.discard(job, self._project_of(job).path)
+            told = jobwork.discard(job, self._project_of(job).path)
             # A cancelled job cannot be resumed, which would find its work gone.
             self._jobs.move(
                 job_id,
@@ -239,16 +239,19 @@ class Runner:
                 worktree=None,
                 branch=None,
                 changed_files=[],
-                note=jobwork.add_note(job.note, "Its work was discarded. A copy of the changes is in diff.patch."),
+                note=jobwork.add_note(job.note, told),
             )
             return self._jobs.job(job_id)
 
     def clear_copy(self, job_id: str) -> Job:
-        """Remove the worktree of a finished job whose work is merged. All else stays."""
+        """Set aside the worktree of a finished job whose work is merged. All else stays."""
         with self._lock_of(job_id):
             job = self._jobs.job(job_id)
-            copies.remove(job, self._project_of(job))
-            note = jobwork.add_note(job.note, "Its copy of the project was cleared, because its work is merged.")
+            target, doubt = copies.set_aside(job, self._project_of(job))
+            told = f"Its copy of the project was cleared, because its work is merged. {jobwork.ASIDE.format(target)}"
+            if doubt is not None:
+                told += f" It changed while it was moved: {doubt}."
+            note = jobwork.add_note(job.note, told)
             landed_at = job.landed_at
             if job.changed_files and not job.has_landed():
                 # landing may not find it, and nothing is left to review.

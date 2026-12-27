@@ -791,7 +791,7 @@ COMMANDS: dict[str, Command] = {
     ),
     "jobs": Command(
         "jobs",
-        "List jobs, those of one project, or show one: jobs [<project> or <id>]. Free disk space: jobs copies.",
+        "List jobs, those of one project, or show one: jobs [<project> or <id>]. What they left on the disk: jobs copies.",
         jobcommands.run_jobs,
     ),
     "review": Command(

@@ -1,9 +1,9 @@
 """The daemon's routes for finished work, notes to remember and notifications.
 
-    POST /jobs/{id}/discard   {"job": Job}: its worktree and branch are gone, diff.patch stays
+    POST /jobs/{id}/discard   {"job": Job}: its worktree and branch are set aside, diff.patch stays
     GET  /copies              {"copies": [{"id", "project_name", "prompt", "state", "size": int, "kept": str | null}]}:
                               what finished jobs left, in bytes. kept says why a copy has to stay
-    POST /jobs/{id}/clear     {"job": Job}: its worktree is gone, its branch and diff.patch stay
+    POST /jobs/{id}/clear     {"job": Job}: its worktree is set aside, its branch and diff.patch stay
     POST /jobs/{id}/pull      body {"url"}: note the pull request made of it; {"job": Job}
     GET  /memories?project=   {"memories": [{"id", "project": str | null, "everywhere": bool, "text", "created_at"}]}
                               without a project, all of them; with one, also those for every project
@@ -66,7 +66,7 @@ def add_work_routes(app: FastAPI, runner: Runner, jobs: JobStore, store: Store) 
 
     @app.get("/copies")
     def list_copies():
-        return _answer(lambda: {"copies": copies.left_copies(jobs, store)})
+        return _answer(lambda: {"copies": copies.left_copies(jobs, store), "aside": copies.folders_set_aside()})
 
     @app.post("/jobs/{job_id}/clear")
     def clear_copy(job_id: str):

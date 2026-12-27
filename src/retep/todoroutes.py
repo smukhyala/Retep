@@ -1,6 +1,10 @@
 """The daemon's routes for the to-do list, all JSON.
 
     GET  /todos?done=        Todos. With done=1, finished ones too
+    GET  /todos/triage       {"entries": [as triage.queue has them]}
+    POST /todos/{id}/decide  body {"state": "open" | "done" | "deleted", "due"?}; {"item": Todo}.
+                             All of a decision or, with an error, nothing of it is saved
+    POST /todos/canvas       body {"url", "state", "due"?}; the same for Canvas work not on the list
     POST /todos/work         body {"text"}: what the person has to do, in their words; Added, and
                              "note": str | null if no model could be asked
     POST /todos/harvest      body {"text", "about"}: a paste, a mail or a note the person chose; Added
@@ -57,10 +61,13 @@ class MoveRequest(BaseModel):
     state: str
 
 
-class CanvasRequest(BaseModel):
-    url: str
+class DecisionRequest(BaseModel):
     state: Literal["open", "done", "deleted"]
     due: float | None = None
+
+
+class CanvasRequest(DecisionRequest):
+    url: str
 
 
 class SettingsRequest(BaseModel):
@@ -108,9 +115,9 @@ def add_todo_routes(app: FastAPI, harvester: Harvester, config: Config) -> None:
     def decide_canvas(body: CanvasRequest):
         return answer(lambda: {"item": harvester.decide_canvas(body.url, body.state, body.due, time.time())})
 
-    @app.post("/todos/{todo_id}/keep")
-    def keep(todo_id: int):
-        return answer(lambda: {"item": todos.keep(todo_id, time.time())})
+    @app.post("/todos/{todo_id}/decide")
+    def decide(todo_id: int, body: DecisionRequest):
+        return answer(lambda: {"item": todos.decide(todo_id, time.time(), body.state, body.due)})
 
     @app.post("/todos/work")
     def add_work(body: TextRequest):

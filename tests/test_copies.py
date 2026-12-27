@@ -14,7 +14,21 @@ from fastapi.testclient import TestClient
 from job_world import World
 from typer.testing import CliRunner
 
-from retep import cli, client, copies, copiescommand, daemon, landing, notifier, paths, status, waiting
+from retep import (
+    cli,
+    client,
+    copies,
+    copiescommand,
+    daemon,
+    isolation,
+    landing,
+    metadata,
+    notifier,
+    paths,
+    status,
+    waiting,
+)
+from retep.gitio import GitError
 from retep.planlimit import UsedUp
 from retep.runner import JobError
 
@@ -82,6 +96,9 @@ def test_a_merged_copy_is_cleared_and_its_branch_and_record_stay(world, web, tak
     assert after["state"] == "succeeded" and after["worktree"] is None and after["branch"] == job.branch
     assert "cleared" in after["note"]
     assert not job.worktree.exists() and str(job.worktree) not in git(world.repo, "worktree", "list")
+    aside = paths.set_aside_root() / job.id / world.repo.name
+    assert (aside / "node_modules" / "built").exists() and str(aside.resolve()) in after["note"]
+    assert web.get("/copies").json()["aside"]["count"] == 1
     assert job.branch in git(world.repo, "branch", "--list", "retep/*")
     assert (paths.job_folder(job.id) / "diff.patch").read_text() == diff
     assert web.get("/copies").json()["copies"] == []
@@ -384,6 +401,151 @@ def test_what_cannot_be_read_keeps_the_copy(world, web):
     assert (closed / "a").exists()
 
 
+# Metadata, and what comes at the last moment
+
+
+def xattr(path, name="com.example.tag", value="mine"):
+    if sys.platform == "darwin":
+        subprocess.run(["/usr/bin/xattr", "-w", name, value, str(path)], check=True)
+    else:
+        os.setxattr(path, "user." + name, value.encode())
+
+
+@pytest.mark.parametrize("place", ["fake.txt", "ignored", ".git", "."])
+def test_metadata_that_git_does_not_keep_keeps_the_copy(world, web, place):
+    job = finished(world)
+    merge(world, job)
+    if place == "ignored":
+        (paths.true_path(world.repo) / ".git" / "info" / "exclude").write_text("ignored\n")
+        for folder in (job.worktree, world.repo):
+            (folder / "ignored").write_text("x\n")
+    assert why(web, job) is None
+    xattr(job.worktree / place)
+    named = "the folder itself" if place == "." else place
+    assert why(web, job) == copies.METADATA + named
+    assert "mine" in str(metadata.of(job.worktree / place))
+    if place == ".git":
+        return  # The project has a folder there.
+    xattr(world.repo / place, value="other")
+    assert why(web, job) == copies.METADATA + named, "the same name with another value is not the same"
+    xattr(world.repo / place)
+    if place != ".":
+        assert why(web, job) is None
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="as on a Mac")
+@pytest.mark.parametrize("place", ["fake.txt", "."])
+def test_flags_and_access_lists_keep_the_copy(world, web, place):
+    job = finished(world)
+    merge(world, job)
+    target = job.worktree / place
+    os.chflags(target, 0x8000)  # hidden
+    assert why(web, job).startswith(copies.METADATA)
+    os.chflags(target, 0)
+    assert why(web, job) is None
+    subprocess.run(["/bin/chmod", "+a", "everyone deny delete", str(target)], check=True)
+    assert why(web, job).startswith(copies.METADATA)
+    subprocess.run(["/bin/chmod", "-N", str(target)], check=True)
+    assert why(web, job) is None
+
+
+def test_unusual_permissions_of_a_committed_file_keep_the_copy(world, web):
+    job = finished(world)
+    merge(world, job)
+    (job.worktree / "fake.txt").chmod(0o600)
+    assert why(web, job) == copies.METADATA + "fake.txt"
+
+
+def test_metadata_that_cannot_be_read_keeps_the_copy(world, web, monkeypatch):
+    job = finished(world)
+    merge(world, job)
+
+    def fail(path):
+        raise PermissionError(1, "no")
+
+    monkeypatch.setattr(metadata, "of", fail)
+    assert why(web, job) == copies.UNREADABLE
+
+
+def test_a_git_file_with_something_else_in_it_keeps_the_copy(world, web):
+    job = finished(world)
+    merge(world, job)
+    link = job.worktree / ".git"
+    link.write_text(link.read_text() + "a note of the person\n")
+    assert why(web, job) == copies.NOT_GITS
+
+
+@pytest.mark.parametrize("moment", ["before", "after"])
+@pytest.mark.parametrize("what", ["new file", "changed file", "metadata", "root metadata"])
+def test_what_changes_between_looking_and_moving_is_kept_and_told(world, web, monkeypatch, moment, what):
+    """The change comes right before git moves the folder, or right after."""
+    job = finished(world)
+    merge(world, job)
+    (paths.true_path(world.repo) / ".git" / "info" / "exclude").write_text("late\n")
+    real = isolation.run_git_write
+
+    def alter(folder):
+        if what == "new file":
+            (folder / "late").write_text("only here\n")
+        elif what == "changed file":
+            (folder / "fake.txt").write_text("only here\n")
+        elif what == "metadata":
+            xattr(folder / "fake.txt")
+        else:
+            xattr(folder)
+
+    def move(git_dir, work_tree, args, **more):
+        is_move = args[:2] == ["worktree", "move"]
+        if is_move and moment == "before":
+            alter(job.worktree)
+        answer = real(git_dir, work_tree, args, **more)
+        if is_move and moment == "after":
+            alter(Path(args[-1]))
+        return answer
+
+    monkeypatch.setattr(isolation, "run_git_write", move)
+    answer = web.post(f"/jobs/{job.id}/clear")
+    assert answer.status_code == 200, answer.text
+    assert "It changed while it was moved" in answer.json()["job"]["note"]
+    aside = paths.set_aside_root() / job.id / world.repo.name
+    if what == "new file":
+        assert (aside / "late").read_text() == "only here\n"
+    elif what == "changed file":
+        assert (aside / "fake.txt").read_text() == "only here\n"
+    else:
+        assert "mine" in str(metadata.of(aside / ("fake.txt" if what == "metadata" else ".")))
+
+
+def test_a_program_that_writes_on_after_the_move_loses_nothing(world, web, monkeypatch):
+    job = finished(world)
+    merge(world, job)
+    # As if it opened the file right after the programs were looked at.
+    monkeypatch.setattr(copies, "_places_in_use", lambda: [])
+    with open(job.worktree / "fake.txt", "a") as opened:
+        assert web.post(f"/jobs/{job.id}/clear").status_code == 200
+        opened.write("written late\n")
+    aside = paths.set_aside_root() / job.id / world.repo.name
+    assert (aside / "fake.txt").read_text().endswith("written late\n")
+
+
+def test_a_move_that_fails_leaves_the_copy_and_the_job(world, web, monkeypatch):
+    job = finished(world)
+    merge(world, job)
+    real = isolation.run_git_write
+
+    def fail(git_dir, work_tree, args, **more):
+        if args[:2] == ["worktree", "move"]:
+            raise GitError("the disk is gone")
+        return real(git_dir, work_tree, args, **more)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(isolation, "run_git_write", fail)
+        answer = web.post(f"/jobs/{job.id}/clear")
+    assert answer.status_code == 400 and "the disk is gone" in answer.json()["detail"]
+    assert (job.worktree / "fake.txt").exists() and world.jobs.job(job.id).worktree == job.worktree
+    assert web.post(f"/jobs/{job.id}/clear").status_code == 200
+
+
 def test_a_link_or_a_locked_copy_is_not_removed(world, web, tmp_path):
     job = finished(world)
     merge(world, job)
@@ -434,16 +596,18 @@ class Daemon:
         self.listed = listed
         self.refused = refused
         self.posts = []
+        self.aside = {"folder": "/made/up/set-aside", "count": 0, "size": 0}
 
     def get(self, path, timeout=0):
         assert path == "/copies"
-        return {"copies": self.listed}
+        return {"copies": self.listed, "aside": self.aside}
 
     def post(self, path, body=None, timeout=0):
         self.posts.append(path)
         if path.split("/")[2] in self.refused:
             raise client.RequestFailed("it has changes that are not committed")
-        return {"job": {}}
+        self.aside["count"] += 1
+        return {"job": {"note": "It is in /made/up/set-aside/x."}}
 
 
 def copy(job_id, size, kept=None):
@@ -460,10 +624,10 @@ def test_copies_are_shown_with_sizes_and_cleared_only_after_a_yes(monkeypatch):
     for typed in ("n\n", "\n", ""):
         output = shell(monkeypatch, stand_in, typed=typed).output
         assert "7f3a01" in output and "1.5 GB" in output and "its work is not merged" in output
-        assert "Nothing was removed" in output and stand_in.posts == []
+        assert "Nothing was changed" in output and stand_in.posts == []
     assert output.index("81c004") < output.index("99dd05") < output.index("[y/N]")
     result = shell(monkeypatch, stand_in, typed="y\n")
-    assert result.exit_code == 0 and "Cleared 2 copies, about 1.5 GB." in result.output
+    assert result.exit_code == 0 and "Set aside 2 copies, about 1.5 GB." in result.output
     assert stand_in.posts == ["/jobs/7f3a01/clear", "/jobs/81c004/clear"]
 
 
@@ -471,7 +635,24 @@ def test_a_copy_that_changed_since_is_named(monkeypatch):
     stand_in = Daemon([copy("7f3a01", 1_000_000), copy("81c004", 2_000_000)], refused=["7f3a01"])
     result = shell(monkeypatch, stand_in, typed="y\n")
     assert result.exit_code == 1
-    assert "7f3a01 stays: it has changes" in result.output and "Cleared 1 copy, about 2 MB." in result.output
+    assert "7f3a01 stays: it has changes" in result.output and "Set aside 1 copy, about 2 MB." in result.output
+
+
+def test_nothing_that_was_set_aside_is_called_safe_to_delete(monkeypatch):
+    stand_in = Daemon([copy("7f3a01", 1_000_000)])
+    stand_in.aside.update(count=3, size=5_000_000)
+    outputs = [shell(monkeypatch, stand_in, typed="y\n").output]
+    stand_in.listed = []
+    outputs.append(shell(monkeypatch, stand_in).output)
+    stand_in.listed = [copy("99dd05", 5_000, "its work is not merged")]
+    outputs.append(shell(monkeypatch, stand_in).output)
+    for output in outputs:
+        told = " ".join(output.split())
+        assert "4 folders are set aside, 5 MB, in /made/up/set-aside" in told
+        assert "can hold work that is nowhere else" in told and "changes made since" in told
+        assert "look into each folder" in told
+        for promise in ("Trash", "safe", "CAN GO", "nothing is lost", "move them", "open /"):
+            assert promise not in told, promise
 
 
 def test_json_only_lists(monkeypatch):

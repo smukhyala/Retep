@@ -2,7 +2,6 @@
 
 import os
 import shlex
-import shutil
 import threading
 import time
 from dataclasses import dataclass, replace
@@ -10,6 +9,7 @@ from pathlib import Path
 
 from retep import paths
 from retep.gitio import (
+    CHECK_OUT,
     WRITE_SECONDS,
     GitError,
     end_worktree_add,
@@ -61,14 +61,21 @@ def create(project: Project, job_id: str, from_ref: str | None) -> Workspace:
             raise IsolationError(f"Branch {branch} already exists.")
         path = paths.worktree_folder(job_id).resolve()
         try:
-            args = ["worktree", "add", "--quiet", "--no-track", "-b", branch]
+            if path.is_dir() and not os.listdir(path):
+                # Left over. Git would remove it if it failed, with any metadata it was given.
+                os.rename(path, paths.new_set_aside_folder(job_id) / project.path.name)
+            # Without the files at first. If that step fails, as it often does for a filter or a
+            # full disk, git would remove all that is in the folder, whoever put it there.
+            args = ["worktree", "add", "--quiet", "--no-track", "--no-checkout", "-b", branch]
             args.extend([str(path), base_commit])
             with _adding.setdefault(common_dir, threading.Lock()):
                 run_git_write(common_dir, project.path, args)
+            path.chmod(0o700)
             git_dir = Path(_line(path, ["rev-parse", "--absolute-git-dir"]))
+            run_git_write(git_dir, path, CHECK_OUT, filters=True)
             _settle(git_dir, path)
         except (GitError, OSError):
-            _discard(common_dir, project.path, path, branch)
+            _put_leftovers_away(common_dir, project.path, path, branch, base_commit)
             raise
     except (GitError, OSError, ValueError) as error:
         raise IsolationError(f"A copy of {project.name} could not be made: {error}") from error
@@ -84,8 +91,9 @@ def create(project: Project, job_id: str, from_ref: str | None) -> Workspace:
 
 
 def discard_unused(project: Project, job_id: str) -> None:
-    """Remove the copy of a create that Retep did not live to record, so nobody has used it.
+    """Make room after a create that Retep did not live to record, so its copy can be made again.
 
+    Nobody should have used that copy, but nothing proves it, so its folder is set aside.
     A branch with commits that are nowhere else is no such copy, and raises IsolationError.
     """
     branch = f"retep/{job_id}"
@@ -97,12 +105,11 @@ def discard_unused(project: Project, job_id: str) -> None:
         end_worktree_add(path)
         if not run_git(project.path, ["for-each-ref", ref]):
             return  # Git makes the branch first, so there is nothing else.
+        tip = _line(project.path, ["rev-parse", "--verify", ref])
         others = [f"--exclude={branch}", "--branches", "--tags", "--remotes", "HEAD"]
-        if run_git(project.path, ["rev-list", "--max-count=1", ref, "--not", *others]):
+        if run_git(project.path, ["rev-list", "--max-count=1", tip, "--not", *others]):
             raise IsolationError(f"Branch {branch} already exists.")
-        _discard(common_dir, project.path, path, branch)
-        # A git that was ended may have removed its worktree while its checkout wrote on.
-        shutil.rmtree(path, ignore_errors=True)
+        _put_leftovers_away(common_dir, project.path, path, branch, tip)
     except (GitError, OSError, ValueError) as error:
         raise IsolationError(f"An unfinished copy could not be removed: {error}") from error
 
@@ -144,15 +151,47 @@ def follow_move(project: Project, workspace: Workspace) -> Workspace:
     return replace(workspace, common_dir=common_dir, git_dir=git_dir)
 
 
-def remove(workspace: Workspace, main: Path) -> None:
-    """Remove a job's worktree and its branch, or raise IsolationError if either stays."""
-    ref = f"refs/heads/{workspace.branch}"
+def set_aside(workspace: Workspace, main: Path) -> Path:
+    """Move a job's worktree out of the way and return its new place, or raise IsolationError.
+
+    Retep deletes no worktree. Between looking into a folder and deleting it, a program could
+    still write there, and no system call does both at once. Moving it is one step that loses
+    nothing: what is written at that moment goes along. Git still knows the worktree, with
+    all it notes about it, until the person deletes the folder.
+    """
+    if (workspace.git_dir / "locked").exists():
+        raise IsolationError("somebody locked it with git worktree lock")
     try:
-        _discard(workspace.common_dir, main, workspace.path, workspace.branch)
-        if workspace.path.exists() or run_git(main, ["for-each-ref", ref]):
-            raise IsolationError("The worktree or its branch could not be removed.")
+        return _move_away(workspace.common_dir, main, workspace.path, [])
     except (GitError, OSError) as error:
-        raise IsolationError(f"The work could not be removed: {error}") from error
+        raise IsolationError(f"it could not be moved: {error}") from error
+
+
+def retire_branch(common_dir: Path, main: Path, branch: str) -> str:
+    """Rename a discarded job's branch, so that no commit is lost, and return its new name."""
+    base = f"retep/{paths.SET_ASIDE}/{branch.removeprefix('retep/')}"
+    number = 1
+    while True:
+        name = base if number == 1 else f"{base}.{number}"
+        if not run_git(main, ["for-each-ref", f"refs/heads/{name}"]):
+            # Also for a worktree on it. Unlike -M, this refuses a name that was taken meanwhile.
+            run_git_write(common_dir, main, ["branch", "-m", branch, name])
+            return name
+        number += 1
+
+
+def _move_away(common_dir: Path, main: Path, path: Path, options: list[str]) -> Path:
+    """Let git move a worktree to a new folder, and return where it is then."""
+    parent = paths.new_set_aside_folder(path.name).resolve()
+    target = parent / main.name
+    try:
+        run_git_write(common_dir, main, ["worktree", "move", *options, str(path), str(target)])
+    except GitError:
+        if not target.exists():
+            raise
+        # The folder went, but git may still look for it in the old place.
+        run_git_write(common_dir, main, ["worktree", "repair", str(target)])
+    return target
 
 
 def tracked_files(workspace: Workspace) -> list[str]:
@@ -286,21 +325,26 @@ def _settle(git_dir: Path, path: Path) -> None:
         os.utime(git_dir / "index")
 
 
-def _discard(common_dir: Path, main: Path, path: Path, branch: str) -> None:
-    """Remove what a failed create left. The branch did not exist before it."""
-    for args in [
+def _put_leftovers_away(common_dir: Path, main: Path, path: Path, branch: str, tip: str) -> None:
+    """Make room for a copy after a create that failed or was cut off, without deleting anything.
+
+    What is left is moved. An empty folder stays where it is, with its metadata, until the next
+    copy is made.
+    """
+    if path.exists() and os.listdir(path):
         # Twice, because git locks a worktree while making it.
-        ["worktree", "remove", "--force", "--force", str(path)],
-        ["branch", "--quiet", "-D", branch],
-    ]:
         try:
-            run_git_write(common_dir, main, args)
+            _move_away(common_dir, main, path, ["--force", "--force"])
         except GitError:
-            pass  # It was not made, or git removed it already.
-    try:
-        path.rmdir()
-    except OSError:
-        pass
+            # Git does not know it as a worktree.
+            os.rename(path, paths.new_set_aside_folder(path.name) / main.name)
+        if run_git(main, ["for-each-ref", f"refs/heads/{branch}"]):
+            retire_branch(common_dir, main, branch)
+        return
+    # Nothing is on the branch but the commit it started from, or this is refused.
+    if run_git(main, ["for-each-ref", f"refs/heads/{branch}"]):
+        run_git_write(common_dir, main, ["worktree", "prune"])
+        run_git_write(common_dir, main, ["update-ref", "-d", f"refs/heads/{branch}", tip])
 
 
 def _stage(workspace: Workspace) -> None:

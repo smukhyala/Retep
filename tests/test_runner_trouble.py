@@ -525,7 +525,7 @@ def test_job_of_a_moved_project_goes_on(running, tmp_path, action):
     if action == "discard":
         running.runner.discard(job.id)
         assert not done.worktree.exists()
-        assert git(moved, "branch", "--list", "retep/*") == ""
+        assert git(moved, "branch", "--list", f"retep/{job.id}") == ""
         return
     running.runner.resume(job.id, "fake:edit")
     done = running.wait(job.id)

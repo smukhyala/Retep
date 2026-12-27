@@ -157,16 +157,7 @@ class Harvester:
         if work is None:
             raise ValueError("Canvas does not list that any more.")
         title = todo.tidy_title(f"{work['name']} ({work['course']})")
-        item = self.todos.add(title, "School", now, work["due_at"], "canvas", url, work["course"])
-        if item is None:
-            for known in [*self.todos.items(None), *self.todos.items("deleted")]:
-                if known["source"] == "canvas" and known["source_key"] == url:
-                    item = known
-        if due is not None:
-            self.todos.change(item["id"], due=due)
-        # From here on it is the person's, so it does not leave by itself.
-        self.todos.move(item["id"], state, now)
-        return self.todos.keep(item["id"], now)
+        return self.todos.decide_canvas(title, url, work["course"], now, state, due)
 
     def _on_canvas(self) -> list[dict]:
         found = []

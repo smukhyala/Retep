@@ -143,7 +143,7 @@ TOPICS: dict[str, Topic] = {
         [
             ("/jobs", "All jobs, newest first."),
             ("/jobs PuzzleEngine", "Only those of one project."),
-            ("/jobs copies", "What finished jobs left on your disk, with sizes. Clears what is merged, and asks first."),
+            ("/jobs copies", "What finished jobs left on your disk, with sizes. Sets aside what is merged, and asks first. It deletes nothing."),
             ("/jobs e8a40d", "One job's report, branch and next step."),
             ("/review e8a40d", "See what changed, run the tests, then open a pull request, ask for a fix or drop it."),
             ("/notify on", "A notification when a job ends or an agent needs you. Off until you turn it on."),

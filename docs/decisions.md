@@ -280,9 +280,16 @@ Claude made these without asking Sanjay, on 21 and 22 December 2026. Each line s
 - **I58** Before an upgrade, the database is copied to `retep.db.version-<n>`, or `.2`, `.3` and so on if that name is taken. No file that is there is changed or removed. The copy is checked and made durable with its folder first; if any of that fails, there is no upgrade. An equal earlier copy is used only if it is a plain file with a single name.
   - Why: An older Retep refuses the newer database, so without a copy there is no way back.
   - If wrong: the copies can be deleted by hand. To go back, stop the daemon, remove `retep.db-wal` and `retep.db-shm`, and put a copy in the place of `retep.db`.
-- **I59** `jobs copies` keeps a copy if git ignores anything in it that the project's own folder does not have at the same place, with the same bytes, kind and permissions. The names of folders, such as `node_modules`, prove nothing. Only what Python compiled from a source beside it is left out.
-  - Why: `git worktree remove` deletes ignored files without asking.
-  - If wrong: copies with a `.venv` or packages of their own stay until the person removes those.
+- **I59** Retep deletes no worktree and no commit. `jobs copies`, a discarded job and a copy that could not be finished only move the folder to `worktrees/set-aside`, as git's own worktree, and a discarded branch is renamed to `retep/set-aside/<id>`. The person deletes them.
+  - Why: No system call looks into a folder and deletes it in one step, so something written between the two would be lost. Moving is a single step, and what is written at that moment goes along.
+  - If wrong: a command that empties the folder could be added. It would have to accept that gap, and say so.
+- **I60** `jobs copies` offers a copy only if the project's own folder has everything in it that git does not keep: ignored files with the same bytes, kind and permissions, and extended attributes, flags and access lists of any file and of the folder itself. The names of folders, such as `node_modules`, prove nothing. Only what Python compiled from a source beside it is left out, and the attribute `com.apple.provenance`, which macOS sets by itself. Times are not compared.
+  - Why: The person will delete the folder one day, and should be told what is only there.
+  - If wrong: copies with a `.venv` or packages of their own stay where they are.
+- **I61** After the move, Retep looks once more, and the job's note says what changed. It never calls a folder that was set aside safe to delete.
+- **I62** A worktree is made without files first, and filled in a second step.
+  - Why: If filling it fails, `git worktree add` removes the folder with all that is in it by then.
+- **I63** Each answer in `triage` is saved in one step or not at all. If no answer comes from the daemon, `triage` stops, names the item it cannot be sure of, and counts only what was confirmed.
 
 ## Used-up plans
 

@@ -232,7 +232,7 @@ def _choose(daemon: client.Client, path: str, job: dict, diff: str) -> int:
         elif job["state"] != "cancelled" and not jobrender.is_cleared(job):
             choices.append(("fix <what>", "ask the agent for a change"))
         if job["worktree"]:
-            choices.append(("discard", "remove its branch and copy"))
+            choices.append(("discard", "set its branch and copy aside"))
         if not choices:
             return 0
         print()
@@ -422,16 +422,18 @@ def _unsaved(job: dict) -> list[str] | None:
 
 
 def _discard(daemon: client.Client, path: str, job: dict) -> bool:
-    print(f"This removes the branch {clean(job['branch'])} and the job's copy of the project.")
-    print("The job stays in the list, with a copy of its changes in diff.patch.")
+    print(f"This sets aside the branch {clean(job['branch'])} and the job's copy of the project, and ends the job.")
+    print("Nothing is deleted. The job stays in the list, with a copy of its changes in diff.patch.")
     if job.get("pull_request"):
         print("The pull request on GitHub stays open.")
     if not jobcommands._commands()._ask_yes("Discard this work?", sys.stdout):
-        print("Nothing was removed.")
+        print("Nothing was changed.")
         return False
     daemon.post(path + "/discard", timeout=DISCARD_TIMEOUT)
-    folder = daemon.get(path)["folder"]
-    print(f"Discarded. The changes are kept in {clean(folder)}/diff.patch")
+    told = daemon.get(path)
+    print(f"Discarded. The changes are kept in {clean(told['folder'])}/diff.patch")
+    if told["job"]["note"]:
+        print(clean(told["job"]["note"]))
     return True
 
 

@@ -16,6 +16,8 @@ REPOSITORY_VARIABLES = ["GIT_COMMON_DIR", "GIT_DIR", "GIT_INDEX_FILE", "GIT_WORK
 WRITE_SECONDS = 300
 # How long git may take to remove its lock files after it was told to end.
 END_SECONDS = 5
+# Fills a new worktree, as "git worktree add" would.
+CHECK_OUT = ["reset", "--hard", "--quiet", "--no-recurse-submodules"]
 # Every hook that a local command can run.
 HOOK_EVENTS = [
     "applypatch-msg",
@@ -53,10 +55,10 @@ def run_git(path: Path, args: list[str], timeout: float = 10) -> str:
     return result.stdout
 
 
-def run_git_write(git_dir: Path, work_tree: Path, args: list[str]) -> str:
+def run_git_write(git_dir: Path, work_tree: Path, args: list[str], filters: bool = False) -> str:
     """Run a git command that writes, with this git data and folder whatever .git says.
 
-    No hook or signing program runs, and no filter except while "worktree" makes a copy.
+    No hook or signing program runs, and no filter unless filters says so, to check files out.
     Undecodable bytes in the output become surrogates, so that names can be given back.
     """
     where = ["-C", str(work_tree), "--git-dir", str(git_dir), "--work-tree", str(work_tree)]
@@ -70,7 +72,7 @@ def run_git_write(git_dir: Path, work_tree: Path, args: list[str]) -> str:
     pairs = []
     for name in _configured_names("hook", where, WRITE_SECONDS):
         pairs.append((f"hook.{name}.enabled", "false"))
-    if args[0] != "worktree":
+    if not filters:
         pairs.extend(_filters_off(where, WRITE_SECONDS))
     result = _run(where, args, WRITE_SECONDS, _variables(pairs), "surrogateescape")
     if result.returncode != 0:
@@ -87,7 +89,7 @@ def is_running_in(git_dir: Path, work_tree: Path) -> bool:
 
 
 def end_worktree_add(path: Path) -> None:
-    """End a git that an earlier Retep left making a worktree at path, and wait until it is gone.
+    """End a git that an earlier Retep left making or filling a worktree at path, and wait until it is gone.
 
     A large checkout can take minutes, for a copy that is thrown away. Any other git in the
     folder is only waited for.
@@ -107,7 +109,8 @@ def end_worktree_add(path: Path) -> None:
             try:
                 command = process.cmdline()
                 # _run made it the leader of a group, which also has the filters it started.
-                is_ours = "worktree" in command and "add" in command and str(path) in command
+                is_making = ("worktree" in command and "add" in command) or CHECK_OUT[-1] in command
+                is_ours = is_making and str(path) in command
                 if is_ours and os.getpgid(process.pid) == process.pid:
                     os.killpg(process.pid, number)
             except (psutil.Error, OSError):
