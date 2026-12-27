@@ -233,11 +233,15 @@ def test_what_happened_since_yesterday_by_project(desk, capsys):
         desk.todos.move(item["id"], "done", at)
     deleted = desk.todos.add("Dropped", "Projects", start, project="engine")
     desk.todos.move(deleted["id"], "deleted", start + 5)
+    for title, due in (("Handed in", start), ("Undated practice", None)):
+        item = desk.todos.add(title, "School", start - 99, due, "canvas", f"https://c.example/{title}")
+        desk.todos.move(item["id"], "done", start + 5, "canvas")
     assert commands.dispatch("status", ["yesterday"]) == 0
     said = capsys.readouterr().out
+    assert "no longer open on Canvas: Handed in" in said
     for there in ("engine", "5 commits", "#14 Faster parser", "job done: Speed it up (aaaa01)", "retep jobs <id>", "Sent on and 1 more", "Email Sam", "Buy milk"):
         assert there in said, there
-    for hidden in ("Long ago", "other", "Old", "Still going", "Too old", "Dropped", "Of a job", "Before midnight", "retep/", "#15"):
+    for hidden in ("Long ago", "other", "Old", "Still going", "Too old", "Dropped", "Of a job", "Before midnight", "retep/", "#15", "Undated practice"):
         assert hidden not in said, hidden
     assert commands.dispatch("status", ["yesterday", "--json"]) == 0
     answer = json.loads(capsys.readouterr().out)

@@ -15,6 +15,7 @@ import socket
 import subprocess
 import sys
 import time
+from functools import cache
 from pathlib import Path
 
 from retep import client, config, launchd, paths, processes
@@ -36,6 +37,10 @@ class NotSetUp(Exception):
 
 class LaunchFailed(Exception):
     """The daemon did not start or stop. The message is one line to show."""
+
+
+class OtherVersion(Exception):
+    """The daemon that runs is not of this version. The message is one line to show."""
 
 
 def ensure_running(quietly: bool = False) -> None:
@@ -181,6 +186,25 @@ def code_version() -> str:
         digest.update(str(file.relative_to(folder)).encode() + b"\0")
         digest.update(file.read_bytes() + b"\0")
     return digest.hexdigest()[:16]
+
+
+@cache
+def own_version() -> str:
+    """Return the code_version this process began with. An update changes the files, not the process."""
+    return code_version()
+
+
+def check_version() -> None:
+    """Raise OtherVersion if a daemon runs that is not of this process's version.
+
+    It would leave out what it does not know, such as the model for a job, without a word.
+    """
+    own = own_version()
+    if is_running() and client.Client().get("/health").get("code") != own:
+        raise OtherVersion(
+            "Nothing was done: the background service runs another version of Retep. Run: retep daemon restart."
+            " Running jobs go on. If you did that already, leave this window's Retep with /quit and open it again."
+        )
 
 
 def _environment() -> dict[str, str]:

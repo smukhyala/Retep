@@ -269,6 +269,21 @@ Claude made these without asking Sanjay, on 21 and 22 December 2026. Each line s
   - Why: The stored facts hold only the last five commits of one branch. An agent's commit counts once the person has taken it over.
   - If wrong: change `_commits` in `yesterday.py`.
 
+- **I55** `triage` asks about late, new and forgotten to-dos, and Canvas work without a due date, one by one. Each answer counts at once, an answer for a whole group needs a yes, and no model is asked.
+  - Why: The list fills itself, so what it needs from the person is decisions, and those should take a key each.
+  - If wrong: `todo` has a command for every one of these answers.
+- **I56** An item kept in `triage` is not asked about for two weeks, unless it becomes late meanwhile. This is stored in the table `meta`, which needs no new database version.
+  - If wrong: change `KEEP_DAYS` in `triage.py`.
+- **I57** Every command that needs the daemon, except `stop`, is refused while a daemon of another version runs.
+  - Why: The older one ignores what it does not know, so a job would run with another model than asked for, without a word.
+  - If wrong: set `any_version` for a command in `commands.py`.
+- **I58** Before an upgrade, the database is copied to `retep.db.version-<n>`, or `.2`, `.3` and so on if that name is taken. No file that is there is changed or removed. The copy is checked and made durable with its folder first; if any of that fails, there is no upgrade. An equal earlier copy is used only if it is a plain file with a single name.
+  - Why: An older Retep refuses the newer database, so without a copy there is no way back.
+  - If wrong: the copies can be deleted by hand. To go back, stop the daemon, remove `retep.db-wal` and `retep.db-shm`, and put a copy in the place of `retep.db`.
+- **I59** `jobs copies` keeps a copy if git ignores anything in it that the project's own folder does not have at the same place, with the same bytes, kind and permissions. The names of folders, such as `node_modules`, prove nothing. Only what Python compiled from a source beside it is left out.
+  - Why: `git worktree remove` deletes ignored files without asking.
+  - If wrong: copies with a `.venv` or packages of their own stay until the person removes those.
+
 ## Used-up plans
 
 - **W1** A job that stopped because its plan is used up goes on by itself only after `resume --after-reset`, and only once. If the plan is used up again, the person is asked again.
@@ -308,6 +323,13 @@ Claude made these without asking Sanjay, on 21 and 22 December 2026. Each line s
 - **S6** `context` leaves out a job whose task is a to-do from a mail, a note or a paste, also once the to-do is deleted.
   - Why: Otherwise words that others wrote reach every later session through the list of jobs.
   - If wrong: `jobs` shows all of them to the person.
+
+- **S7** Disconnecting Granola, or the last mail account, also turns off looking through it for to-dos. Connecting again does not turn it on.
+  - Why: The yes was given for that connection.
+  - If wrong: `todo auto granola on` turns it on again.
+- **S8** Whether a batch of mail or notes may be sent is checked in one step with noting that it begins, while no setting can change. After an "off", a disconnection or a blocked sender is confirmed, no batch with that begins. One that began before cannot be taken back, its to-dos still appear, and the person is told.
+  - Why: Between a separate check and the sending, an "off" could go unnoticed. Waiting for the model instead would hold up the "off" for minutes.
+  - If wrong: `Harvester._begin` is the only place that decides.
 
 ## Claude Code (plan 4)
 

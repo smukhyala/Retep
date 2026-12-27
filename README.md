@@ -60,6 +60,7 @@ Every command works in the shell, as `retep status`, and in the interface, as `/
 | `connect school <folder>`, `connect school off` | Choose a folder with a folder per term in it, such as `Fall2026`. Nothing else in it is looked at |
 | `work <what you need to do>` | Sort what you say into your to-do list, with dates and categories |
 | `todo`, `todo all` | What is due and new, or everything by category. `todo <number>` shows one, and `todo week` looks back on the week, with projects and jobs. Also `add`, `complete`, `assign date`, `move`, `delete`, `run` and `auto` |
+| `triage` | Go through late, new and forgotten to-dos, and Canvas work without a due date, one by one: done, a new day, keep, drop or skip. Uses no model. `--json` only lists |
 | `harvest`, `harvest mail <id>` | Find to-dos in notes you copied, or in one mail |
 | `do <number>` | Act on one of the things that `today` or the opening screen put first, whichever you saw last. It opens it, or suggests a job and asks before starting it |
 | `school` | List courses by term, and the documents changed last. Only names and dates are read |
@@ -88,7 +89,7 @@ Every command works in the shell, as `retep status`, and in the interface, as `/
 | `projects disallow <name>` | Refuse new jobs there |
 | `run <project> <task>` | Start a job. Options: `--profile read`, `edit` (the default) or `edit+network`, `--from REF`, `--agent codex` (the default) or `claude`, `--model NAME` in that agent's own words, `--follow`. With `--follow` it exits with 1 unless the job succeeds |
 | `jobs`, `jobs <project>`, `jobs <id>` | List jobs, newest first, also those of one project alone, or show one with its report, branch, changed files and next step |
-| `jobs copies` | Show the copies that finished jobs left, with their sizes, and clear those whose work is merged, after asking. One with uncommitted or unmerged work stays. `--json` only lists |
+| `jobs copies` | Show the copies that finished jobs left, with their sizes, and clear those whose work is merged, after asking. One with uncommitted or unmerged work stays, and one with ignored files that your own folder does not have in the same form, such as its own `.venv`. `--json` only lists |
 | `review`, `review <id>` | List the jobs whose changes wait for you, or show what one changed, then run the tests, open a pull request, ask for a fix or discard the work. Each asks first. `--diff` prints the changes at once |
 | `handoff <project or id>` | Go on with a Claude session in Codex, or the other way, in the same folder. `--show` prints what the other agent would be told, `--to` chooses it |
 | `remember <project> <note>`, `remember` | Keep a note that every new agent job there gets, or list the notes. `--everywhere` is for all projects |

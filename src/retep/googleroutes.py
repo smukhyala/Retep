@@ -68,6 +68,9 @@ def add_google_routes(app: FastAPI, store: Store, config: Config) -> None:
             if on:
                 accounts.append(address)
             latest.google = accounts
+            if not accounts:
+                # Whoever connects an account later is asked again.
+                latest.todo_mail = False
 
         liveconfig.change(config, apply)
 

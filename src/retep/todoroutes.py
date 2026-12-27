@@ -9,7 +9,9 @@
     POST /todos/later        body {"text"}: a task to do in Skydive later; {"item": Todo}
     POST /todos/{id}/change  body {"category"?, "due"?, "no_due"?, "title"?, "job_id"?}; {"item": Todo}
     POST /todos/{id}/move    body {"state": "open" | "done" | "deleted"}; {"item": Todo}
-    GET  /todos/settings     {"mail", "granola", "jobs": bool, "block": [str], "error": str | null}
+    GET  /todos/settings     {"mail", "granola", "jobs": bool, "block": [str], "error": str | null,
+                             "sending": "mail" | "granola" | null}. sending is what the model has now.
+                             After a switch is confirmed off, nothing more of its kind is sent
     POST /todos/settings     body {"name", "on"} or {"block" or "unblock": str}; the same
 
     Todos  {"items": [Todo], "left": [Todo], "off_list": [str], "error": str | null}, and Todo
@@ -19,6 +21,7 @@
 """
 
 import time
+from typing import Literal
 
 from fastapi import FastAPI
 from fastapi.responses import JSONResponse
@@ -54,6 +57,12 @@ class MoveRequest(BaseModel):
     state: str
 
 
+class CanvasRequest(BaseModel):
+    url: str
+    state: Literal["open", "done", "deleted"]
+    due: float | None = None
+
+
 class SettingsRequest(BaseModel):
     name: str | None = None
     on: bool = False
@@ -72,7 +81,7 @@ def add_todo_routes(app: FastAPI, harvester: Harvester, config: Config) -> None:
             return JSONResponse(status_code=400, content={"detail": " ".join(str(error).split())[:300]})
 
     def settings() -> dict:
-        state = {"block": config.todo_block, "error": harvester.error}
+        state = {"block": config.todo_block, "error": harvester.error, "sending": harvester.sending}
         for name, field in SWITCHES.items():
             state[name] = getattr(config, field)
         return state
@@ -86,7 +95,22 @@ def add_todo_routes(app: FastAPI, harvester: Harvester, config: Config) -> None:
         for item in todos.items("done"):
             if item["moved_by"] == "canvas" and item["finished_at"] > now - LEFT_SECONDS:
                 left.append(item)
-        return {"items": items, "left": left, "off_list": todos.off_list(), "error": harvester.error}
+        return {"items": items, "left": left, "off_list": todos.off_list(), "error": harvester.error,
+                "to_sort": len(harvester.to_sort(now))}
+
+    @app.get("/todos/triage")
+    def to_sort() -> dict:
+        now = time.time()
+        harvester.follow_canvas(now)
+        return {"entries": harvester.to_sort(now)}
+
+    @app.post("/todos/canvas")
+    def decide_canvas(body: CanvasRequest):
+        return answer(lambda: {"item": harvester.decide_canvas(body.url, body.state, body.due, time.time())})
+
+    @app.post("/todos/{todo_id}/keep")
+    def keep(todo_id: int):
+        return answer(lambda: {"item": todos.keep(todo_id, time.time())})
 
     @app.post("/todos/work")
     def add_work(body: TextRequest):
@@ -168,6 +192,10 @@ def add_todo_routes(app: FastAPI, harvester: Harvester, config: Config) -> None:
         def work() -> dict:
             if body.name is not None and body.name not in SWITCHES:
                 raise ValueError("Choose one of: " + ", ".join(SWITCHES))
+            if body.name == "granola" and body.on and not config.granola:
+                raise ValueError("Granola is not connected. First: retep connect granola")
+            if body.name == "mail" and body.on and not config.google:
+                raise ValueError("No mail account is connected. First: retep connect google")
             liveconfig.change(config, apply)
             return settings()
 

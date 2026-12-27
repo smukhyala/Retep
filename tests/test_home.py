@@ -191,7 +191,7 @@ def test_what_is_wrong_with_the_daemon_is_told_above_the_prompt(todos, monkeypat
     monkeypatch.setattr(launcher, "ensure_running", lambda quietly: None)
     interface = Interface()
     interface._wake()
-    monkeypatch.setattr(launcher, "code_version", lambda: "older")
+    monkeypatch.setattr(launcher, "own_version", lambda: "older")
     interface._wake()
     running[0] = False
     interface._wake()

@@ -10,7 +10,7 @@ from dataclasses import asdict
 from rich.console import Group, RenderableType
 from rich.text import Text
 
-from retep import config, launcher, paths, status, today, todocommands, waiting
+from retep import config, launcher, paths, status, today, todocommands, triage, waiting
 from retep.jobstore import JobStore, paths_to_text
 from retep.render import add_section, clean, due_when, event_rows, first_line, grid, header, primary
 from retep.store import Store
@@ -25,7 +25,7 @@ def read(now: float) -> dict:
     """Return what is stored, without changing anything.
 
     {"view", "jobs"} are what GET /status and /jobs have, "first" is what today.first_items
-    returns, "listed" what also_to_do returns, "open" the number of open to-dos, and "chosen" what
+    returns, "listed" what also_to_do returns, "open" the number of open to-dos, "to_sort" how many need a decision, and "chosen" what
     today.pick returns. Raises launcher.NotSetUp, config.ConfigError, or RuntimeError if there is no
     database that this version can read.
     """
@@ -48,6 +48,8 @@ def read(now: float) -> dict:
             jobs.append(waiting.add_to(paths_to_text(asdict(job))))
         todos = todo_store.items()
         off_list = todo_store.off_list()
+        every_todo = [*todo_store.items(None), *todo_store.items("deleted")]
+        to_sort = triage.queue(every_todo, todo_store.kept(), view["assignments"], now)
     # Pull requests are not stored, so only `today` knows them.
     found = {
         "jobs": view["jobs"], "projects": view, "todos": todos, "off_list": off_list,
@@ -59,6 +61,7 @@ def read(now: float) -> dict:
     return {
         "view": view, "jobs": jobs, "chosen": chosen, "first": first,
         "listed": also_to_do(todos, chosen["due_this_week"], first, now), "open": len(todos),
+        "to_sort": len(to_sort),
     }
 
 
@@ -119,6 +122,9 @@ def render_home(stored: dict, now: float, limit: int = MAX_LISTED) -> Renderable
         parts.append(Text(f"  {note} with one: /todo complete <its to-do number>", style="dim"))
     elif stored["open"] == 0:
         parts.append(Text("\nYour to-do list is empty. Add something: /work <what you need to do>", style="dim"))
+    if stored["to_sort"]:
+        need = "1 needs" if stored["to_sort"] == 1 else f"{stored['to_sort']} need"
+        parts.append(Text(f"  {need} a quick decision: /triage", style="dim"))
     parts.append(Text(""))
     parts += _other_lines(stored, now)
     tips = "/today checks your accounts too · /guide · /help"

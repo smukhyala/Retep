@@ -8,6 +8,7 @@ from pathlib import Path
 from retep import schema, todo
 
 STATES = ("open", "done", "deleted")
+KEPT = "todo kept:"  # and the number, in the table meta
 CHANGEABLE = ("title", "category", "due", "is_new", "project", "job_id", "found_due")
 
 
@@ -108,6 +109,23 @@ class TodoStore:
                 (state, None if state == "open" else now, by, todo_id),
             )
             return self._one(todo_id)
+
+    def keep(self, todo_id: int, now: float) -> dict:
+        """Note that the person looked at a to-do and leaves it as it is. Return it."""
+        with self._writing():
+            self._connection.execute("UPDATE todos SET is_new = 0 WHERE id = ?", (todo_id,))
+            item = self._one(todo_id)
+            self._connection.execute("INSERT OR REPLACE INTO meta VALUES (?, ?)", (f"{KEPT}{todo_id}", now))
+            return item
+
+    def kept(self) -> dict[int, float]:
+        """Return when each to-do was last left as it is, by its number."""
+        with self._lock:
+            rows = self._connection.execute("SELECT key, value FROM meta WHERE key LIKE ?", (KEPT + "%",)).fetchall()
+        found = {}
+        for row in rows:
+            found[int(row["key"].removeprefix(KEPT))] = row["value"]
+        return found
 
     def seen(self) -> None:
         """Take the mark "new" off every to-do."""

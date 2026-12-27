@@ -4,7 +4,7 @@
     POST /school             body {"path": str | null}; School. null forgets the folder
     GET  /granola            Granola
     POST /granola            body {"key": str}; Granola. Tries the key and keeps it in the Keychain
-    POST /granola/off        Granola. Removes the key and what was read
+    POST /granola/off        Granola. Removes the key and what was read, and stops looking for to-dos in notes
     POST /granola/refresh    Granola. Asks Granola now
     GET  /granola/note/{ref}    what granola.Granola.note returns
 
@@ -70,6 +70,12 @@ def add_connect_routes(app: FastAPI, store: Store, config: Config) -> None:
     def switch(name: str, value: object) -> None:
         liveconfig.change(config, lambda latest: setattr(latest, name, value))
 
+    def connect_granola(latest: Config) -> None:
+        if not latest.granola:
+            # A yes from an earlier connection does not count for this one.
+            latest.todo_granola = False
+        latest.granola = True
+
     def read_granola() -> None:
         COLLECTOR.forget()
         refresh.run_machine_collector(config, store, COLLECTOR)
@@ -118,7 +124,7 @@ def add_connect_routes(app: FastAPI, store: Store, config: Config) -> None:
                 finally:
                     notes.close()
                 keychain.save(SECRET, key)
-                switch("granola", True)
+                liveconfig.change(config, connect_granola)
             except (KeyError, AttributeError):
                 return _refusal("Granola gave an answer that Retep does not understand.")
             except (granola.GranolaError, keychain.KeychainError, ValueError, TypeError, OSError) as error:
@@ -130,6 +136,8 @@ def add_connect_routes(app: FastAPI, store: Store, config: Config) -> None:
     def disconnect():
         with switching:
             try:
+                # First, so that no note goes to a model even if the rest fails.
+                switch("todo_granola", False)
                 keychain.delete(SECRET)
                 switch("granola", False)
             except (keychain.KeychainError, ValueError, TypeError, OSError) as error:

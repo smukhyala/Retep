@@ -45,6 +45,11 @@ TOPICS: dict[str, Topic] = {
             ("/work email Sam the plots by Friday, finish hw5, fix the login page", "Codex splits, sorts and dates it."),
             ("/todo", "What is due this week, and what is new."),
             ("/todo all", "Everything, by category."),
+            (
+                "/triage",
+                "Tidy up: late, new and forgotten items, and Canvas work without a date, one by one. Answer d for done,"
+                " x to drop it, k to keep it, or a day such as friday. Uses no AI.",
+            ),
             ("/todo 4", "One item: where it came from, its day and its project."),
             ("/todo complete hw5", "Done. A part of the name will do, or numbers: /todo complete 3 5."),
             ("/todo assign date login page Jan 3", "Also: today, friday, in 2 weeks, 2027-01-03, or none."),
@@ -59,6 +64,7 @@ TOPICS: dict[str, Topic] = {
             ("/todo auto jobs on", "Let read-only jobs start by themselves for items you typed. At most 3 a day."),
         ],
         [
+            "Canvas work without a due date is not added by itself. /triage asks about it.",
             "With auto mail on, the text of Primary mail goes to Codex (OpenAI). Newsletters and sign-in codes do not.",
             "What came from a mail or note never starts an agent by itself, because somebody else wrote it.",
         ],
@@ -247,7 +253,7 @@ MORE = {
 
 # Every command, by what it is for, as /help lists them.
 GROUPS: dict[str, list[str]] = {
-    "YOUR DAY": ["today", "week", "do", "ask", "work", "todo", "harvest", "calendar", "mail", "assignments", "school", "notes"],
+    "YOUR DAY": ["today", "week", "do", "ask", "work", "todo", "triage", "harvest", "calendar", "mail", "assignments", "school", "notes"],
     "YOUR PROJECTS": ["status", "projects", "github", "folders"],
     "AGENTS AND JOBS": [
         "run", "jobs", "review", "logs", "resume", "approve", "stop", "remember", "forget", "context",

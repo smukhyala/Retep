@@ -1,0 +1,191 @@
+"""Deciding about to-dos one by one, and refusing a daemon of another version. All to-dos are made up."""
+
+import json
+import time
+
+import pytest
+from test_todo import facts, finder, shell, thinker, todos, web, world  # noqa: F401
+
+from retep import client, commands, jobcommands, launcher, triage
+
+DAY = 86400
+
+
+def work(number, due=None):
+    return {"name": f"HW {number}", "course": "MATH 1", "url": f"https://c.example/{number}", "due_at": due, "missing": False, "elsewhere": False}
+
+
+@pytest.fixture
+def desk(shell, world, todos, monkeypatch):  # noqa: F811
+    """One item of each kind that needs a decision, and two that do not."""
+    now = time.time()
+    world.config.canvas = "canvas.example.com"
+    facts(world.store, "canvas.closed", {"courses": [], "addresses": []})
+    facts(world.store, "canvas.assignment", work(5), work(6, now + DAY))
+    todos.add("Pay the bill", "Personal", now, now - 2 * DAY)
+    todos.add("Send Sam the plots", "Research", now, None, "mail", "mail:a1", "Plots · Sam")
+    todos.add("Learn the capo song", "Personal", now - 30 * DAY)
+    todos.add("Typed today", "Personal", now)
+    todos.add("Export the invoices", "For Skydive", now - 30 * DAY)
+    monkeypatch.setattr(jobcommands, "_has_terminal", lambda: True)
+    return shell
+
+
+def type_in(monkeypatch, *answers):
+    waiting = list(answers)
+
+    def read(question=""):
+        if not waiting:
+            raise EOFError
+        return waiting.pop(0)
+
+    monkeypatch.setattr("builtins.input", read)
+    return waiting
+
+
+def listed(shell, capsys):  # noqa: F811
+    capsys.readouterr()
+    assert shell("triage", ["--json"]) == 0
+    found = []
+    for entry in json.loads(capsys.readouterr().out)["entries"]:
+        found.append((entry["kind"], entry["title"]))
+    return found
+
+
+def test_only_what_needs_a_decision_is_asked_about(desk, capsys):
+    assert listed(desk, capsys) == [
+        ("late", "Pay the bill"), ("new", "Send Sam the plots"), ("canvas", "HW 5 (MATH 1)"), ("stale", "Learn the capo song"),
+    ]
+
+
+def test_each_answer_counts_at_once_and_nothing_is_asked_twice(desk, todos, thinker, world, monkeypatch, capsys):  # noqa: F811
+    type_in(monkeypatch, "d", "in 3 days", "k", "x")
+    assert desk("triage", []) == 0
+    said = capsys.readouterr().out
+    assert "1 done, 1 given a date, 1 kept, 1 dropped." in said and "retep todo reopen 3" in said
+    states = {}
+    for item in [*todos.items(None), *todos.items("deleted")]:
+        states[item["title"]] = (item["state"], item["due"] is not None)
+    assert states["Pay the bill"][0] == "done" and states["Learn the capo song"][0] == "deleted"
+    assert states["Send Sam the plots"] == ("open", True) and states["HW 5 (MATH 1)"] == ("open", False)
+    assert listed(desk, capsys) == []
+    assert thinker.prompts == [] and world.jobs.jobs() == [], "no model, and no agent"
+    # What the person put on the list stays there, whatever Canvas says of its date.
+    assert desk("todo", ["all"]) == 0 and "HW 5 (MATH 1)" in capsys.readouterr().out
+
+
+def test_canvas_work_that_was_dropped_or_done_does_not_come_back(desk, web, world, capsys):  # noqa: F811
+    for number, (action, state) in enumerate((("deleted", "deleted"), ("done", "done")), 7):
+        url = f"https://c.example/{number}"
+        facts(world.store, "canvas.assignment", work(5), work(number))
+        answer = web.post("/todos/canvas", json={"url": url, "state": action})
+        assert answer.json()["item"]["state"] == state
+        assert ("canvas", f"HW {number} (MATH 1)") not in listed(desk, capsys)
+    assert web.post("/todos/canvas", json={"url": "https://c.example/99", "state": "open"}).status_code == 400
+    assert web.post("/todos/canvas", json={"url": "https://c.example/5", "state": "lost"}).status_code == 400
+
+
+def test_skipping_stopping_and_not_understanding_change_nothing(desk, todos, monkeypatch, capsys):  # noqa: F811
+    before = todos.items()
+    left = type_in(monkeypatch, "what", "", "q", "d")
+    assert desk("triage", []) == 0
+    said = capsys.readouterr().out
+    assert "Not understood" in said and "Nothing was changed. 3 not looked at yet" in said and left == ["d"]
+    type_in(monkeypatch)
+    assert desk("triage", []) == 0, "the input can end"
+    after = [item for item in todos.items() if item["source"] != "canvas"]
+    assert after == [item for item in before if item["source"] != "canvas"]
+
+
+def test_a_whole_group_needs_a_yes(desk, todos, monkeypatch, capsys):  # noqa: F811
+    now = time.time()
+    todos.add("Water the plants", "Personal", now, now - 3 * DAY)
+    type_in(monkeypatch, "x all", "n", "x all", "y", "q")
+    assert desk("triage", []) == 0
+    assert "2 dropped." in capsys.readouterr().out
+    deleted = [item["title"] for item in todos.items("deleted")]
+    assert deleted == ["Pay the bill", "Water the plants"]
+
+
+def test_kept_items_rest_for_two_weeks_unless_they_become_late():
+    now = 1_780_000_000.0
+    item = {
+        "id": 1, "title": "x", "category": "Personal", "state": "open", "due": None, "source": "you", "source_key": None,
+        "about": "", "is_new": 0, "created_at": now - 90 * DAY, "found_due": None, "moved_by": None,
+    }
+
+    def kinds(kept, **changes):
+        return [entry["kind"] for entry in triage.queue([{**item, **changes}], kept, [], now)]
+
+    assert kinds({}) == ["stale"] and kinds({1: now - DAY}) == [] and kinds({1: now - 15 * DAY}) == ["stale"]
+    assert kinds({1: now - 3 * DAY}, due=now - DAY) == ["late"], "it became late after that"
+    assert kinds({1: now - DAY}, due=now - 3 * DAY) == [], "it was late then already"
+
+
+def test_without_a_terminal_it_only_lists(desk, todos, monkeypatch, capsys):  # noqa: F811
+    monkeypatch.setattr(jobcommands, "_has_terminal", lambda: False)
+    before = len(todos.items())
+    assert desk("triage", []) == 0
+    said = capsys.readouterr().out
+    assert "LATE" in said and "Pay the bill" in said and "run this in a terminal" in said
+    assert len(todos.items()) in (before, before + 1)  # Dated Canvas work adds itself.
+    assert desk("triage", ["now"]) == 2
+
+
+def test_the_list_says_how_many_need_a_decision(desk, capsys):
+    assert desk("todo", ["all"]) == 0
+    assert "4 could use a quick decision: retep triage" in capsys.readouterr().out
+
+
+# A daemon of another version
+
+
+@pytest.fixture
+def older(monkeypatch):
+    """A daemon that was started before an update. Returns what it was asked."""
+    asked = []
+
+    class Older:
+        def get(self, path, timeout=0):
+            asked.append(path)
+            return {"ok": True, "pid": 5, "code": "older"}
+
+        def post(self, path, body=None, timeout=0):
+            asked.append(path)
+            return {"job": {"id": "aaaa01", "state": "cancelled"}}
+
+    monkeypatch.setattr(client, "Client", Older)
+    monkeypatch.setattr(launcher, "is_running", lambda: True)
+    return asked
+
+
+@pytest.mark.parametrize(
+    "words",
+    [
+        ["run", "app", "Fix it", "--model", "small"], ["run", "app", "Fix it"], ["resume", "aaaa01", "--after-reset"],
+        ["jobs", "app"], ["jobs", "copies"], ["triage"], ["todo", "auto", "granola", "off"], ["triage", "--json"],
+    ],
+)
+def test_a_daemon_of_another_version_is_asked_nothing_else(older, capsys, words):
+    assert commands.dispatch(words[0], words[1:]) == 3
+    said = capsys.readouterr()
+    assert older == ["/health"] and said.out == ""
+    assert "Nothing was done" in said.err and "retep daemon restart" in said.err and said.err.count("\n") == 1
+
+
+def test_a_job_can_be_stopped_whatever_the_version(older):
+    commands.dispatch("stop", ["aaaa01"])
+    assert "/jobs/aaaa01/stop" in older
+
+
+def test_only_commands_that_ask_the_daemon_first_are_guarded(monkeypatch):
+    free = {name for name, command in commands.COMMANDS.items() if command.needs_daemon and command.any_version}
+    assert free == {"stop"}
+
+
+def test_an_update_while_the_interface_is_open_does_not_hide_a_difference(older, monkeypatch):
+    own = launcher.own_version()
+    monkeypatch.setattr(launcher, "code_version", lambda: "older")  # The files are now those of the daemon.
+    assert launcher.own_version() == own
+    with pytest.raises(launcher.OtherVersion):
+        launcher.check_version()

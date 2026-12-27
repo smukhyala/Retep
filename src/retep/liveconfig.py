@@ -12,6 +12,14 @@ from retep.config import Config
 _changing = threading.Lock()
 
 
+def unchanged() -> threading.Lock:
+    """Return what to hold while a setting is checked and acted on in one step.
+
+    A change waits meanwhile, so hold it for a moment only, and never call change within.
+    """
+    return _changing
+
+
 def change(config: Config, apply: Callable[[Config], None]) -> None:
     """Let apply change the settings on disk, keeping edits the user made by hand.
 

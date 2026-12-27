@@ -68,13 +68,15 @@ NO_DAEMON = "Retep's daemon is not answering. Start it with: retep daemon start"
 class Command:
     """A command. run takes (args, as_json), prints, and returns an exit code.
 
-    One that needs the daemon has it started first, if it is not running.
+    One that needs the daemon has it started first, if it is not running. It is refused if the
+    daemon runs another version, unless any_version says that this has long worked the same way.
     """
 
     name: str
     help: str
     run: Callable[[list[str], bool], int]
     needs_daemon: bool = True
+    any_version: bool = False
 
 
 class UsageError(Exception):
@@ -106,6 +108,8 @@ def dispatch(name: str, args: list[str]) -> int:
     try:
         if command.needs_daemon:
             launcher.ensure_running()
+            if not command.any_version:
+                launcher.check_version()
         return command.run(rest, as_json)
     except UsageError as error:
         _complain(f"Usage: retep {error}")
@@ -116,7 +120,7 @@ def dispatch(name: str, args: list[str]) -> int:
     except client.DaemonUnavailable:
         _complain(NO_DAEMON)
         return 3
-    except launcher.LaunchFailed as error:
+    except (launcher.LaunchFailed, launcher.OtherVersion) as error:
         _complain(str(error))
         return 3
     except launcher.NotSetUp as error:
@@ -190,6 +194,12 @@ def _run_week(args: list[str], as_json: bool) -> int:
     from retep import week  # It imports this module.
 
     return week.run_week(args, as_json)
+
+
+def _run_triage(args: list[str], as_json: bool) -> int:
+    from retep import triage
+
+    return triage.run_triage(args, as_json)
 
 
 def _run_do(args: list[str], as_json: bool) -> int:
@@ -683,6 +693,11 @@ COMMANDS: dict[str, Command] = {
         "Show the next seven days, day by day: events, what is due, and free time.",
         _run_week,
     ),
+    "triage": Command(
+        "triage",
+        "Decide about late, new and forgotten to-dos, one short answer each.",
+        _run_triage,
+    ),
     "ask": Command(
         "ask",
         "Ask a question about your projects and jobs. --personal adds mail, calendar and courses.",
@@ -794,7 +809,7 @@ COMMANDS: dict[str, Command] = {
         "Show a job's events: logs <id>. Options: --follow, --raw.",
         jobcommands.run_logs,
     ),
-    "stop": Command("stop", "Stop a job: stop <id>.", jobcommands.run_stop),
+    "stop": Command("stop", "Stop a job: stop <id>.", jobcommands.run_stop, any_version=True),
     "resume": Command(
         "resume",
         "Give a job another attempt: resume <id> [message]. Options: --agent, --after-reset.",

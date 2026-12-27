@@ -90,6 +90,7 @@ class Interface:
 
     def run(self) -> int:
         """Show the overview, then read commands until the person leaves."""
+        launcher.own_version()  # Before an update can change the files.
         self.show_home()
         self.state.start()
         try:
@@ -156,7 +157,7 @@ class Interface:
         ) as error:
             self.notices.add(commands.one_line(str(error)) + " To see what is wrong: /doctor")
             return
-        if code != launcher.code_version():
+        if code != launcher.own_version():
             self.notices.add("The background service runs another version of Retep. /daemon restart")
         elif not was_running:
             self.notices.add("Retep has started in the background and is looking again. /home shows what is new")

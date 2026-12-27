@@ -8,7 +8,7 @@ from urllib.parse import quote
 from rich.console import Console, Group
 from rich.text import Text
 
-from retep import client
+from retep import client, todocommands
 from retep.render import add_section, ago, clean, first_line, grid
 
 TIMEOUT = 120
@@ -107,6 +107,8 @@ def run_connect_granola(args: list[str], as_json: bool) -> int:
         _commands()._print_json(answer)
     elif args:
         print("Granola is not connected any more, and its key is gone from your Keychain.")
+        todocommands.say_if_sent(client.Client().get("/todos/settings"), "granola")
+        print("Retep no longer looks for to-dos in your notes. If you connect again, that stays off until you turn it on.")
         print("The key still works until you also revoke it in Granola.")
     else:
         print_granola(answer)
@@ -119,6 +121,7 @@ def print_granola(answer: dict) -> None:
         print("Granola: not connected. To connect it: retep connect granola")
         return
     print(f"Granola: connected, {len(answer['notes'])} notes in the last 30 days. See them: retep notes")
+    print("Whether their text goes to Codex to find to-dos is a separate choice: retep todo auto")
     if answer["error"] is not None:
         print(f"Problem: {clean(answer['error'])}")
 
