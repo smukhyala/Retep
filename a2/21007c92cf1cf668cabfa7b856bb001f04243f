@@ -1,0 +1,29 @@
+README.md
+  s_cc40409b0fa6e7::t_efad5601aa8f6f 63
+docs/decisions.md
+  s_cc40409b0fa6e7::t_fe682685e21193 277-279
+src/retep/todoroutes.py
+  s_cc40409b0fa6e7::t_26749bf3957f15 12
+src/retep/todostore.py
+  s_cc40409b0fa6e7::t_947ee4e9c7501b 163
+src/retep/triage.py
+  s_cc40409b0fa6e7::t_242878f1744642 3,23,65,97-105
+tests/test_triage.py
+  s_cc40409b0fa6e7::t_d19af8cca623a8 9,11-13,144-211
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "a221007c92cf1cf668cabfa7b856bb001f04243f",
+  "prompts": {},
+  "sessions": {
+    "s_cc40409b0fa6e7": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "672c1a94-5895-4cfc-9d61-40e03d0aa4b5",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "smukhyala <smukhyala@gmail.com>"
+    }
+  }
+}
