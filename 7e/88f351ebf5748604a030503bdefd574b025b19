@@ -1,0 +1,23 @@
+src/retep/copies.py
+  s_cc40409b0fa6e7::t_985c7481be403b 3,5,32-35,43,67,99,108-112,127-130,136-232,270-274,276-281,283-297
+src/retep/copiescommand.py
+  s_cc40409b0fa6e7::t_9fa7bed5573aac 37
+tests/test_copies.py
+  s_cc40409b0fa6e7::t_c6ec5ceac28121 5,70-75,179-386
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "7e88f351ebf5748604a030503bdefd574b025b19",
+  "prompts": {},
+  "sessions": {
+    "s_cc40409b0fa6e7": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "672c1a94-5895-4cfc-9d61-40e03d0aa4b5",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "smukhyala <smukhyala@gmail.com>"
+    }
+  }
+}
