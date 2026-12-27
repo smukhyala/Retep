@@ -612,7 +612,9 @@ def survivors(attempt):
     for line in lines:
         try:
             process = psutil.Process(int(line))
-            if process.cmdline() == ["sleep", "60"]:
+            # The number could belong to somebody else's program by now, but not to an older one.
+            is_ours = process.create_time() >= attempt.folder.stat().st_birthtime - 1
+            if is_ours and process.cmdline() == ["sleep", "60"]:
                 left += 1
                 process.kill()
         except psutil.Error:

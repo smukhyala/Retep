@@ -503,7 +503,7 @@ def test_cancelled_job_says_how_to_go_on_from_its_work(running):
     job = running.submit("fake:edit")
     running.wait(job.id)
     running.jobs.move(job.id, ["succeeded"], "cancelled")
-    with pytest.raises(JobError, match=f"retep run moved <task> --from retep/{job.id}"):
+    with pytest.raises(JobError, match=f"retep run app <task> --from retep/{job.id}"):
         running.runner.resume(job.id, None)
 
 
