@@ -1,7 +1,14 @@
 """The database's versions, and how one becomes the next."""
 
+import errno
+import fcntl
+import filecmp
+import os
 import sqlite3
+import stat
+import tempfile
 import time
+from contextlib import closing
 from pathlib import Path
 
 # Seconds to wait for a database that another connection has locked.
@@ -247,7 +254,7 @@ def _use_wal(connection: sqlite3.Connection) -> None:
 
 
 def _migrate(connection: sqlite3.Connection, path: Path) -> None:
-    """Bring the database to the latest version, in one transaction."""
+    """Bring the database to the latest version, in one transaction, and keep a copy of the old one."""
     if _version(connection) == len(MIGRATIONS):
         return
     connection.execute("BEGIN IMMEDIATE")
@@ -258,10 +265,89 @@ def _migrate(connection: sqlite3.Connection, path: Path) -> None:
             raise RuntimeError(
                 f"{path} has unknown schema version {version}. A newer Retep made it."
             )
+        if version > 0:
+            _keep_copy(path, version)
         for statements in MIGRATIONS[version:]:
             for statement in statements:
                 connection.execute(statement)
         connection.execute(f"PRAGMA user_version = {len(MIGRATIONS)}")
+
+
+def backups(path: Path, version: int) -> list[Path]:
+    """Return the copies kept of a database at a version, oldest first."""
+    found = []
+    number = 1
+    while os.path.lexists(_backup_path(path, version, number)):
+        found.append(_backup_path(path, version, number))
+        number += 1
+    return found
+
+
+def _backup_path(path: Path, version: int, number: int) -> Path:
+    ending = "" if number == 1 else f".{number}"
+    return path.with_name(f"{path.name}.version-{version}{ending}")
+
+
+def _keep_copy(path: Path, version: int) -> None:
+    """Copy the database as it is, because an older Retep cannot open it once it is changed.
+
+    The caller holds the lock for writing, so nothing changes meanwhile. If this fails, so does
+    the upgrade, and the database stays as it was. No file that is there already is changed or
+    removed: a copy from an earlier upgrade may be the only one of what was in it.
+    """
+    # mkstemp makes a new file under a name that nobody has, readable only by this person.
+    handle, name = tempfile.mkstemp(prefix=f"{path.name}.version-{version}.", suffix=".new", dir=path.parent)
+    os.close(handle)
+    new = Path(name)
+    try:
+        with closing(sqlite3.connect(path, timeout=LOCK_WAIT)) as source, closing(sqlite3.connect(new)) as copy:
+            source.backup(copy)
+            # In one file, without others beside it.
+            copy.execute("PRAGMA journal_mode = DELETE")
+            if copy.execute("PRAGMA integrity_check").fetchone()[0] != "ok" or _version(copy) != version:
+                raise RuntimeError(f"{path} was not upgraded, because the copy kept of it is damaged.")
+        for kept in backups(path, version):
+            if _is_independent(kept, path) and filecmp.cmp(new, kept, shallow=False):
+                # Such as after an upgrade that failed and is tried again.
+                _make_durable(kept)
+                _make_durable(path.parent)
+                return
+        _make_durable(new)
+        number = 1
+        while True:
+            try:
+                # Unlike a rename, this fails if the name is taken, also by a broken link.
+                os.link(new, _backup_path(path, version, number))
+                break
+            except FileExistsError:
+                number += 1
+        # Only then is its name sure to be there after a power cut.
+        _make_durable(path.parent)
+    finally:
+        new.unlink()
+
+
+def _is_independent(kept: Path, path: Path) -> bool:
+    """Say whether a file is surely another one than the database, so that no upgrade changes it."""
+    about = kept.lstat()
+    # A plain file with one name is reached by no other, unless the database's own name leads to it.
+    return stat.S_ISREG(about.st_mode) and about.st_nlink == 1 and not os.path.samestat(about, path.stat())
+
+
+def _make_durable(path: Path) -> None:
+    """Wait until a file, or the names in a folder, are on the disk, or raise OSError."""
+    handle = os.open(path, os.O_RDONLY)
+    try:
+        os.fsync(handle)
+        if hasattr(fcntl, "F_FULLFSYNC"):
+            try:
+                # On a Mac, fsync alone may leave it in the disk's own memory.
+                fcntl.fcntl(handle, fcntl.F_FULLFSYNC)
+            except OSError as error:
+                if error.errno not in (errno.ENOTSUP, errno.EINVAL, errno.ENOTTY):
+                    raise  # Any other disk has no more to offer than fsync.
+    finally:
+        os.close(handle)
 
 
 def _version(connection: sqlite3.Connection) -> int:
