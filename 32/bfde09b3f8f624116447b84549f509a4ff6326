@@ -1,0 +1,27 @@
+docs/decisions.md
+  s_cc40409b0fa6e7::t_24b1238d6be02a 283
+src/retep/harvester.py
+  s_cc40409b0fa6e7::t_a7c5a22e517d7c 371,385
+src/retep/todoroutes.py
+  s_cc40409b0fa6e7::t_0ba8190b57e82f 46,58,141,145-146,149-150,154-155,157,209,211,213
+src/retep/todostore.py
+  s_cc40409b0fa6e7::t_14651198e2753b 4,22-25,113,119-123,126-149,154,177,237
+tests/test_typed.py
+  s_cc40409b0fa6e7::t_0d453c3406e5bc 571,711-754
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "32bfde09b3f8f624116447b84549f509a4ff6326",
+  "prompts": {},
+  "sessions": {
+    "s_cc40409b0fa6e7": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "672c1a94-5895-4cfc-9d61-40e03d0aa4b5",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "smukhyala <smukhyala@gmail.com>"
+    }
+  }
+}
