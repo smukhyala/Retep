@@ -18,6 +18,13 @@ OUTPUT_LINES = 5
 # Below this width, as on a phone, a job takes two lines instead of a table row.
 TABLE_WIDTH = 80
 COMMIT_LENGTH = 12
+# What to do with a job, by the state it ended in, and the command for that.
+NEXT = {
+    "succeeded": ("Review it", "review"),
+    "failed": ("Show it", "jobs"),
+    "needs_approval": ("Decide", "approve"),
+    "interrupted": ("Continue it", "resume"),
+}
 
 
 def render_jobs(jobs: list[dict], now: float) -> RenderableType:
@@ -74,11 +81,8 @@ def _job_table(jobs: list[dict], now: float) -> Table:
 
 def step_after(job_id: str, state: str) -> str:
     """Return the one command to go on with once a job gets no more events."""
-    if state == "needs_approval":
-        return f"Decide: retep approve {job_id}"
-    if state == "interrupted":
-        return f"Continue it: retep resume {job_id}"
-    return f"Show it: retep jobs {job_id}"
+    words, command = NEXT.get(state, NEXT["failed"])
+    return f"{words}: retep {command} {job_id}"
 
 
 def render_job(job: dict, now: float) -> RenderableType:
@@ -158,6 +162,11 @@ def _text_lines(value: str) -> list[str]:
     return lines
 
 
+def has_landed(job: dict) -> bool:
+    """Say of a job as the daemon gives it what models.Job.has_landed says."""
+    return job.get("landed_at") is not None and job["landed_at"] >= (job["finished_at"] or 0)
+
+
 def _fact_lines(job: dict, now: float) -> list[Text]:
     """Say who runs the job, when, and where its work is."""
     summary = [clean(job["agent"]), clean(job["profile"])]
@@ -173,7 +182,8 @@ def _fact_lines(job: dict, now: float) -> list[Text]:
             start = f"{clean(job['base_ref'])} at {start}"
         lines.append("started from " + start)
     if job["branch"] is not None:
-        lines.append("branch " + clean(job["branch"]))
+        landed = " · its work is merged" if has_landed(job) else ""
+        lines.append("branch " + clean(job["branch"]) + landed)
     if job["worktree"] is not None:
         lines.append("worktree " + clean(job["worktree"]))
     left_out = job["uncommitted"]
@@ -218,7 +228,9 @@ def _next_steps(job: dict) -> list[tuple[str, str]]:
     elif state in ("failed", "succeeded"):
         if state == "failed":
             steps.append(("See all output, with setup:", f"retep logs {job_id} --raw"))
-        steps.append(("Ask for more:", f'retep resume {job_id} "<message>"'))
+            steps.append(("Try again, with a message if you like:", f"retep resume {job_id}"))
+        else:
+            steps.append(("Ask for more:", f'retep resume {job_id} "<message>"'))
     return steps
 
 

@@ -13,7 +13,7 @@ from job_world import World, kill_supervisor, wait_for_file
 from retep import attemptfiles, isolation, jobinput, jobwork, paths, processes, runner
 from retep.agents import base as agents_base
 from retep.agents.base import Launch
-from retep.models import Checkout, FoundProject, Report
+from retep.models import Checkout, FoundProject, Project, Report
 from retep.runner import JobError
 
 FULL = OSError(errno.ENOSPC, "No space left on device")
@@ -463,3 +463,99 @@ def test_agent_that_finished_before_the_stop_keeps_its_report(tmp_path, stopped,
     result = {"stage": "agent", "exit_code": 0, "stopped": stopped, "error": None}
     report = Report("done", "Done.", None, None) if has_report else None
     assert attemptfiles.outcome(tmp_path, result, report) == (state, None)
+
+
+# What the agent said, names, and projects that move
+
+
+class LimitedAgent(FakeAgent):
+    """Ends as Codex does when the allowance is used up: its error output says nothing of it."""
+
+    name = "limited"
+
+    def launch(self, request):
+        return Launch(["/bin/sh", "-c", "echo Reading the prompt >&2; exit 1"], {})
+
+    def failure(self, output):
+        return "You've hit your usage limit."
+
+
+def test_failed_job_gives_the_reason_the_agent_gave(running):
+    agents_base.register(LimitedAgent(running.agent.control))
+    failed = running.wait(running.submit("x", agent="limited").id)
+    assert failed.state == "failed"
+    assert failed.error.endswith("(exit code 1): You've hit your usage limit.")
+
+
+def _named(project_id, name):
+    return Project(project_id, name, "git", Path("/x"), None, [], False)
+
+
+def test_project_names_need_no_capitals(running):
+    job = running.submit("fake:nothing", project="APP")
+    assert job.project_name == "app"
+    names = [_named("1", "Tool"), _named("2", "tool")]
+    assert jobinput.project_named(names, "tool").id == "2"
+    assert jobinput.project_named(names, "TOOL") is None
+
+
+def test_cancelled_job_says_how_to_go_on_from_its_work(running):
+    job = running.submit("fake:edit")
+    running.wait(job.id)
+    running.jobs.move(job.id, ["succeeded"], "cancelled")
+    with pytest.raises(JobError, match=f"retep run app <task> --from retep/{job.id}"):
+        running.runner.resume(job.id, None)
+
+
+def move_app(world, tmp_path):
+    """Move the repository and tell Retep, as `projects relink` and `projects allow` do."""
+    moved = tmp_path / "moved"
+    world.repo.rename(moved)
+    checkouts = [Checkout(path=moved, is_main=True, last_active=time.time())]
+    world.store.sync_projects([FoundProject(str(moved), "git", moved, None, checkouts)])
+    world.jobs.allow(world.store.relink("app", moved).id, None)
+    return moved
+
+
+@pytest.mark.parametrize("action", ["resume", "discard"])
+def test_job_of_a_moved_project_goes_on(running, tmp_path, action):
+    job = running.submit("fake:edit")
+    done = running.wait(job.id)
+    moved = move_app(running, tmp_path)
+    if action == "discard":
+        running.runner.discard(job.id)
+        assert not done.worktree.exists()
+        assert git(moved, "branch", "--list", "retep/*") == ""
+        return
+    running.runner.resume(job.id, "fake:edit")
+    done = running.wait(job.id)
+    assert done.state == "succeeded" and done.note is None
+    assert done.common_dir == (moved / ".git").resolve()
+    # Both Retep's git and the agent's own find the branch.
+    assert git(moved, "show", f"retep/{job.id}:fake.txt").count("fake work") == 2
+    assert git(done.worktree, "status", "--porcelain") == ""
+
+
+def test_project_that_moves_while_its_job_runs(running, tmp_path):
+    job = running.submit("fake:wait")
+    running.agent.wait_for_launches(1)
+    running.repo.rename(tmp_path / "moved")
+    running.agent.release()
+    done = running.wait(job.id)
+    assert "not saved" in done.note and "retep projects relink app" in done.note
+    running.store.sync_projects([])
+    with pytest.raises(JobError, match="retep projects relink app <new folder>"):
+        running.runner.resume(job.id, None)
+
+
+def test_link_that_an_agent_replaced_is_left_alone(running, tmp_path):
+    job = running.submit("fake:edit")
+    link = running.wait(job.id).worktree / ".git"
+    target = tmp_path / "other"
+    target.write_text("mine")
+    link.unlink()
+    link.symlink_to(target)
+    move_app(running, tmp_path)
+    running.runner.resume(job.id, "fake:edit")
+    assert running.wait(job.id).note is None
+    assert target.read_text() == "mine"

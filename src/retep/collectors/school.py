@@ -52,6 +52,14 @@ class SchoolCollector(MachineCollector):
         folder = context.config.school
         if folder is None:
             return []
+        try:
+            return self._read(folder, context.now)
+        except OSError as error:
+            raise ValueError(
+                f"{folder} cannot be read ({error.strerror}). If it moved: retep connect school <folder>"
+            ) from None
+
+    def _read(self, folder: Path, now: float) -> list[Fact]:
         self._left = MAX_ENTRIES
         courses = []
         files = []
@@ -79,7 +87,7 @@ class SchoolCollector(MachineCollector):
         for kind, values in (("school.course", courses), ("school.file", files[:MAX_FILES])):
             for number, value in enumerate(values):
                 fact_id = f"{kind}:machine:{number}"
-                facts.append(Fact(fact_id, None, self.name, kind, value, str(folder), context.now))
+                facts.append(Fact(fact_id, None, self.name, kind, value, str(folder), now))
         return facts
 
     def _walk(self, folder: Path, term: Path, by_course: dict[str, list[tuple[float, Path]]]) -> None:

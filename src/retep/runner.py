@@ -4,6 +4,7 @@ import errno
 import io
 import json
 import logging
+import shlex
 import sqlite3
 import threading
 import time
@@ -30,6 +31,8 @@ POLL_SECONDS = 0.2  # between looks at the running jobs
 IDLE_SECONDS = 5.0  # the same without any; a new job ends the wait at once
 MAX_FAILURES = 100  # looks in a row, about 20 s, before a job that fails in Retep is given up
 RESUMABLE = ["needs_approval", "interrupted", "failed", "succeeded"]
+# Where jobs come from that start with nobody at the Mac to read a warning.
+UNWATCHED = (PHONE, "todo")
 # In the job's folder while its worktree is made and not yet recorded.
 COPY_MARK = "making-worktree"
 LEFT_RUNNING = "Some of its processes could not be stopped and may still be running."
@@ -162,7 +165,13 @@ class Runner:
         with self._lock_of(job_id):
             job = self._jobs.job(job_id)
             if job.state not in RESUMABLE:
-                raise JobError(f"Job {job_id} is {job.state}, so it cannot be resumed.")
+                hint = ""
+                if job.state == "cancelled" and job.changed_files and job.branch is not None:
+                    hint = (
+                        " To go on from its work:"
+                        f" retep run {shlex.quote(job.project_name)} <task> --from {job.branch}"
+                    )
+                raise JobError(f"Job {job_id} is {job.state}, so it cannot be resumed.{hint}")
             return self._queue_again(job, RESUMABLE, message, agent, None)
 
     def approve(self, job_id: str) -> Job:
@@ -196,6 +205,7 @@ class Runner:
                 raise JobError(f"Job {job_id} has no work of its own to discard.")
             for attempt in self._jobs.attempts(job_id):
                 _end_earlier(job, attempt)
+            job = self._find_copy(job)
             jobwork.discard(job, self._project_of(job).path)
             # A cancelled job cannot be resumed, which would find its work gone.
             self._jobs.move(
@@ -286,7 +296,7 @@ class Runner:
                     all_gone = attemptfiles.end_processes(folder, supervisor)
                     # An agent's output file is made as it starts.
                     if (folder / "output.jsonl").exists():
-                        files, note = jobwork.keep(job)
+                        files, note = self._keep(job)
                     if not all_gone:
                         note = jobwork.add_note(note, LEFT_RUNNING)
                 except Exception:
@@ -320,10 +330,10 @@ class Runner:
         return self._locks.setdefault(job_id, threading.RLock())
 
     def _project_named(self, name: str) -> Project:
-        for project in self._store.projects():
-            if project.name == name:
-                return project
-        raise JobError(f"There is no project named {name}.")
+        project = jobinput.project_named(self._store.projects(), name)
+        if project is None:
+            raise JobError(f"There is no project named {name}.")
+        return project
 
     def _project_of(self, job: Job) -> Project:
         for project in self._store.projects():
@@ -333,7 +343,12 @@ class Runner:
 
     def _check_allowed(self, project: Project, profile: str) -> None:
         """Raise JobError unless agents may work in this project with this profile."""
-        if project.missing or project.hidden:
+        if project.missing:
+            raise JobError(
+                f"{project.name} is missing from {project.path}. If it was moved:"
+                f" retep projects relink {shlex.quote(project.name)} <new folder>"
+            )
+        if project.hidden:
             raise JobError(f"{project.name} is not among the projects found now.")
         if not self._jobs.permission(project.id)[0]:
             raise JobError(
@@ -357,6 +372,7 @@ class Runner:
         self._check_allowed(self._project_of(job), profile or job.profile)
         agent = _usable_agent(agent_name or job.agent)
         _check_worktree(job)
+        job = self._find_copy(job)
         note = None
         attempts = self._jobs.attempts(job.id)
         for attempt in attempts:
@@ -408,7 +424,7 @@ class Runner:
             isolation.discard_unused(project, job.id)
         mark.touch()
         warned_command = None
-        if job.origin != PHONE:  # A phone job is refused instead of warned about.
+        if job.origin not in UNWATCHED:  # Those are refused instead of warned about.
             warned_command = self._jobs.permission(project.id)[1]
         try:
             workspace = isolation.create(project, job.id, job.from_ref)
@@ -429,10 +445,25 @@ class Runner:
         mark.unlink()
         return job
 
+    def _find_copy(self, job: Job) -> Job:
+        """Return a job whose git data is where its project is now, if that was moved."""
+        if job.worktree is None or job.git_dir.is_dir():
+            return job
+        moved = isolation.follow_move(self._project_of(job), jobwork.workspace_of(job))
+        return self._jobs.update_job(job.id, common_dir=moved.common_dir, git_dir=moved.git_dir)
+
+    def _keep(self, job: Job) -> tuple[list[str], str | None]:
+        """Save what an agent did, also if the project was moved meanwhile."""
+        try:
+            job = self._find_copy(job)
+        except (IsolationError, JobError):
+            pass  # The job's note will say that nothing was saved, and why.
+        return jobwork.keep(job)
+
     def _setup_command(self, job: Job) -> str | None:
         """Return the command to run before the agent, or raise if this job may not have it."""
         command = self._jobs.permission(job.project_id)[1]
-        if command is not None and job.worktree is not None and job.origin == PHONE:
+        if command is not None and job.worktree is not None and job.origin in UNWATCHED:
             jobwork.check_reviewed(job)
         return command
 
@@ -449,6 +480,7 @@ class Runner:
             agent = _usable_agent(job.next_agent or job.agent)
             job = self._prepare(job, project)
             _check_worktree(job)
+            job = self._find_copy(job)
             folder = job.worktree
             denied = []
             if folder is None:
@@ -654,9 +686,14 @@ class Runner:
                 exit_code = result["exit_code"]
             self._note_setup(following, folder, exit_code)
         report = None
+        said = None
         if stage == "agent" and result is not None:
             report = attemptfiles.read_report(following.attempt, folder)
-        state, error = attemptfiles.outcome(folder, result, report, following.stop_requested)
+            if report is None:
+                said = attemptfiles.read_failure(following.attempt, folder)
+        state, error = attemptfiles.outcome(
+            folder, result, report, following.stop_requested, said
+        )
         trouble = None
         if not all_gone:
             trouble = LEFT_RUNNING
@@ -683,7 +720,7 @@ class Runner:
         note = job.note
         files = job.changed_files
         if agent_ran:
-            files, note = jobwork.keep(job)
+            files, note = self._keep(job)
         if trouble is not None:
             note = jobwork.add_note(note, trouble)
         if report is not None:

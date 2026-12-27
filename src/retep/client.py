@@ -5,6 +5,7 @@ import httpx
 from retep import paths
 
 GET_TIMEOUT = 10.0
+OPEN_TIMEOUT = 45.0  # for what the daemon has to ask an account for: a sign-in, then the thing itself
 
 
 class DaemonUnavailable(Exception):
@@ -22,9 +23,9 @@ class RequestFailed(Exception):
 class Client:
     """Sends requests over the socket at paths.socket_path()."""
 
-    def get(self, path: str) -> dict:
+    def get(self, path: str, timeout: float = GET_TIMEOUT) -> dict:
         """Send a GET request and return the JSON answer."""
-        return self._send("GET", path, None, GET_TIMEOUT)
+        return self._send("GET", path, None, timeout)
 
     def post(self, path: str, body: dict | None = None, timeout: float = 120) -> dict:
         """Send a POST request and return the JSON answer."""

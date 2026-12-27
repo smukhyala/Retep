@@ -1,6 +1,7 @@
 """review, handoff, remember, notify and do."""
 
 import json
+import os
 import subprocess
 import time
 from types import SimpleNamespace
@@ -14,6 +15,7 @@ from rich.console import Console
 from retep import client, daemon, docommand, github, handoff, jobinput, memory, notifier, paths, repl, review, today
 from retep.config import Config
 from retep.explain import ask_input
+from retep.models import Checkout, FoundProject
 from retep.status import StatusView
 from retep.usage import Plan, Window
 
@@ -78,7 +80,56 @@ def test_a_review_shows_changes_and_what_to_look_at_closely():
     assert "No files were changed" in show(review.render_review(job(changed_files=[]), "", NOW))
 
 
+def test_changed_files_keep_their_names(tmp_path):
+    repo = make_repo(tmp_path / "app")
+    (repo / "a b").mkdir()
+    (repo / "a b" / "café.txt").write_text("x\n")
+    (repo / "a b" / "plain").write_text("x\n")
+    (repo / 'say "hi".txt').write_text("x\n")
+    (repo / "plot.png").write_bytes(b"\x89PNG\0" * 50)
+    (repo / "READ b").mkdir()
+    git(repo, "mv", "README.md", "READ b/me")
+    git(repo, "add", "-A")
+    diff = git(repo, "diff", "--cached", "--binary", "--find-renames")
+    names = []
+    for name, _, _ in review.file_changes(diff):
+        names.append(name)
+    assert sorted(names) == ["READ b/me", "a b/café.txt", "a b/plain", "plot.png", 'say "hi".txt']
+
+
+def test_a_file_that_is_not_text_is_named_but_not_printed(capsys):
+    diff = (
+        "diff --git a/p.png b/p.png\nnew file mode 100644\nindex 000..111\nGIT binary patch\nliteral 2\n"
+        "JcmZQz1ONa700IC2\n\nliteral 0\nHcmV?d00001\n\ndiff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n+b\n"
+    )
+    review.print_diff(diff)
+    said = capsys.readouterr().out
+    assert "not text" in said and "JcmZ" not in said and "HcmV" not in said and "+b" in said
+    text = show(review.render_review(job(changed_files=["p.png", "x"]), diff, NOW))
+    assert "+0 -0" not in text and "changed  p.png" in text
+
+
+def test_a_review_says_what_a_job_asks_for():
+    report = {"outcome": "needs_approval", "summary": "Planned it.", "requested_profile": "edit+network", "reason": "The page is online."}
+    text = show(review.render_review(job(state="needs_approval", report=report), DIFF, NOW))
+    assert "Asks for: edit+network" in text and "The page is online." in text
+
+
+def test_review_alone_lists_the_work_that_waits(monkeypatch, capsys):
+    jobs = [job(), job(id="sent", pull_request="https://x"), job(id="none", changed_files=[]), job(id="busy", state="running")]
+    monkeypatch.setattr(client, "Client", lambda: Daemon({"/jobs": {"jobs": jobs}}))
+    assert review.run_review([], True) == 0
+    listed = json.loads(capsys.readouterr().out)["jobs"]
+    assert [one["id"] for one in listed] == ["7f3a01"]
+    jobs.clear()
+    assert review.run_review([], False) == 0 and "No job" in capsys.readouterr().out
+
+
 def test_the_test_command_fits_the_project(tmp_path):
+    assert review.propose_tests(tmp_path) is None
+    (tmp_path / "package.json").write_text('{"scripts": {"test": "echo \\"Error: no test specified\\" && exit 1"}}')
+    assert review.propose_tests(tmp_path) is None
+    (tmp_path / "package.json").write_text('{"keywords": ["test"]}')
     assert review.propose_tests(tmp_path) is None
     (tmp_path / "package.json").write_text('{"scripts": {"test": "vitest run"}}')
     assert review.propose_tests(tmp_path) == "npm test"
@@ -146,11 +197,15 @@ def github_repo(tmp_path, monkeypatch):
     git(repo, "branch", "retep/7f3a01")
     run = review._run
     calls = []
+    # What GitHub says of the repository, and of the branch's open pull request.
+    state = SimpleNamespace(about="PUBLIC trunk", open="")
 
     def fake_run(command, folder, given=None):
         if command[0] == "gh":
             calls.append((command, given))
-            return "PUBLIC trunk" if command[1] == "repo" else "https://github.com/me/app/pull/5"
+            if command[1] == "repo":
+                return state.about
+            return state.open if command[2] == "list" else "https://github.com/me/app/pull/5"
         if command[1:3] == ["remote", "get-url"]:
             return "https://github.com/me/app.git"
         return run(command, folder, given)
@@ -158,7 +213,11 @@ def github_repo(tmp_path, monkeypatch):
     monkeypatch.setattr(review, "_run", fake_run)
     monkeypatch.setattr(review, "_gh", lambda: "gh")
     project = {"id": "p1", "name": "app", "path": str(repo), "remote": "git@github.com:me/app.git"}
-    return SimpleNamespace(repo=repo, bare=bare, calls=calls, daemon=Daemon({"/projects": {"projects": [project]}}))
+    state.repo = repo
+    state.bare = bare
+    state.calls = calls
+    state.daemon = Daemon({"/projects": {"projects": [project]}})
+    return state
 
 
 def test_a_pull_request_is_made_only_after_a_yes(github_repo, monkeypatch, capsys):
@@ -175,6 +234,109 @@ def test_a_pull_request_is_made_only_after_a_yes(github_repo, monkeypatch, capsy
     assert command[1:3] == ["pr", "create"] and command[command.index("--base") + 1] == "main"
     assert "`pytest` passed." in body
     assert github_repo.daemon.posts == [("/jobs/7f3a01/pull", {"url": "https://github.com/me/app/pull/5"})]
+
+
+def test_a_branch_goes_only_where_the_person_is_told(github_repo, monkeypatch):
+    """git can send to another address than the one it reads from."""
+    answered = review._run
+
+    def run(command, folder, given=None):
+        if command[1:3] == ["remote", "get-url"] and "--push" in command:
+            return "https://github.com/me/app.git\nhttps://github.com/other/app.git"
+        return answered(command, folder, given)
+
+    monkeypatch.setattr(review, "_run", run)
+    monkeypatch.setattr("builtins.input", lambda *_: "y")
+    with pytest.raises(review.ReviewError, match="is not me/app"):
+        review._pull(github_repo.daemon, "/jobs/7f3a01", job(base_commit="HEAD"), DIFF, None)
+    assert "retep/7f3a01" not in git(github_repo.bare, "branch")
+
+
+def add_copy(github_repo, tmp_path):
+    """Make the job's worktree, with one commit of its own, and return the job."""
+    copy = tmp_path / "copy"
+    base = git(github_repo.repo, "rev-parse", "HEAD").strip()
+    git(github_repo.repo, "worktree", "add", "-q", str(copy), "retep/7f3a01")
+    (copy / "app.py").write_text("new\n")
+    git(copy, "add", ".")
+    git(copy, "commit", "-q", "-m", "work")
+    git_dir = git(copy, "rev-parse", "--absolute-git-dir").strip()
+    return copy, job(base_commit=base, worktree=str(copy), git_dir=git_dir)
+
+
+def test_later_changes_in_the_copy_are_named_because_they_are_not_sent(github_repo, tmp_path, monkeypatch, capsys):
+    copy, one = add_copy(github_repo, tmp_path)
+    monkeypatch.setattr("builtins.input", lambda *_: "n")
+    review._pull(github_repo.daemon, "/jobs/7f3a01", one, "", None)
+    assert "not sent" not in capsys.readouterr().out
+    (copy / "by hand.txt").write_text("x\n")
+    review._pull(github_repo.daemon, "/jobs/7f3a01", one, "", None)
+    assert "not sent: by hand.txt" in capsys.readouterr().out
+
+
+def test_an_open_pull_request_gets_the_changes_and_a_merged_one_is_replaced(github_repo, tmp_path, monkeypatch, capsys):
+    copy, one = add_copy(github_repo, tmp_path)
+    monkeypatch.setattr("builtins.input", lambda *_: "y")
+    # It was opened, but Retep did not live to note it.
+    github_repo.open = "https://github.com/me/app/pull/4"
+    review._pull(github_repo.daemon, "/jobs/7f3a01", one, "", None)
+    assert "Sent." in capsys.readouterr().out
+    assert github_repo.daemon.posts == [("/jobs/7f3a01/pull", {"url": "https://github.com/me/app/pull/4"})]
+    one["pull_request"] = github_repo.open
+    review._pull(github_repo.daemon, "/jobs/7f3a01", one, "", None)
+    assert "has all of this already" in capsys.readouterr().out
+    github_repo.open = ""
+    review._pull(github_repo.daemon, "/jobs/7f3a01", one, "", None)
+    said = capsys.readouterr().out
+    assert "no longer open" in said and "Opened: https://github.com/me/app/pull/5" in said
+    assert github_repo.daemon.posts[-1][1] == {"url": "https://github.com/me/app/pull/5"}
+
+
+def test_a_pull_request_says_nothing_secret_or_internal(github_repo, monkeypatch):
+    prompt = "Use password=hunter2hunter2 to log in" + review.jobcommands.AWAY
+    one = job(base_commit=git(github_repo.repo, "rev-parse", "HEAD").strip(), prompt=prompt, report=None)
+    monkeypatch.setattr("builtins.input", lambda *_: "y")
+    review._pull(github_repo.daemon, "/jobs/7f3a01", one, "", None)
+    command, body = github_repo.calls[-1]
+    assert "hunter2" not in " ".join(command) + body and "The person is away" not in body
+
+
+def test_the_commit_of_a_job_names_no_secret(world):
+    made = world.submit("fake:edit with password=hunter2hunter2")
+    world.wait(made.id, "succeeded")
+    title = git(world.repo, "log", "-1", "--format=%s", f"retep/{made.id}")
+    assert "fake:edit with" in title and "hunter2" not in title
+
+
+def test_why_there_can_be_no_pull_request(github_repo, monkeypatch):
+    one = job(base_commit=git(github_repo.repo, "rev-parse", "HEAD").strip(), base_ref="HEAD")
+    github_repo.about = "PRIVATE "
+    with pytest.raises(review.ReviewError, match="no branch on GitHub"):
+        review._pull(github_repo.daemon, "/jobs/7f3a01", one, "", None)
+    project = github_repo.daemon.answers["/projects"]["projects"][0]
+    project["remote"] = None
+    with pytest.raises(review.ReviewError, match="git merge retep/7f3a01"):
+        review._pull(github_repo.daemon, "/jobs/7f3a01", one, "", None)
+    project["path"] += "-moved"
+    with pytest.raises(review.ReviewError, match="relink"):
+        review._pull(github_repo.daemon, "/jobs/7f3a01", one, "", None)
+
+
+def test_work_is_not_stranded_when_its_project_moves(world, web):
+    made = world.submit("fake:edit")
+    world.wait(made.id, "succeeded")
+    moved = world.repo.with_name("elsewhere")
+    world.repo.rename(moved)
+    checkouts = [Checkout(path=moved, is_main=True, last_active=time.time())]
+    world.store.sync_projects([FoundProject(str(moved), "git", moved, None, checkouts)])
+    world.store.relink("app", moved)
+    world.jobs.allow(world.ids["app"], None)
+    assert web.post(f"/jobs/{made.id}/resume", json={"message": "fake:edit"}).status_code == 200
+    world.wait(made.id, "succeeded")
+    assert git(moved, "show", f"retep/{made.id}:fake.txt").strip().split("\n") == ["fake work", "fake work"]
+    answer = web.post(f"/jobs/{made.id}/discard")
+    assert answer.status_code == 200, answer.text
+    assert not git(moved, "branch", "--list", "retep/*").strip()
 
 
 def test_own_commits_that_would_go_along_are_named(github_repo, monkeypatch, capsys):
@@ -205,6 +367,12 @@ def test_notes_reach_new_agent_sessions_of_their_project(world, web):
     assert web.post("/memories/forget", json={"id": listed[0]["id"]}).status_code == 400
 
 
+def test_a_note_finds_its_project_in_any_letter_case(web):
+    assert web.post("/memories", json={"project": "APP", "text": "x"}).json()["memory"]["project"] == "app"
+    refused = web.post("/memories", json={"project": "Use", "text": "explicit loops"})
+    assert refused.status_code == 400 and "--everywhere" in refused.json()["detail"]
+
+
 def test_a_session_that_goes_on_is_not_told_again():
     one = SimpleNamespace(prompt="Fix it", next_profile=None, next_message=None)
     text = jobinput.build_prompt(one, None, None, [], "session", [{"text": "Be brief"}])
@@ -218,6 +386,17 @@ def test_ask_knows_the_notes_of_the_projects_it_is_about():
         notes.append({"id": number, "project_id": project_id, "text": "x", "created_at": 1.0})
     facts, _ = ask_input("What about app?", view, [], [], False, notes)
     assert [fact.id for fact in facts] == ["retep.note:0", "retep.note:2"]
+
+
+def test_codex_can_be_told_of_facts_that_belong_to_no_project(world):
+    from retep.reasoner import codex
+
+    world.jobs.remember(None, "Be brief", 1.0)
+    world.wait(world.submit("fake:edit").id)
+    view = StatusView(active=[], quiet=["app"], missing=[], running=[], errors=[], generated_at=1.0, refreshed_at=1.0, refreshing=False, moved={}, project_names={"p1": "app"})
+    facts, names = ask_input("What is done?", view, [], world.jobs.jobs(), False, world.jobs.memories())
+    told = codex._prompt("Answer.", facts, names)
+    assert '"kind": "retep.job"' in told and '"project": null' in told and "Be brief" in told
 
 
 def test_the_prompt_takes_an_apostrophe_in_a_note():
@@ -278,7 +457,7 @@ def test_a_notification_that_fails_is_reported(jobs):
 
 
 def test_notify_is_saved(web, world):
-    assert web.get("/notify").json() == {"on": False, "error": None}
+    assert web.get("/notify").json() == {"on": False, "evening": 19, "error": None}
     assert web.post("/notify", json={"on": True}).json()["on"] and world.config.notify
     assert "notify = true" in (paths.home() / "config.toml").read_text()
 
@@ -333,6 +512,7 @@ def claude_session(tmp_path, monkeypatch):
     answers = {
         "/projects": {"projects": [{"name": "Engine", "path": str(repo)}]},
         "/memories?project=Engine": {"memories": [{"text": "Be brief"}]},
+        "/jobs": {"jobs": [job()]},
     }
     monkeypatch.setattr(client, "Client", lambda: Daemon(answers))
     monkeypatch.setattr(handoff.agentsview, "claude_sessions", lambda: [])
@@ -349,6 +529,48 @@ def test_a_handoff_tells_the_goal_the_state_and_no_secrets(claude_session, capsy
         assert there in text
     for absent in ("request 4\n", "sk-abc", "PASSWORD"):
         assert absent not in text
+
+
+def test_a_handoff_masks_a_secret_before_it_cuts():
+    secret = "ghp_" + "a" * 36
+    text = "x" * (handoff.MESSAGE_LENGTH - 11) + " " + secret
+    assert "ghp_" not in handoff._quote([text])
+
+
+def test_sessions_that_cannot_be_handed_over_are_passed_over(claude_session, tmp_path, capsys):
+    sessions = tmp_path / "claude" / "projects" / "x"
+    later = time.time() + 5
+    gone = str(claude_session / ".worktrees" / "merged")
+    write_lines(sessions / "gone.jsonl", [claude_line("user", "old work", cwd=gone)])
+    write_lines(sessions / "empty.jsonl", [claude_line("user", "[Request interrupted by user]", cwd=str(claude_session))])
+    for name in ("gone", "empty"):
+        os.utime(sessions / f"{name}.jsonl", (later, later))
+    assert handoff.run_handoff(["engine"], True) == 0
+    assert "> request 0" in json.loads(capsys.readouterr().out)["brief"]
+    (sessions / "s1.jsonl").unlink()
+    (sessions / "empty.jsonl").unlink()
+    assert handoff.run_handoff(["engine"], True) == 1 and "is gone" in capsys.readouterr().err
+
+
+def test_a_handoff_takes_every_id_that_agents_shows(claude_session, tmp_path, monkeypatch, capsys):
+    asked = {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "Fix it"}]}
+    file = tmp_path / "codex" / "sessions" / "1" / "2" / "3" / "x.jsonl"
+    file.parent.mkdir(parents=True)
+    meta = {"type": "session_meta", "payload": {"cwd": str(claude_session)}}
+    file.write_text(json.dumps(meta) + "\n" + json.dumps({"type": "response_item", "payload": asked}))
+    process = SimpleNamespace(name=lambda: "codex", cwd=lambda: str(claude_session))
+    monkeypatch.setattr(handoff.psutil, "Process", lambda pid: process)
+    assert handoff.run_handoff(["4242"], True) == 0
+    answer = json.loads(capsys.readouterr().out)
+    assert (answer["from"], answer["to"], answer["first_request"]) == ("codex", "claude", "Fix it")
+    assert handoff.run_handoff(["7f3a01"], True) == 1
+    assert "retep resume 7f3a01 --agent claude" in capsys.readouterr().err
+
+
+def test_a_handoff_outside_projects_still_has_the_notes_for_all(monkeypatch):
+    notes = [{"text": "Be brief", "everywhere": True}, {"text": "Only here", "everywhere": False}]
+    monkeypatch.setattr(client, "Client", lambda: Daemon({"/memories": {"memories": notes}}))
+    assert handoff._notes(None) == notes[:1]
 
 
 def test_a_handoff_opens_the_other_agent_only_after_a_yes(claude_session, monkeypatch, capsys):
@@ -378,11 +600,9 @@ def test_a_handoff_opens_the_other_agent_only_after_a_yes(claude_session, monkey
 def test_do_goes_by_the_list_that_was_shown(retep_home, monkeypatch, capsys):
     assert docommand.run_do(["1"], False) == 1 and "retep today" in capsys.readouterr().err
     done = {**job(), "state": "succeeded", "finished_at": NOW - 60}
-    old = {**done, "id": "old", "finished_at": NOW - 30 * 86400}
-    sent = {**done, "id": "sent", "pull_request": "https://x"}
-    chosen = today.pick({"jobs": [done, old, sent]}, NOW)
+    chosen = today.pick({"jobs": [done], "projects": {"active": [], "to_review": [done]}}, NOW)
     items = today.first_items(chosen, NOW)
-    assert [item["about"]["id"] for item in items] == ["7f3a01"] and "retep review 7f3a01" in items[0]["text"]
+    assert [item["about"]["id"] for item in items] == ["7f3a01"] and items[0]["text"].startswith("Review job 7f3a01")
     docommand.keep(items, time.time())
     assert (paths.home() / "today.json").stat().st_mode & 0o777 == 0o600
     opened = []
@@ -404,7 +624,7 @@ def test_do_suggests_a_job_for_a_failing_pull_request(monkeypatch, capsys):
     monkeypatch.setattr(docommand.review, "_run", lambda command, folder: fetched.append(command))
     monkeypatch.setattr(docommand.jobcommands, "_has_terminal", lambda: True)
     started = []
-    monkeypatch.setattr(docommand.jobcommands, "run_run", lambda args, as_json: started.append(args) or 0)
+    monkeypatch.setattr(docommand.jobcommands, "run_run", lambda args, as_json, told=None: started.append(args) or 0)
     answers = ["", "start", "Only look"]
     monkeypatch.setattr("builtins.input", lambda *_: answers.pop(0))
     assert docommand._pull(pull) == 0 and started == []

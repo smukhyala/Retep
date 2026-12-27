@@ -4,18 +4,12 @@ import threading
 from collections.abc import Callable
 
 from retep import client, launcher
+from retep.jobrender import NEXT
 from retep.render import clean, first_line, state_name
 
 JOBS_SECONDS = 2.0
 # Projects change seldom: every so many looks at the jobs.
 PROJECTS_EVERY = 15
-# What a job can do next, by the state it ended in. Someone who cancelled a job knows.
-NEXT_COMMAND = {
-    "succeeded": "/jobs",
-    "failed": "/jobs",
-    "needs_approval": "/approve",
-    "interrupted": "/resume",
-}
 
 
 class LiveState:
@@ -111,8 +105,8 @@ def news(earlier: list[dict], jobs: list[dict]) -> list[str]:
         oldest = earlier[-1]["created_at"]
     lines = []
     for job in reversed(jobs):
-        command = NEXT_COMMAND.get(job["state"])
-        if command is None or known.get(job["id"]) == (job["state"], job["finished_at"]):
+        # Someone who cancelled a job knows.
+        if job["state"] not in NEXT or known.get(job["id"]) == (job["state"], job["finished_at"]):
             continue
         # The list has an end, and a job from before it can move into view.
         if job["id"] not in known and oldest is not None and job["created_at"] < oldest:
@@ -120,7 +114,7 @@ def news(earlier: list[dict], jobs: list[dict]) -> list[str]:
         job_id = clean(job["id"])
         parts = [f"Job {job_id} {_ending(job['state'])}", clean(job["project_name"])]
         parts.append(first_line(job["prompt"], 50))
-        lines.append(" · ".join(parts) + f"   {command} {job_id}")
+        lines.append(" · ".join(parts) + f"   /{NEXT[job["state"]][1]} {job_id}")
     return lines
 
 

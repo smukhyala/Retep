@@ -18,7 +18,10 @@ SECRET_NAMES = [
 
 # Whole matches are replaced.
 KEY_PATTERNS = [
-    re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(?:-----END [A-Z ]*PRIVATE KEY-----|\Z)", re.S),
+    re.compile(
+        r"-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----.*?(?:-----END [A-Z ]*PRIVATE KEY(?: BLOCK)?-----|\Z)",
+        re.S,
+    ),
     re.compile(r"\bsk-[\w-]{20,}"),
     re.compile(r"\b[sr]k_(?:live|test)_\w{10,}"),
     re.compile(r"\bglpat-[\w-]{15,}"),
@@ -30,6 +33,13 @@ KEY_PATTERNS = [
     re.compile(r"\b(?:AKIA|ASIA)[A-Z0-9]{16}"),
     re.compile(r"\bAIza[\w-]{35}"),
     re.compile(r"\bxox[a-z]-[\w-]{10,}"),
+    re.compile(r"\bya29\.[\w-]{20,}"),
+    re.compile(r"(?<![\w/])1//0[\w-]{20,}"),
+    re.compile(r"\bGOCSPX-[\w-]{20,}"),
+    re.compile(r"\bSG\.[\w-]{16,}\.[\w-]{16,}"),
+    re.compile(r"\b(?:whsec|xai|lin_api|pypi|dop_v1)[_-][\w-]{20,}"),
+    # Canvas.
+    re.compile(r"\b\d{1,6}~[A-Za-z0-9]{40,}"),
 ]
 
 # The first group is kept, so the reader can see what was masked.
@@ -43,8 +53,13 @@ LABELLED_PATTERNS = [
     re.compile(r"(\bauthorization[\"']?\s*[:=]\s*[\"']?basic\s+)[\w+/=-]+", re.I),
     # Up to the last "@", because a password may contain one.
     re.compile(r"(://[^/\s:@]{0,100}:)[^/\s]+(?=@)"),
+    # An address with a token alone in front of the "@".
+    re.compile(r"(://)[\w.~-]{20,}(?=@)"),
+    # Only with a digit, so that "--token option" stays.
+    re.compile(r"(--[\w-]{0,40}(?:api-key|token|secret|password)[ \t]+)(?=[^\s\d]{0,200}\d)[^\s-]\S{5,}", re.I),
+    re.compile(r"(_pass[ \t]*=[ \t]*)\S+", re.I),
     re.compile(
-        r"((?:api[_-]?key|access[_-]?key|private[_-]?key|secret|token|passwd|password|credentials?)"
+        r"((?:api[_-]?key|access[_-]?key|private[_-]?key|secret|token|passwd|password|passphrase|credentials?)"
         r"(?:[_-][\w-]{0,40})?[\"']?[ \t]*[:=][ \t]*)"
         r"(?:\"[^\"\n]*\"|'[^'\n]*'|\S+)",
         re.I,

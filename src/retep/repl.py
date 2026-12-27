@@ -11,11 +11,11 @@ from retep import commands
 # These end in the person's own words, in which an apostrophe is no quotation mark. With
 # each go its options, and whether they take a value.
 FREE_TEXT = {
-    "run": {"--profile": True, "--from": True, "--agent": True, "--follow": False, "--json": False},
+    "run": {"--profile": True, "--from": True, "--agent": True, "--follow": False, "--async": False, "--json": False},
     "resume": {"--agent": True, "--json": False},
     "remember": {"--everywhere": False, "--json": False},
 }
-WHOLE_TEXT = {"ask": {"--personal": False, "--json": False}, "skydive": {"--json": False}}
+WHOLE_TEXT = {"ask": {"--personal": False, "--json": False}, "skydive": {"--later": False, "--json": False}, "work": {"--json": False}}
 # With this, a note names no project, so all of it is one text.
 EVERYWHERE = re.compile(r"/?remember\s+(?:.*\s)?--everywhere(?:\s|$)", re.DOTALL)
 # An option's value at the end of a text: a plain word, or one quoted as a whole.
@@ -23,6 +23,8 @@ VALUE = r"""(?:"[^"]*"|'[^']*'|[^\s"'\\]+)"""
 # The one option that must never be lost: without it a job may edit. Phones and macOS may
 # turn two hyphens into a dash.
 PROFILE = re.compile(r"(?:^|\s)(?:-{1,2}|[\u2013\u2014])profile\b")
+# What is quoted or escaped, or else an apostrophe inside or after a word, as in: Sam's
+APOSTROPHE = re.compile(r"""\\.|"(?:\\.|[^"\\])*"|(?<=\w)'|'[^']*'""", re.DOTALL)
 SHELL_WORD = r"""(?:\\.|"(?:\\.|[^"\\])*"|'[^']*'|[^\s"'\\])+"""
 
 
@@ -57,13 +59,6 @@ def run_prompt(
             continue
         if words[0] in ("/exit", "/quit", "exit", "quit"):
             return 0
-        if words[0] in ("/help", "help"):
-            for command in commands.COMMANDS.values():
-                print(f"/{command.name:<10} {command.help}")
-            for name in extra or {}:
-                print(f"/{name:<10} Clear the screen and show the overview.")
-            print("/quit       Leave. Retep and its jobs keep running. /exit does the same.")
-            continue
         name = words[0].removeprefix("/")
         try:
             if extra and name in extra:
@@ -74,8 +69,11 @@ def run_prompt(
             elif words[0].startswith("/") or name in commands.COMMANDS:
                 commands.dispatch(name, words[1:])
             else:
-                print("That is not a command. To give an agent a task:", file=sys.stderr)
-                print("  /run <project> <task>     All commands: /help", file=sys.stderr)
+                close = difflib.get_close_matches(name, commands.COMMANDS, n=1)
+                hint = f" Did you mean /{close[0]}?" if close and len(words) < 3 else ""
+                print(f"That is not a command.{hint}", file=sys.stderr)
+                print("  A question: /ask <question>     A task for an agent: /run <project> <task>", file=sys.stderr)
+                print("  All commands: /help", file=sys.stderr)
         except KeyboardInterrupt:
             print()
         except Exception as error:
@@ -107,7 +105,7 @@ def split_line(line: str) -> list[str]:
         return words
     options = FREE_TEXT.get(command.removeprefix("/"))
     if options is None:
-        return shlex.split(line)
+        return shlex.split(APOSTROPHE.sub(_as_a_letter, line))
     words = [command]
     rest = line[len(command) :].lstrip()
     # Options may stand on both sides of the project or job.
@@ -131,6 +129,11 @@ def split_line(line: str) -> list[str]:
     if text:
         words.append(text)
     return words
+
+
+def _as_a_letter(match: re.Match) -> str:
+    """Escape a lone apostrophe, which is a letter here. What is quoted stays as it is."""
+    return "\\'" if match.group() == "'" else match.group()
 
 
 def _take_options(rest: str, options: dict[str, bool], words: list[str]) -> str:

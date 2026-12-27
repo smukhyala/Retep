@@ -25,7 +25,7 @@ ENDED = ("succeeded", "failed")
 
 
 def render_home(view: dict, jobs: list[dict], now: float) -> RenderableType:
-    """Lay out what needs the person, what runs, what ended lately, and the active projects."""
+    """Lay out what needs the person, what runs, the day, what ended lately, and projects."""
     title = Text(header(view, now), style="dim")
     title.stylize(f"not dim bold {ACCENT}", 0, len("Retep"))
     parts = [Text(""), title]
@@ -35,9 +35,12 @@ def render_home(view: dict, jobs: list[dict], now: float) -> RenderableType:
     add_jobs_and_processes(parts, only_jobs, set(), now)
     add_personal(parts, view, now)
 
+    shown = set()
+    for job in view.get("to_review", []):
+        shown.add(job["id"])
     rows = []
     for job in jobs:
-        if job["state"] not in ENDED or job["finished_at"] is None:
+        if job["state"] not in ENDED or job["finished_at"] is None or job["id"] in shown:
             continue
         if now - job["finished_at"] < DAY and len(rows) < MAX_RECENT:
             details = f"{state_name(job['state'])} {age(job['finished_at'], now)}"
@@ -45,6 +48,7 @@ def render_home(view: dict, jobs: list[dict], now: float) -> RenderableType:
             rows.append(("job " + clean(job["id"]), clean(job["project_name"]), details))
     if rows:
         add_section(parts, "FINISHED", grid(rows))
+        parts.append(Text("  Read one: retep jobs <id>", style="dim"))
 
     rows = []
     for project in view["active"][:MAX_PROJECTS]:

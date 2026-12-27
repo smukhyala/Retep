@@ -150,6 +150,19 @@ class ClaudeAgent(Agent):
             return None
         return found
 
+    def failure(self, output: Path) -> str | None:
+        """Return what Claude Code said if its last result is an error."""
+        found = None
+        try:
+            with output.open(encoding="utf-8", errors="replace") as lines:
+                for line in lines:
+                    data = parse_object(line)
+                    if data.get("type") == "result":
+                        found = _problem(data)
+        except OSError:
+            return None
+        return found
+
 
 def _refuse_pattern(path: Path) -> None:
     for character in PATTERN_CHARACTERS:
@@ -197,16 +210,23 @@ def _changed(result: dict) -> list[ParsedEvent]:
     return [ParsedEvent("file", bounded(result["filePath"]), {"change": kind})]
 
 
+def _problem(data: dict) -> str | None:
+    """Return why a run failed, or None if its result is no error."""
+    if data.get("is_error") is False:
+        return None
+    # Such as a sign-in that ran out, or a used-up allowance.
+    text = data.get("result")
+    if type(text) is not str:
+        # Such as too many turns, where there is only a list of errors, or not even that.
+        text = "; ".join(str(error) for error in data.get("errors") or [])
+    return bounded(text or f"Claude Code ended with {data.get('subtype')}.")
+
+
 def _ended(data: dict) -> list[ParsedEvent]:
     events = []
-    if data.get("is_error") is not False:
-        # Such as a sign-in that ran out, or a used-up allowance.
-        text = data.get("result")
-        if type(text) is not str:
-            # Such as too many turns, where there is only a list of errors, or not even that.
-            text = "; ".join(str(error) for error in data.get("errors") or [])
-        text = text or f"Claude Code ended with {data.get('subtype')}."
-        events.append(ParsedEvent("message", bounded(text), {}))
+    problem = _problem(data)
+    if problem is not None:
+        events.append(ParsedEvent("message", problem, {}))
     usage = data["usage"]
     read = 0
     for name in ["input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"]:

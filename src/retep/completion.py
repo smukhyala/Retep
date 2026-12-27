@@ -11,19 +11,18 @@ from collections.abc import Iterable
 from prompt_toolkit.completion import CompleteEvent, Completer, Completion
 from prompt_toolkit.document import Document
 
-from retep import commands, guide
+from retep import commands, guide, jobcommands
 from retep.livestate import LiveState
 from retep.render import clean, first_line, state_name
 
 # Commands that only the interface has.
 OWN_COMMANDS = {
     "home": "Clear the screen and show the overview.",
-    "help": "List the commands.",
     "quit": "Leave. Retep and its jobs keep running.",
     "exit": "The same as /quit.",
 }
 SUBCOMMANDS = {
-    "guide": list(guide.TOPICS),
+    "guide": [*guide.TOPICS, "all"],
     "folders": ["add", "skip", "remove"],
     "connect": ["canvas", "google", "granola", "school"],
     "projects": ["add", "relink", "allow", "disallow"],
@@ -34,8 +33,28 @@ SUBCOMMANDS = {
     "daemon": ["start", "stop", "restart", "run", "install", "uninstall"],
     "inbox": ["on", "off"],
     "awake": ["on", "off"],
-    "notify": ["on", "off", "test"],
+    "notify": ["on", "off", "test", "evening"],
+    "context": ["setup"],
+    "sessions": ["find"],
     "do": ["1", "2", "3"],
+    "todo": ["all", "add", "complete", "assign", "delete", "move", "run", "done", "week", "read", "reopen", "auto", "block", "unblock"],
+    "harvest": ["mail", "note"],
+    "skydive": ["next"],
+    "help": list(commands.COMMANDS),
+}
+# What can follow those, by all the words before it.
+THEN = {
+    ("connect", "canvas"): ["off"],
+    ("connect", "google"): ["add", "off"],
+    ("connect", "granola"): ["off"],
+    ("status", "projects"): ["all"],
+    ("notify", "evening"): ["19", "21", "off"],
+    ("context", "setup"): ["off"],
+    ("todo", "assign"): ["date"],
+    ("todo", "auto"): ["mail", "granola", "jobs"],
+    ("todo", "auto", "mail"): ["on", "off"],
+    ("todo", "auto", "granola"): ["on", "off"],
+    ("todo", "auto", "jobs"): ["on", "off"],
 }
 # Each option of a command, with the values it can take. None marks a value of any kind.
 OPTIONS = {
@@ -45,7 +64,9 @@ OPTIONS = {
         "--agent": ["codex", "claude"],
         "--from": None,
         "--follow": [],
+        "--async": [],
     },
+    "skydive": {"--later": []},
     "ask": {"--personal": []},
     "review": {"--diff": []},
     "handoff": {"--to": ["codex", "claude"], "--show": []},
@@ -55,21 +76,13 @@ OPTIONS = {
     "connect": {"--mail-only": []},
     "calendar": {"--refresh": []},
     "mail": {"--all": [], "--refresh": []},
+    "sessions": {"--days": ["90", "365"]},
     "logs": {"--follow": [], "--raw": []},
     "resume": {"--agent": ["codex", "claude"]},
     "projects": {"--setup": None, "--no-setup": []},
 }
-# The states a job can be in for each command that takes one. None means any.
-JOB_STATES = {
-    "jobs": None,
-    "logs": None,
-    "stop": ["queued", "running", "needs_approval", "interrupted"],
-    "resume": ["succeeded", "failed", "cancelled", "needs_approval", "interrupted"],
-    "approve": ["needs_approval"],
-    "review": ["succeeded", "failed", "cancelled", "needs_approval", "interrupted"],
-}
 NAMED_PROJECT = ("relink", "allow", "disallow")
-TAKES_FOLDER = {"folders": ("add", "skip", "remove"), "projects": ("add",)}
+TAKES_FOLDER = {"folders": ("add", "skip", "remove"), "projects": ("add",), "connect": ("school",)}
 
 
 class RetepCompleter(Completer):
@@ -102,10 +115,12 @@ class RetepCompleter(Completer):
             yield from _matching(typed, values)
         elif not before:
             yield from _matching(typed, SUBCOMMANDS.get(command, []))
-            if command in ("run", "github", "handoff", "remember"):
+            if command in ("run", "github", "handoff", "remember", "context", "sessions"):
                 yield from self._projects(typed)
-            if command in JOB_STATES:
-                yield from self._jobs(typed, JOB_STATES[command])
+            if command in jobcommands.STATES_FOR:
+                yield from self._jobs(typed, jobcommands.STATES_FOR[command])
+        elif (command, *before) in THEN:
+            yield from _matching(typed, THEN[(command, *before)])
         elif command == "projects" and len(before) == 1 and before[0] in NAMED_PROJECT:
             yield from self._projects(typed)
         elif command == "status" and before[0] == "project":
@@ -144,6 +159,12 @@ def _commands(typed: str) -> Iterable[Completion]:
 def _folders(typed: str) -> Iterable[Completion]:
     """Offer the folders that continue a path. The path may have spaces, plain or quoted."""
     plain = typed.lstrip("'\"").replace("\\ ", " ")
+    if typed.startswith(("'", '"')):
+        # A quoted folder that was completed, and now goes on.
+        try:
+            plain = "".join(shlex.split(typed))
+        except ValueError:
+            pass  # The quotation mark is still open.
     if plain == "~":
         yield Completion("~/", -len(typed))
         return

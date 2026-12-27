@@ -14,7 +14,7 @@ from email.utils import parseaddr
 
 from retep import keychain
 from retep.collectors.base import Context, MachineCollector, register
-from retep.google import MAX_UNREAD, OWN, Google, GoogleError, group_of
+from retep.google import MAX_UNREAD, OWN, GoneError, Google, GoogleError, explain, group_of
 from retep.models import Fact
 
 # Refreshes are more frequent than a person looks at mail.
@@ -46,15 +46,18 @@ class _Account:
     def __init__(self):
         self.read_at: float | None = None
         self.error: str | None = None
-        self.found: list[tuple[str, dict]] = []
+        self.events: list[tuple[str, dict]] = []
+        self.mail: list[tuple[str, dict]] = []
+        self.capped = False
         self.messages: dict[str, dict] = {}  # by ID; a message's headers never change
 
 
 class GoogleCollector(MachineCollector):
     """Collects these facts, each with the "account" it is from:
 
-    google.account      error, read_at
-    google.event        ref, and what google.Google.events has
+    google.account      error, read_at, capped: whether there is more unread mail than is looked at
+    google.event        ref, and what google.Google.events has, but uid. Each event once, also if
+                        several accounts have it
     google.mail         ref, id, from, subject, at, important, group: unread in the inbox;
                         group is what google.group_of returns
     google.course_mail  ref, id, from, subject, at: mail of COURSE_SENDERS, read or not
@@ -89,13 +92,19 @@ class GoogleCollector(MachineCollector):
                     recent = account.read_at is not None and now - account.read_at < KEEP_SECONDS
                     if not (self._fresh and recent and account.error is None):
                         pool.submit(self._read, address, account, now)
+            seen = set()
             for address in context.config.google:
                 account = self._accounts[address]
                 if account.error is not None:
                     failed.append(f"{address}: {account.error}")
-                state = {"error": account.error, "read_at": account.read_at}
-                for kind, value in [("google.account", state), *account.found]:
+                state = {"error": account.error, "read_at": account.read_at, "capped": account.capped}
+                for kind, value in [("google.account", state), *account.events, *account.mail]:
                     value = {"account": address, **value}
+                    if kind == "google.event":
+                        same = (value.pop("uid"), value["start"])
+                        if same in seen:
+                            continue
+                        seen.add(same)
                     facts.append(
                         Fact(f"{kind}:machine:{len(facts)}", None, self.name, kind, value, address, now)
                     )
@@ -103,7 +112,7 @@ class GoogleCollector(MachineCollector):
             if failed and len(failed) == len(context.config.google):
                 nothing_known = True
                 for account in self._accounts.values():
-                    nothing_known = nothing_known and account.read_at is None
+                    nothing_known = nothing_known and not (account.read_at or account.events or account.mail)
                 if nothing_known:
                     # As after a start without a network: what is stored is better than nothing.
                     raise GoogleError(" ".join(failed))
@@ -116,24 +125,33 @@ class GoogleCollector(MachineCollector):
                 raise GoogleError("There is no sign-in in the Keychain. Run: retep connect google")
             kept = unpack(text)
             google = Google(kept)
+            problem = None
             try:
-                found = []
-                # Sign-ins from before there was a choice have both.
-                events = [] if kept.get("mail_only") else google.events(now)
-                for event in events:
-                    ref = _ref(address, event["calendar_id"], event["id"])
-                    found.append(("google.event", {"ref": ref, **event}))
-                found.extend(self._mail(google, address, account, now))
+                try:
+                    # Sign-ins from before there was a choice have both.
+                    account.events = [] if kept.get("mail_only") else self._events(google, address, now)
+                except GoogleError as error:
+                    # Such as when only the Gmail API is turned on. The mail still counts.
+                    problem = error
+                account.mail = self._mail(google, address, account, now)
             finally:
                 google.close()
+            if problem is not None:
+                raise problem
         except (GoogleError, keychain.KeychainError) as error:
-            account.error = str(error)
+            account.error = explain(error, address)
         except (KeyError, TypeError, ValueError, AttributeError):
             account.error = "Google gave an answer that Retep does not understand."
         else:
             account.error = None
-            account.found = found
             account.read_at = now
+
+    def _events(self, google: Google, address: str, now: float) -> list[tuple[str, dict]]:
+        found = []
+        for event in google.events(now):
+            ref = _ref(address, event["calendar_id"], event["id"])
+            found.append(("google.event", {"ref": ref, **event}))
+        return found
 
     def _mail(
         self, google: Google, address: str, account: _Account, now: float
@@ -142,9 +160,15 @@ class GoogleCollector(MachineCollector):
         recent = google.message_ids([], MAX_RECENT)
         messages = {}
         for message_id in dict.fromkeys([*unread, *recent]):
-            known = account.messages.get(message_id)
-            messages[message_id] = known or google.message(message_id)
+            if message_id not in account.messages:
+                try:
+                    # Kept at once, so that after a failure the next look goes on from here.
+                    account.messages[message_id] = google.message(message_id)
+                except GoneError:
+                    continue  # Deleted since it was listed.
+            messages[message_id] = account.messages[message_id]
         account.messages = messages
+        account.capped = len(unread) >= MAX_UNREAD
         found = []
         for message_id, message in messages.items():
             value = {"ref": _ref(address, message_id), "id": message_id}

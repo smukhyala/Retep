@@ -197,3 +197,8 @@ def test_setup_is_shown_as_it_starts():
 def test_a_phone_job_says_so():
     assert "from phone" in show(render_job(job(origin="icloud"), NOW))
     assert "from phone" not in show(render_job(job(), NOW))
+
+
+def test_failed_job_can_be_tried_again_without_a_message():
+    text = show(render_job(job(state="failed"), NOW))
+    assert "\n    retep resume 7f3a01\n" in text and "Ask for more" not in text

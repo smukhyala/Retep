@@ -9,6 +9,7 @@ import os
 import re
 import sys
 import time
+from collections.abc import Callable
 
 from retep import client, github, googlecommands, jobcommands, paths, review
 from retep.redact import redact
@@ -64,8 +65,6 @@ def course_files(course: str, files: list[dict]) -> list[str]:
 
 def run_do(args: list[str], as_json: bool) -> int:
     """do <number>: act on one item of the last list."""
-
-
     if len(args) != 1 or not args[0].isdecimal():
         raise jobcommands._usage(USAGE)
     try:
@@ -91,6 +90,21 @@ def run_do(args: list[str], as_json: bool) -> int:
         if job["state"] in review.ENDED:
             return review.run_review([job["id"]], False)
         return jobcommands.run_jobs([job["id"]], False)
+    if kind == "todo":
+        from retep import todocommands
+
+        still_open = False
+        for known in client.Client().get("/todos")["items"]:
+            if known["id"] == about["id"]:
+                still_open = True
+                about = known  # It may have changed since the list was shown.
+        if not still_open:
+            print("That is off your to-do list already.")
+            return 0
+        if about["source"] == "mail":
+            print(f"The mail it came from: retep mail {clean(about['source_key']).removeprefix('mail:')}")
+        print(f"When it is done: retep todo complete {about['id']}")
+        return todocommands._run(about) if about["project"] else 0
     if kind == "merge":
         print(f"Merging is yours to do: https://github.com/{clean(about['repository'])}/pull/{about['number']}")
         return 0
@@ -153,8 +167,10 @@ def _pull(pull: dict) -> int:
     return _start(project["name"], redact(task), ["--from", f"origin/{branch}"])
 
 
-def _start(project: str, task: str | None, options: list[str]) -> int:
-    """Ask, then start a job."""
+def _start(
+    project: str, task: str | None, options: list[str], started: Callable[[str], None] | None = None
+) -> int:
+    """Ask, then start a job. started is told its ID."""
     print(f"\nProject: {clean(project)}")
     if task is not None:
         print("Task:")
@@ -176,4 +192,4 @@ def _start(project: str, task: str | None, options: list[str]) -> int:
         return 0
     if task is None or answer.lower() not in ("start", "y", "yes"):
         task = answer
-    return jobcommands.run_run([*options, "--", project, task], False)
+    return jobcommands.run_run([*options, "--", project, task], False, started)

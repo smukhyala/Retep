@@ -18,7 +18,10 @@ def secret_name(site: str) -> str:
 
 
 class CanvasCollector(MachineCollector):
-    """Collects canvas.assignment facts, and a canvas.closed one for courses it cannot read."""
+    """Collects canvas.assignment facts, and one canvas.closed fact whenever Canvas answered.
+
+    canvas.closed has the courses it cannot read, and the addresses their assignments begin with.
+    """
 
     name = "canvas"
 
@@ -43,18 +46,24 @@ class CanvasCollector(MachineCollector):
                 return list(self._facts)
             token = keychain.load(secret_name(site))
             if token is None:
-                raise CanvasError("There is no token in the Keychain. Run: retep connect canvas")
+                raise CanvasError("There is no token in the Keychain. Run: retep connect canvas " + site)
             canvas = Canvas(site, token)
             try:
                 assignments, closed = canvas.open_assignments()
+            except (KeyError, TypeError, ValueError, AttributeError):
+                raise CanvasError("Canvas gave an answer that Retep does not understand.") from None
             finally:
                 canvas.close()
             now = time.time()
             facts = []
             for number, assignment in enumerate(assignments):
                 facts.append(self._fact("canvas.assignment", number, assignment, site, now))
-            if closed:
-                facts.append(self._fact("canvas.closed", 0, {"courses": closed}, site, now))
+            names = []
+            addresses = []
+            for name, address in closed:
+                names.append(name)
+                addresses.append(address)
+            facts.append(self._fact("canvas.closed", 0, {"courses": names, "addresses": addresses}, site, now))
             self._site = site
             self._facts = facts
             self._asked_at = now

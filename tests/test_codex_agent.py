@@ -452,3 +452,17 @@ def test_hostile_output_does_not_hold_up_the_reader(agent):
     started = time.monotonic()
     assert len(agent.read_line(one)) == 1
     assert time.monotonic() - started < 5
+
+
+def test_a_failed_turn_says_why(agent, tmp_path):
+    output = tmp_path / "output.jsonl"
+    failed = line("turn.failed", error={"message": "You've hit your usage limit."})
+    lines = [line("thread.started", thread_id="t1"), line("error", message="Reconnecting 1/5")]
+    output.write_text("\n".join([*lines, line("turn.completed", usage={})]) + "\n")
+    assert agent.failure(output) is None
+    output.write_text("\n".join([*lines, failed]) + "\n")
+    assert agent.failure(output) == "You've hit your usage limit."
+    [event] = agent.read_line(failed)
+    assert (event.kind, event.text) == ("message", "You've hit your usage limit.")
+    assert agent.read_line(line("turn.failed", error="odd")) == []
+    assert agent.failure(tmp_path / "missing") is None

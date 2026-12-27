@@ -342,3 +342,11 @@ def test_no_report_without_a_valid_one(agent, tmp_path, changes):
     output.write_text(result() + "\n" + result(**changes))
     assert agent.report(output) is None
     assert agent.report(tmp_path / "missing") is None
+
+
+def test_a_failed_run_says_why(agent, tmp_path):
+    output = tmp_path / "output.jsonl"
+    output.write_text(result(is_error=True, result="You are not signed in.") + "\n")
+    assert agent.failure(output) == "You are not signed in."
+    output.write_text(result() + "\n")
+    assert agent.failure(output) is None

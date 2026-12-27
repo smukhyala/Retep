@@ -62,6 +62,16 @@ def test_project_configuration_cannot_run_a_program(tmp_path):
     assert not marker.exists()
 
 
+def test_a_diff_runs_no_filter(tmp_path):
+    repo = make_repo(tmp_path / "app")
+    marker = tmp_path / "ran"
+    git(repo, "config", "filter.a.clean", f"touch '{marker}'; cat")
+    (repo / ".gitattributes").write_text("README.md filter=a\n")
+    (repo / "README.md").write_text("changed\n")
+    assert "+changed" in run_git(repo, ["diff", "HEAD"])
+    assert not marker.exists()
+
+
 def test_filter_with_an_undecodable_name_is_not_run(tmp_path):
     repo = make_repo(tmp_path / "app")
     marker = tmp_path / "ran"

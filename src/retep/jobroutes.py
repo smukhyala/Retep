@@ -62,6 +62,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 from retep import paths, setup_commands
+from retep.jobinput import project_named
 from retep.jobstore import JobStore, paths_to_text
 from retep.models import Job, JobRequest, Project
 from retep.redact import redact
@@ -231,10 +232,10 @@ def _refusal(error: Exception) -> JSONResponse:
 
 
 def _project(store: Store, name: str) -> Project:
-    for project in store.projects():
-        if project.name == name:
-            return project
-    raise ValueError(f"There is no project named {name}.")
+    project = project_named(store.projects(), name)
+    if project is None:
+        raise ValueError(f"There is no project named {name}.")
+    return project
 
 
 def _present_project(store: Store, name: str) -> Project:

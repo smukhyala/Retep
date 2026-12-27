@@ -145,6 +145,40 @@ MIGRATIONS = [
         )
         """,
     ],
+    [
+        # The to-do list. Deleted rows stay, so what was found in a mail does not come back.
+        """
+        CREATE TABLE todos (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            title TEXT NOT NULL,
+            category TEXT NOT NULL,
+            due REAL,
+            state TEXT NOT NULL,
+            source TEXT NOT NULL,
+            source_key TEXT,
+            about TEXT NOT NULL,
+            is_new INTEGER NOT NULL,
+            project TEXT,
+            can_research INTEGER NOT NULL,
+            job_id TEXT,
+            created_at REAL NOT NULL,
+            finished_at REAL
+        )
+        """,
+        # Mails and notes that were looked through for to-dos. Only their IDs are kept.
+        "CREATE TABLE harvested (source_key TEXT PRIMARY KEY, at REAL NOT NULL)",
+    ],
+    [
+        # The day that the source of a to-do gave last. If due differs, the person chose it.
+        "ALTER TABLE todos ADD COLUMN found_due REAL",
+        "UPDATE todos SET found_due = due",
+        # Who finished, deleted or reopened it last: "you" or "canvas".
+        "ALTER TABLE todos ADD COLUMN moved_by TEXT",
+    ],
+    [
+        # When the job's work was seen on a branch of the person's own, or its pull request merged.
+        "ALTER TABLE jobs ADD COLUMN landed_at REAL",
+    ],
 ]
 
 
@@ -153,11 +187,36 @@ def connect(path: Path) -> sqlite3.Connection:
 
     Raises RuntimeError, with one line to show, when a newer Retep wrote it.
     """
+    # It holds mail subjects and tasks. SQLite gives its other files the same mode.
+    path.touch(mode=0o600)
+    path.chmod(0o600)
     connection = sqlite3.connect(path, timeout=LOCK_WAIT, check_same_thread=False)
     try:
         connection.row_factory = sqlite3.Row
         _use_wal(connection)
         _migrate(connection, path)
+    except BaseException:
+        connection.close()
+        raise
+    return connection
+
+
+def connect_to_read(path: Path) -> sqlite3.Connection:
+    """Open the database without changing anything, also from a sandbox that forbids writing.
+
+    Raises RuntimeError if it is not there, or if another version of Retep made it.
+    """
+    if not path.is_file():
+        raise RuntimeError("Retep has stored nothing yet. Run: retep init")
+    where = path.absolute().as_uri() + "?mode=ro"
+    if not path.with_name(path.name + "-wal").exists():
+        # Nobody has it open, and SQLite could not make the files it wants for sharing.
+        where += "&immutable=1"
+    connection = sqlite3.connect(where, uri=True, timeout=LOCK_WAIT, check_same_thread=False)
+    connection.row_factory = sqlite3.Row
+    try:
+        if _version(connection) != len(MIGRATIONS):
+            raise RuntimeError("Another version of Retep made the database. Run: retep daemon restart")
     except BaseException:
         connection.close()
         raise

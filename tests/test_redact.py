@@ -30,6 +30,15 @@ def test_redact_other_formats():
         ("Authorization: Basic dXNlcjpodW50ZXIy", "dXNlcjpodW50ZXIy"),
         ("https://hooks.slack.com/services/T0AB/B0CD/k1L2m3", "k1L2m3"),
         ("postgres://u:pa@ss@h/db", "ss"),
+        ("ya29." + "a0Af" * 10, "a0Af"),
+        ("refresh 1//0" + "g1H2" * 10, "g1H2"),
+        ("GOCSPX-" + "j3K4" * 7, "j3K4"),
+        ("1072~" + "m5N6" * 16, "m5N6"),
+        ("whsec_" + "p7Q8" * 8, "p7Q8"),
+        ("https://" + "r9S0" * 8 + "@git.example.com/x.git", "r9S0"),
+        ("deploy --password hunter22", "hunter22"),
+        ("DB_PASS=hunter2", "hunter2"),
+        ("-----BEGIN PGP PRIVATE KEY BLOCK-----\nlQdG\n-----END PGP PRIVATE KEY BLOCK-----", "lQdG"),
     ]
     for text, secret in cases:
         assert secret not in redact(text), text
@@ -44,6 +53,8 @@ def test_redact_leaves_ordinary_text():
         "Read npm_config_registry_from_environment first",
         "Basic internationalization support",
         "Merge https://example.com:8080/a and mail me@example.com",
+        "Add a --token option and tests that pass = 5",
+        "Move it from ~2000 to 1500 lines, see https://example.com/@someone",
     ]
     for text in cases:
         assert redact(text) == text

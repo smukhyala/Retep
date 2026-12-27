@@ -88,6 +88,9 @@ class CodexAgent(Agent):
         try:
             if data["type"] == "turn.completed":
                 return _usage_events(data["usage"])
+            if data["type"] == "turn.failed":
+                # Such as a used-up allowance. Lines of type "error" can be about a retry.
+                return [ParsedEvent("message", bounded(data["error"]["message"]), {})]
             # A started item is reported again when it completes.
             if data["type"] != "item.completed":
                 return []
@@ -134,6 +137,20 @@ class CodexAgent(Agent):
         if type(message) is not str:
             return None
         return parse_report(parse_object(message))
+
+    def failure(self, output: Path) -> str | None:
+        """Return what Codex said when its last turn failed."""
+        found = None
+        try:
+            with output.open(encoding="utf-8", errors="replace") as lines:
+                for line in lines:
+                    data = parse_object(line)
+                    if data.get("type") == "turn.failed":
+                        for event in self.read_line(line):
+                            found = event.text
+        except OSError:
+            return None
+        return found
 
 
 def _refuse_pattern(path: Path) -> None:

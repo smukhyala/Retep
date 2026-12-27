@@ -12,7 +12,7 @@ import time
 from abc import ABC, abstractmethod
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -106,7 +106,7 @@ class ClaudeReader(PlanReader):
             except (OSError, subprocess.TimeoutExpired):
                 raise UsageProblem("Claude Code did not answer.") from None
             try:
-                plan = claude_plan(str(json.loads(done.stdout)["result"]))
+                plan = claude_plan(str(json.loads(done.stdout)["result"]), time.time())
             except (KeyError, TypeError, ValueError):
                 raise UsageProblem("Claude Code did not say how much is used.") from None
             try:
@@ -213,7 +213,7 @@ def codex_plan(answer: dict) -> Plan:
     return plan
 
 
-def claude_plan(text: str) -> Plan:
+def claude_plan(text: str, now: float) -> Plan:
     """Read what /usage prints, such as "Current week (all models): 40% used · resets Jan 1 at 7am (Zone)"."""
     plan = Plan("claude")
     pattern = r"^Current ([^:\n]+): (\d+(?:\.\d+)?)% used(?:[^\n]*?resets ([^\n]+))?$"
@@ -223,22 +223,31 @@ def claude_plan(text: str) -> Plan:
         label = name[0].upper() + name[1:]
         resets = found[3] or ""
         general = name.startswith("session") or name in ("week", "week (all models)")
-        window = Window(label, float(found[2]), _read_moment(resets), seconds, resets, general)
+        window = Window(label, float(found[2]), _read_moment(resets, now), seconds, resets, general)
         plan.windows.append(window)
     if not plan.windows:
         raise UsageProblem("Claude Code did not say how much is used.")
     return plan
 
 
-def _read_moment(text: str) -> float | None:
-    """Return the time in "Jan 1, 2027 at 7am (America/Los_Angeles)", or None."""
-    found = re.fullmatch(r"(\w+ \d+), (\d{4}) at (\d+)(:\d+)?([ap]m) \(([\w/+-]+)\)", text)
+def _read_moment(text: str, now: float) -> float | None:
+    """Return the time in "Jan 1, 2027 at 7am (America/Los_Angeles)", or None.
+
+    Claude Code leaves out the year if it is this one, and the date if it is within a day.
+    """
+    pattern = r"(?:(\w+ \d+)(?:, (\d{4}))? at )?(\d+)(:\d+)?([ap]m) \(([\w/+-]+)\)"
+    found = re.fullmatch(pattern, text)
     if found is None:
         return None
-    written = f"{found[1]} {found[2]} {found[3]}{found[4] or ':00'}{found[5]}"
     try:
-        then = datetime.strptime(written, "%b %d %Y %I:%M%p")
-        return then.replace(tzinfo=ZoneInfo(found[6])).timestamp()
+        today = datetime.fromtimestamp(now, ZoneInfo(found[6]))
+        day = found[1] or today.strftime("%b %d")
+        written = f"{day} {found[2] or today.year} {found[3]}{found[4] or ':00'}{found[5]}"
+        then = datetime.strptime(written, "%b %d %Y %I:%M%p").replace(tzinfo=today.tzinfo)
+        # The answer may be a moment older than the reset it names.
+        if found[1] is None and then < today - timedelta(minutes=5):
+            then += timedelta(days=1)
+        return then.timestamp()
     except (ValueError, OSError, KeyError):
         return None
 
@@ -262,20 +271,21 @@ def suggest(plans: list[Plan], now: float) -> str | None:
     for plan in plans:
         tightest = _tightest(plan)
         if tightest is not None:
-            known.append((plan, tightest))
+            known.append((plan, tightest, _longest(plan)))
     if len(known) < 2:
         return None
     usable = []
-    for plan, window in known:
-        if 100 - window.used >= LOW:
-            usable.append((plan, window))
+    for plan, tightest, longest in known:
+        if 100 - tightest.used >= LOW:
+            usable.append((plan, longest))
     if not usable:
         return "Both plans are nearly used up."
     if len(usable) == 1:
         return f"Use {_title(usable[0][0].agent)}: the other plan is nearly used up."
 
     def spare(item: tuple[Plan, Window]) -> float:
-        # What is left is lost at the reset, so what resets soon comes first.
+        # What is left is lost at the reset, so what resets soon comes first. A window of
+        # hours says nothing here: using it up also draws on the week.
         window = item[1]
         days = 7.0 if window.resets_at is None else max((window.resets_at - now) / DAY, 0.25)
         return (100 - window.used) / days
@@ -291,6 +301,15 @@ def _tightest(plan: Plan) -> Window | None:
     best = None
     for window in plan.windows:
         if window.general and (best is None or window.used > best.used):
+            best = window
+    return best
+
+
+def _longest(plan: Plan) -> Window:
+    """Return the window that lasts longest, for a plan that has a general one."""
+    best = None
+    for window in plan.windows:
+        if window.general and (best is None or (window.seconds or 0) > (best.seconds or 0)):
             best = window
     return best
 
@@ -381,6 +400,7 @@ def run_usage(args: list[str], as_json: bool) -> int:
 
     if args:
         raise commands.UsageError("usage [--json]")
+    commands.tell_waiting("Asking Codex and Claude…")
     plans = read_plans()
     if as_json:
         answer = []

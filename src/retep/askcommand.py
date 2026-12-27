@@ -27,14 +27,17 @@ def run_ask(args: list[str], as_json: bool) -> int:
     if sys.stderr.isatty():
         what = "your projects and jobs"
         if personal:
-            what += ", calendar, assignments, mail subjects, course files and note titles"
+            what += ", to-dos, calendar, assignments, mail subjects, course files and note titles"
         print(f"Asking Codex, with facts about {what}…", file=sys.stderr)
     # What was added a moment ago must count.
     daemon = client.Client()
     commands.fresh_status(daemon)
     if personal:
-        for path in ("/google/refresh", "/granola/refresh"):
-            daemon.post(path, timeout=60)
+        for name in ("google", "granola"):
+            try:
+                daemon.post(f"/{name}/refresh", timeout=60)
+            except (client.NoAnswer, client.RequestFailed):
+                commands._complain(f"No news from {name.title()}, so this goes by what it said before.")
     answer = daemon.post("/ask", {"question": question, "personal": personal}, timeout=TIMEOUT)
     if as_json:
         commands._print_json(answer)
@@ -58,6 +61,8 @@ def render_answer(answer: dict, personal: bool) -> Group:
         for fact_id in statement["fact_ids"]:
             fact = facts[fact_id]
             source = clean(fact["kind"])
+            if fact["kind"] == "retep.job":
+                source = "job " + clean(fact["id"].partition(":")[2])
             if fact["project_id"] is not None:
                 source = f"{clean(names.get(fact['project_id'], ''))} {source}".strip()
             if source not in sources:
@@ -68,6 +73,6 @@ def render_answer(answer: dict, personal: bool) -> Group:
         parts.append(Text("\nWhat Retep knows does not answer that."))
     note = "\nWritten by Codex from these facts, so check what matters."
     if not personal:
-        note += " It saw projects and jobs only. To include mail, calendar and courses: --personal"
+        note += " It saw projects and jobs only. To include to-dos, mail, calendar and courses: --personal"
     parts.append(Text(note, style="dim"))
     return Group(*parts)

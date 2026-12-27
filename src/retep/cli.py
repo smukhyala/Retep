@@ -36,6 +36,8 @@ def _add(command: commands.Command) -> None:
         raise typer.Exit(code)
 
     settings = {"allow_extra_args": True, "ignore_unknown_options": True}
+    # --help reaches dispatch, whose help has examples.
+    settings["help_option_names"] = []
     app.command(command.name, help=command.help, context_settings=settings)(invoke)
 
 

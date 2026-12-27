@@ -3,6 +3,7 @@
 import getpass
 import sys
 import time
+from urllib.parse import quote
 
 from rich.console import Console, Group
 from rich.text import Text
@@ -127,7 +128,7 @@ def run_notes(args: list[str], as_json: bool) -> int:
     if len(args) > 1 or (args and args[0].startswith("-")):
         raise _commands().UsageError("notes [<id>] [--json]")
     if args:
-        answer = client.Client()._send("GET", f"/granola/note/{args[0]}", None, 30.0)
+        answer = client.Client().get("/granola/note/" + quote(args[0], safe=""), timeout=client.OPEN_TIMEOUT)
     else:
         answer = client.Client().get("/granola")
         if answer["connected"]:
@@ -137,6 +138,7 @@ def run_notes(args: list[str], as_json: bool) -> int:
         return 0
     if args:
         Console().print(render_note(answer))
+        print(f"\nTo-dos from it: retep harvest note {clean(args[0])}")
         return 0
     if not answer["connected"]:
         print_granola(answer)

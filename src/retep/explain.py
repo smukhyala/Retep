@@ -4,6 +4,7 @@ import re
 
 from retep.models import Fact, Job
 from retep.redact import redact, redact_value
+from retep.render import primary
 from retep.status import StatusView
 
 EXPLAINED_PROJECTS = 15
@@ -45,10 +46,11 @@ def ask_input(
     jobs: list[Job],
     personal: bool,
     notes: list[dict] | None = None,
+    todos: list[dict] | None = None,
 ) -> tuple[list[Fact], dict[str, str]]:
     """Return what a question is answered from: explain_input, projects it names, and jobs.
 
-    With personal, also titles, times and senders from the person's accounts and courses.
+    With personal, also open to-dos, and titles, times and senders from the person's accounts and courses.
     """
     facts, names = explain_input(view)
     asked = question.casefold()
@@ -63,10 +65,17 @@ def ask_input(
     counts = {}
     for fact in stored:
         wanted = fact.project_id in named or (personal and fact.kind in PERSONAL)
+        if fact.kind == "google.mail" and not primary([fact.value]):
+            wanted = False  # Advertisements would take the place of mail that matters.
         group = (fact.project_id, fact.kind)
         if wanted and fact.id not in seen and counts.get(group, 0) < MOST_OF_A_KIND:
             counts[group] = counts.get(group, 0) + 1
             facts.append(_redacted(fact))
+    if personal:
+        for item in (todos or [])[:MOST_OF_A_KIND]:
+            value = {"title": item["title"], "category": item["category"], "due": item["due"], "project": item["project"]}
+            item_id = f"retep.todo:{item['id']}"
+            facts.append(_redacted(Fact(item_id, None, "todos", "retep.todo", value, "Retep", item["created_at"])))
     for job in jobs[:MOST_JOBS]:
         value = {
             "project": job.project_name, "task": job.prompt[:500], "state": job.state, "agent": job.agent,

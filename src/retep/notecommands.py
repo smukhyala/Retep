@@ -7,11 +7,11 @@ from urllib.parse import quote
 from rich.console import Console, Group
 from rich.text import Text
 
-from retep import client, jobcommands
+from retep import client, evening, jobcommands
 from retep.render import add_section, ago, clean, grid
 
 REMEMBER_USAGE = "remember [<project> [<note>]] | remember --everywhere <note> [--json]"
-NOTIFY_USAGE = "notify [on | off | test] [--json]"
+NOTIFY_USAGE = "notify [on | off | test | evening <hour>|off] [--json]"
 
 
 def render_memories(notes: list[dict], now: float) -> Group:
@@ -30,6 +30,7 @@ def render_memories(notes: list[dict], now: float) -> Group:
         parts.append(Text("Nothing yet. Add a note: retep remember <project> <note>"))
     else:
         parts.append(Text("\nEvery new agent job and handoff gets these. Remove one: retep forget <number>", style="dim"))
+        parts.append(Text("So that sessions you open yourself do too: retep context setup", style="dim"))
     return Group(*parts)
 
 
@@ -83,6 +84,11 @@ def run_notify(args: list[str], as_json: bool) -> int:
         answer = daemon.post("/notify", {"on": args == ["on"]})
     elif args == ["test"]:
         answer = daemon.post("/notify/test")
+    elif args[0] == "evening" and len(args) == 2:
+        hour = 0 if args[1] == "off" else evening.parse_hour(args[1])
+        if hour is None:
+            raise jobcommands._usage(NOTIFY_USAGE + "  The hour is from 12 to 23, or such as 7pm")
+        answer = daemon.post("/notify", {"evening": hour})
     else:
         raise jobcommands._usage(NOTIFY_USAGE)
     if as_json:
@@ -93,6 +99,11 @@ def run_notify(args: list[str], as_json: bool) -> int:
     elif answer["on"]:
         print("Notifications are on: when a job ends or needs you, when a Claude session needs you,")
         print("and when a plan runs low. They show the project and the start of the task.")
+        if answer["evening"]:
+            print(f"From {answer['evening']}:00, one tells what is due by tomorrow night and still open.")
+            print("Another hour: retep notify evening 21. Without it: retep notify evening off")
+        else:
+            print("There is no evening reminder of what is due. For one: retep notify evening 19")
         print("Try it: retep notify test")
     else:
         print("Notifications are off. Turn them on with: retep notify on")

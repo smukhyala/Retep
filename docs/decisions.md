@@ -40,6 +40,12 @@ Claude made these without asking Sanjay, on 21 and 22 December 2026. Each line s
 - **R12** The depth limit of 7 stays.
   - Why: One orchard worktree at depth 8 is not counted.
   - If wrong: raise one constant.
+- **R13** `status` leaves out a missing project that nobody worked on in the last `active_days`, unless its new place is known.
+  - Why: A project deleted on purpose would otherwise be listed as missing forever.
+  - If wrong: after moving a quiet project without a remote, only `projects` says that it is missing.
+- **R14** Projects that are there get the short names first, then missing ones, then skipped ones.
+  - Why: A deleted or skipped `old/engine` made the only visible one `work/engine`.
+  - If wrong: a project's name can get shorter when another one of that name goes away.
 
 ## Jobs (plan 2)
 
@@ -70,6 +76,9 @@ Claude made these without asking Sanjay, on 21 and 22 December 2026. Each line s
 - **J10** `stop` on an interrupted job cancels it for good, and `run --follow` exits 1 unless the job succeeds.
   - Why: Needed a way to dismiss one.
   - If wrong: small command change.
+- **J11** After `projects relink`, a job's worktree is connected to the moved repository the next time the job is resumed, saved or discarded.
+  - Why: Git keeps full paths, so work done before the move could otherwise not be saved or removed. Only git's own `.git` file in the job's copy is rewritten, never one that an agent replaced.
+  - If wrong: `git worktree repair` does the same by hand.
 
 ## Phone (plan 3)
 
@@ -161,10 +170,10 @@ Claude made these without asking Sanjay, on 21 and 22 December 2026. Each line s
 - **I22** Commands about accounts ask them each time. `status` looks again when its facts are over a minute old, and Canvas after two.
   - Why: Something added a moment ago must show. Canvas takes about 15 seconds.
   - If wrong: these commands take a few seconds. If a source does not answer, what is known shows with its age.
-- **I23** `today` chooses what to do first by fixed rules: what starts within the hour, is due within a day, waits for the person, then what is due later.
+- **I23** `today` chooses what to do first by fixed rules: what starts within the hour, is due within a day, waits for the person, then what is due later. To-dos over a week late, and pull requests untouched for a month, come last. Canvas work that is off the to-do list is still shown, but not put first.
   - Why: It is quick, costs nothing and can be checked, and mail and calendar go to no model.
-  - If wrong: change `first_things` in `today.py`.
-- **I24** `ask` sends the reasoner facts about projects and jobs. What comes from accounts and courses goes along only with `--personal`, for one question.
+  - If wrong: change `first_items` in `today.py`.
+- **I24** `ask` sends the reasoner facts about projects and jobs. To-dos and what comes from accounts and courses go along only with `--personal`, for one question.
   - Why: The person was told such data goes to no model, so it is their choice each time. No message text, event description or file content is ever sent.
   - If wrong: `PERSONAL` in `explain.py` lists what may go.
 - **I25** `school` looks only in folders named after a term, and reads names and dates.
@@ -194,6 +203,67 @@ Claude made these without asking Sanjay, on 21 and 22 December 2026. Each line s
 - **I33** `do` goes by the list that `today` showed last. For coursework it only shows the page and the files.
   - Why: A number must mean what the person saw. Doing coursework with an agent may break a course's rules.
   - If wrong: change `docommand.py`.
+- **I34** To-dos from Canvas need no model. Mail and notes are looked through only after `todo auto mail on` or `granola on`.
+  - Why: Their text goes to OpenAI. Newsletters, other tabs, blocked senders and mail about signing in are never sent.
+  - If wrong: `todo auto mail off`, or `harvest mail <id>` for one at a time.
+- **I35** Only a to-do that the person typed can start a job by itself, and only a read-only one, at most three a day.
+  - Why: Anybody can write a mail. One that says "run this" must never reach an agent as a task.
+  - If wrong: `todo run <item>` starts any other, after a yes.
+- **I36** Deleted to-dos stay in the database, marked as deleted.
+  - Why: Otherwise the same mail or a reworded one would bring them back.
+  - If wrong: `todo reopen <number>`.
+- **I37** `--async` runs a normal job that is told the person is away. Tasks for Skydive wait in the to-do list.
+  - Why: Skydive takes no task from other programs, and OpenAI does not say that it works on a locked Mac.
+  - If wrong: replace `skydive.py` when it has an official way in.
+- **I38** When no model answers, `work` keeps each line as it was typed, under Personal.
+  - Why: What somebody wants to remember must not be lost because Codex is away.
+  - If wrong: `todo move` and `todo assign date` sort it by hand.
+- **I39** A name with a typing mistake is only guessed at. A number in a name has to be the same.
+  - Why: Finishing "HW 15" for "hw 1" would go unnoticed.
+  - If wrong: the item's number always works.
+- **I40** A new due date from Canvas replaces the old one, unless the person chose another day. In the short list, Canvas work leaves a week after its day.
+  - Why: Canvas often cannot tell that something was done elsewhere, so such work would stay at the top all term.
+  - If wrong: `todo all` and `assignments` still show it.
+- **I41** `today`, `status` and the overview show to-dos and Canvas work as one list, DUE THIS WEEK, with the numbers of `todo`.
+  - Why: The same deadline stood there up to three times, under different names and with different numbers.
+  - If wrong: `assignments` still shows what Canvas alone says.
+- **I42** Canvas work that Retep finished by itself opens again if Canvas shows it again. What the person finished or reopened stays so.
+  - Why: A wrong "done" goes unnoticed. For a day, `todo` also says what left by itself.
+  - If wrong: `todo complete` takes it off for good.
+- **I43** Finished jobs with changes are listed as READY TO REVIEW for a week, apart from NEEDS YOU.
+  - Why: They wait for a look, but nothing stands still because of them, and the bar counts only what does.
+  - If wrong: change `REVIEW_DAYS` in `status.py`.
+- **I44** Sessions that the person opens get their notes by asking `retep context`, which a few lines in the agents' own instruction files tell them to do.
+  - Why: It works with both agents, needs no server, and always gives the latest. The person sees the lines first.
+  - If wrong: `context setup off` takes them out again, to the letter.
+- **I45** `context` reads the database itself, and does not go through the daemon.
+  - Why: The sandbox of a Codex session lets it read files, but not open sockets.
+  - If wrong: a daemon of another version makes it say so, and the agent goes on without.
+- **I46** Work counts as merged if its commit is on a branch that is not Retep's, if every file it changed is the same on the checked out branch or GitHub's main one, or if GitHub says its pull request was merged.
+  - Why: Squashing and rebasing make new commits.
+  - If wrong: merged work that was edited in the same step is still offered for review, for a week.
+- **I47** One reminder an evening, only with notifications on, and none if nothing is due.
+  - Why: Several would soon be ignored. It says "still open", because Retep may not know of work handed in elsewhere.
+  - If wrong: `notify evening off`.
+
+## Safety
+
+- **S4** `context` never tells of mail, calendar, courses, meeting notes, or to-dos that came from them or from a paste.
+  - Why: What an agent reads goes to its company, and what others worded should not steer it.
+  - If wrong: an agent has to be told such a thing by the person.
+
+- **S1** The daemon hangs up on a program whose sandbox closes Retep's folder to it.
+  - Why: Codex's sandbox with network access lets a program open any Unix socket. A job with `edit+network` could otherwise approve itself, read mail, or have a setup command run without a sandbox.
+  - If wrong: such a program cannot use `retep`. Sockets of other programs, such as Docker's, stay open to an `edit+network` job.
+- **S2** What the person types for `work` goes to the model without known to-dos from mail, notes, Canvas or pastes.
+  - Why: Others worded those, and a typed to-do may start a job. The person sent only their own words.
+  - If wrong: the same thing worded differently can be on the list twice.
+- **S3** Where the start of an own job is unreviewed agent work and the project has a setup command, `todo auto jobs` starts nothing, as for phone jobs (P6).
+  - Why: Nobody is there to read the warning.
+  - If wrong: start it with `todo run`.
+- **S4** The model that answers `ask` and finds to-dos gets no variables of the daemon's environment but the harmless ones that jobs get.
+  - Why: It reads what others wrote, and can run commands. A try showed that these saw the whole environment.
+  - If wrong: a Codex that is signed in only through a variable cannot answer.
 
 ## Claude Code (plan 4)
 

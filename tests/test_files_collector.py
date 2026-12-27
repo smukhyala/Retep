@@ -275,3 +275,14 @@ def test_exclusion_typed_in_another_letter_case_is_respected(tmp_path):
     config = Config(roots=[], exclude=[root / "closed"])
 
     assert paths_of(collect(make_project(root), config=config), "files.recent") == ["open.py"]
+
+
+def test_the_newest_change_is_known_at_any_age(tmp_path):
+    root = tmp_path / "app"
+    write(root / "chapters" / "one.tex", age=40 * DAY)
+    write(root / "chapters" / "two.tex", age=30 * DAY)
+
+    recent = of_kind(collect(make_project(root)), "files.recent")
+
+    assert len(recent) == 1
+    assert recent[0].value == {"path": "chapters/two.tex", "at": pytest.approx(NOW - 30 * DAY)}

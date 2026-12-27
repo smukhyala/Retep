@@ -7,6 +7,7 @@ never reads as markup, after clean() has removed control characters.
 import shlex
 import time
 import unicodedata
+from datetime import date
 from email.utils import parseaddr
 
 from rich.console import Group, RenderableType
@@ -23,7 +24,12 @@ JOINERS = "\u200c\u200d"
 TASK_LENGTH = 60
 REASON_LENGTH = 200
 MAX_DUE = 6
+DUE_DAYS = 7  # what is due later, or was due longer ago, is left to `todo` and `assignments`
+# Said of work that Canvas only announces, such as for Gradescope.
+ELSEWHERE = "hand in elsewhere"
 MAX_EVENTS = 6
+MAX_REVIEWS = 4
+MAX_QUIET = 8  # names; the last worked on come first
 MAX_MAIL = 3
 
 
@@ -43,7 +49,7 @@ def render_status(view: dict, now: float) -> RenderableType:
             lines = project_lines(project, notes, now)
             rows.append((clean(project["name"]), "\n".join(lines)))
         add_section(parts, "ACTIVE PROJECTS", grid(rows))
-    _add_names(parts, "QUIET", view["quiet"])
+    _add_names(parts, "QUIET", view["quiet"], MAX_QUIET)
     _add_names(parts, "MISSING", view["missing"])
     if view["missing"]:
         parts.append(Text("\n".join(_relink_lines(view))))
@@ -62,21 +68,23 @@ def render_project_marks(view: dict, now: float) -> RenderableType:
     rows = []
     for project in view["active"]:
         name = project["name"]
-        about = _last_activity(project["last_active"], now)
+        about = last_activity(project["last_active"], now)
         rows.append((clean(name), about + (" · kept on" if name in marks else "")))
     parts = [Text("")]
     if rows:
         add_section(parts, f"ACTIVE ({len(rows)})", grid(rows))
     rows = []
     for name in view["quiet"]:
-        rows.append((clean(name), _last_activity(view.get("quiet_last_active", {}).get(name, 0), now)))
+        about = last_activity(view.get("quiet_last_active", {}).get(name, 0), now)
+        rows.append((clean(name), about + (" · kept off" if name in marks else "")))
     if rows:
         add_section(parts, f"INACTIVE ({len(rows)})", grid(rows))
     parts.append(Text("\nChange one: retep status project <name> on, off or auto", style="dim"))
     return Group(*parts)
 
 
-def _last_activity(at: float, now: float) -> str:
+def last_activity(at: float, now: float) -> str:
+    """Say when a project was last worked on. 0 stands for not known."""
     return "last activity " + ago(at, now) if at > 0 else "no activity seen"
 
 
@@ -125,23 +133,15 @@ def state_name(state: str) -> str:
 
 
 def add_jobs_and_processes(parts: list, view: dict, failed: set, now: float) -> None:
-    """Add NEEDS YOU, then RUNNING with its jobs ahead of other processes."""
+    """Add NEEDS YOU and READY TO REVIEW, then RUNNING with its jobs ahead of other processes."""
     names = view["project_names"]
-    needs_you = []
     running = []
     for job in view.get("jobs", []):
-        name = clean(names.get(job["project_id"], job["project_name"]))
-        label = "job " + clean(job["id"])
-        if job["state"] == "needs_approval":
-            needs_you.append((label, name, _request(job)))
-        elif job["state"] == "interrupted":
-            needs_you.append((label, name, "interrupted · " + first_line(job["prompt"])))
-        else:
+        if job["state"] in ("running", "queued"):
             attempt = view.get("job_attempts", {}).get(job["id"])
-            running.append((label, name, _job_progress(job, attempt, now)))
-    if needs_you:
-        add_section(parts, "NEEDS YOU", grid(needs_you))
-        parts.append(Text("  What to do: retep jobs <id>", style="dim"))
+            name = clean(names.get(job["project_id"], job["project_name"]))
+            running.append(("job " + clean(job["id"]), name, _job_progress(job, attempt, now)))
+    add_waiting_jobs(parts, [*view.get("jobs", []), *view.get("to_review", [])], names, now)
     has_jobs = bool(running)
     for fact, count in _running_groups(view["running"]):
         stale = now - fact["observed_at"] > STALE_SECONDS
@@ -154,22 +154,39 @@ def add_jobs_and_processes(parts: list, view: dict, failed: set, now: float) -> 
         add_section(parts, "RUNNING", grid(running))
 
 
+def add_waiting_jobs(parts: list, jobs: list[dict], names: dict, now: float) -> None:
+    """Add the jobs that cannot go on without the person, and those whose changes wait for a look."""
+    needs_you = []
+    to_review = []
+    for job in jobs:
+        name = clean(names.get(job.get("project_id"), job["project_name"]))
+        label = "job " + clean(job["id"])
+        if job["state"] == "needs_approval":
+            needs_you.append((label, name, _request(job)))
+        elif job["state"] == "interrupted":
+            needs_you.append((label, name, "interrupted · " + first_line(job["prompt"])))
+        elif job["state"] == "succeeded":
+            to_review.append((label, name, f"{first_line(job['prompt'])} · {age(job['finished_at'], now)}"))
+    if needs_you:
+        add_section(parts, "NEEDS YOU", grid(needs_you))
+        parts.append(Text("  What to do: retep jobs <id>", style="dim"))
+    if to_review:
+        add_section(parts, "READY TO REVIEW", grid(to_review[:MAX_REVIEWS]))
+        if len(to_review) > MAX_REVIEWS:
+            parts.append(Text(f"  and {len(to_review) - MAX_REVIEWS} more: retep review", style="dim"))
+        else:
+            parts.append(Text("  Look at one: retep review <id>", style="dim"))
+
+
 def add_personal(parts: list, view: dict, now: float) -> None:
-    """Add what the connected accounts say: the day ahead, assignments and mail."""
-
-    def begin(event: dict) -> float:
-        return event["start"]
-
-    ahead = []
-    for event in sorted(view.get("events", []), key=begin):
-        if event["end"] > now and event["start"] < now + DAY:
-            ahead.append(event)
+    """Add the day ahead, what is due, and mail."""
+    ahead = next_day(view.get("events", []), now)
     if ahead:
         rows = event_rows(ahead[:MAX_EVENTS], now, with_day=True)
         add_section(parts, "NEXT 24 HOURS", grid(rows))
         if len(ahead) > MAX_EVENTS:
             parts.append(Text(f"  and {len(ahead) - MAX_EVENTS} more: retep calendar", style="dim"))
-    add_due_soon(parts, view, now)
+    add_due(parts, due_items(view.get("todos", []), view.get("assignments", []), now))
     mail = primary(view.get("mail", []))
     if mail:
         important = []
@@ -180,6 +197,23 @@ def add_personal(parts: list, view: dict, now: float) -> None:
         add_section(parts, title, grid(mail_rows(important or mail, now)[:MAX_MAIL]))
         if len(mail) > MAX_MAIL:
             parts.append(Text("  All of it: retep mail", style="dim"))
+
+
+def next_day(events: list[dict], now: float) -> list[dict]:
+    """Return what is on now or starts within 24 hours, in order, each event once."""
+
+    def begin(event: dict) -> float:
+        return event["start"]
+
+    ahead = []
+    seen = set()
+    for event in sorted(events, key=begin):
+        # Somebody invited at two addresses has it in both accounts.
+        same = (event["title"], event["start"], event["end"])
+        if event["end"] > now and event["start"] < now + DAY and same not in seen:
+            seen.add(same)
+            ahead.append(event)
+    return ahead
 
 
 def primary(mails: list[dict]) -> list[dict]:
@@ -201,10 +235,9 @@ def event_rows(events: list[dict], now: float, with_day: bool) -> list[tuple[str
         if event["all_day"]:
             when = "all day"
         elif event["start"] <= now:
-            when = f"now, until {time.strftime('%H:%M', time.localtime(event['end']))}"
+            when = f"now, until {_end(event, now)}"
         else:
-            end = time.strftime("%H:%M", time.localtime(event["end"]))
-            when = f"{time.strftime('%H:%M', start)}–{end}"
+            when = f"{time.strftime('%H:%M', start)}–{_end(event, event['start'])}"
         if with_day and event["start"] > now and start.tm_yday != today:
             when = f"{time.strftime('%a', start)} {when}"
         details = first_line(event["title"], 80)
@@ -212,6 +245,23 @@ def event_rows(events: list[dict], now: float, with_day: bool) -> list[tuple[str
             details += " · " + first_line(event["place"])
         rows.append((when, details) if with_day else (clean(event.get("ref", "")), when, details))
     return rows
+
+
+def _end(event: dict, since: float) -> str:
+    """Return when an event ends, with the day if that is a day or more after since."""
+    end = time.localtime(event["end"])
+    clock = time.strftime("%H:%M", end)
+    if event["end"] - since < DAY:
+        return clock
+    if event["end"] - since < 6 * DAY:
+        return f"{time.strftime('%a', end)} {clock}"
+    return f"{_date(event['end'], since)} {clock}"
+
+
+def _sender(written: str) -> str:
+    """Return who wrote, from a From header. Not every one keeps to the rules."""
+    name, address = parseaddr(written)
+    return clean(name or address or written.partition("<")[0].strip(' "') or written or "unknown")
 
 
 def mail_rows(
@@ -227,36 +277,126 @@ def mail_rows(
 
     rows = []
     for mail in sorted(mails, key=when, reverse=True):
-        name, address = parseaddr(mail["from"])
         row = [clean(mail.get("ref", ""))]
         if with_account:
             row.append(clean(mail["account"]))
-        row.append(clean(name or address or "unknown")[:30])
+        row.append(_sender(mail["from"])[:30])
         row.append(f"{first_line(mail['subject'], 80)} · {age(mail['at'], now)}")
         rows.append(tuple(row))
     return rows
 
 
-def add_due_soon(parts: list, view: dict, now: float) -> None:
-    """Add the assignments due within a week, and those of the last week that are missing."""
+def due_words(due: float | None, now: float) -> str:
+    """Say when something is due, by days on the person's calendar."""
+    if due is None:
+        return ""
+    day = date.fromtimestamp(due)
+    days = (day - date.fromtimestamp(now)).days
+    if days < 0:
+        return _count(-days, "day") + " late"
+    if days == 0:
+        return "today"
+    if days == 1:
+        return "tomorrow"
+    if days < 7:
+        return day.strftime("%A")
+    return f"{day.day} {day.strftime('%b')}" + ("" if day.year == date.fromtimestamp(now).year else f" {day.year}")
+
+
+def due_when(item: dict, now: float) -> str:
+    """Say when a to-do is due. Canvas also gives the time of day, unless the person chose the day."""
+    words = due_words(item["due"], now)
+    if item["source"] != "canvas" or item["due"] is None or words.endswith("late"):
+        return words
+    if item["due"] != item.get("found_due"):
+        return words
+    return words + time.strftime(" %H:%M", time.localtime(item["due"]))
+
+
+def due_items(todos: list[dict], assignments: list[dict], now: float) -> list[dict]:
+    """Return what is due within a week or late: to-dos and Canvas work in one list, each once.
+
+    Each is {"id", "title", "due", "when", "notes": [str]}. id is the to-do's number, or None for
+    Canvas work that is not on the to-do list. What is over a week late comes last.
+    """
+    pages = {}
+    for assignment in assignments:
+        if assignment.get("url"):
+            pages[assignment["url"]] = assignment
     soon = []
-    for assignment in view.get("assignments", []):
-        due_at = assignment["due_at"]
-        if due_at is None or abs(due_at - now) > 7 * DAY:
+    late = []
+    listed = set()
+    for item in todos:
+        work = pages.get(item.get("source_key")) if item["source"] == "canvas" else None
+        if work is not None:
+            listed.add(work["url"])
+        if item["due"] is None or item["due"] >= now + DUE_DAYS * DAY:
             continue
-        if due_at >= now or assignment["missing"] or not assignment["elsewhere"]:
-            soon.append(assignment)
-    if soon:
-        rows = due_rows(soon, now)
-        add_section(parts, "ASSIGNMENTS", grid(rows[:MAX_DUE]))
-        if len(rows) > MAX_DUE:
-            parts.append(Text(f"  and {len(rows) - MAX_DUE} more: retep assignments", style="dim"))
+        is_long_late = item["due"] < now - DUE_DAYS * DAY
+        if item["source"] == "canvas" and (is_long_late or (work is not None and _may_be_done(work, now))):
+            continue  # Canvas often cannot tell that something was done.
+        found = {
+            "id": item["id"], "title": item["title"], "due": item["due"], "when": due_when(item, now),
+            "notes": _work_notes(work, now) if work is not None else [],
+        }
+        if is_long_late:
+            late.insert(0, found)
+        else:
+            soon.append(found)
+    for assignment in assignments:
+        due = assignment["due_at"]
+        if assignment.get("url") in listed or due is None or abs(due - now) > DUE_DAYS * DAY:
+            continue
+        if _may_be_done(assignment, now):
+            continue
+        title = f"{assignment['name']} ({assignment['course']})"
+        when = due_when({"source": "canvas", "due": due, "found_due": due}, now)
+        soon.append({"id": None, "title": title, "due": due, "when": when, "notes": _work_notes(assignment, now)})
+
+    def by_day(item: dict) -> tuple:
+        return item["due"], item["id"] or 0
+
+    soon.sort(key=by_day)
+    late.sort(key=by_day, reverse=True)
+    return soon + late
+
+
+def _may_be_done(assignment: dict, now: float) -> bool:
+    return assignment["due_at"] is not None and assignment["due_at"] < now and assignment["elsewhere"] and not assignment["missing"]
+
+
+def _work_notes(assignment: dict, now: float) -> list[str]:
+    """Return what Canvas does not say by itself about one assignment."""
+    notes = []
+    if assignment.get("submitted_at"):
+        notes.append(f"mail says submitted {age(assignment['submitted_at'], now)}, check that it is this course")
+    elif assignment["elsewhere"]:
+        notes.append(ELSEWHERE)
+    if assignment.get("off_list"):
+        notes.append("off your to-do list")
+    return notes
+
+
+def add_due(parts: list, items: list[dict]) -> None:
+    """Add what due_items found, with the numbers that `todo` knows."""
+    if not items:
+        return
+    rows = []
+    for item in items[:MAX_DUE]:
+        number = "" if item["id"] is None else str(item["id"])
+        rows.append((number, item["when"], " · ".join([first_line(item["title"], 80), *item["notes"]])))
+    add_section(parts, "DUE THIS WEEK", grid(rows))
+    if len(items) > MAX_DUE:
+        parts.append(Text(f"  and {len(items) - MAX_DUE} more: retep todo", style="dim"))
 
 
 def due_rows(
     assignments: list[dict], now: float, newest_first: bool = False
 ) -> list[tuple[str, str, str]]:
-    """Return course, when it is due, and name for each, in order of the due date."""
+    """Return course, when it is due, and name for each, in order of the due date.
+
+    submitted_at, if an assignment has it, is a hint and takes nothing away.
+    """
 
     def when(assignment: dict) -> float:
         return assignment["due_at"] or 0.0
@@ -264,8 +404,9 @@ def due_rows(
     rows = []
     for assignment in sorted(assignments, key=when, reverse=newest_first):
         name = first_line(assignment["name"], 80)
-        if assignment["elsewhere"]:
-            name += " · not handed in through Canvas"
+        notes = _work_notes(assignment, now)
+        if notes:
+            name += " · " + " · ".join(notes)
         rows.append((clean(assignment["course"]), _due(assignment["due_at"], now), name))
     return rows
 
@@ -410,17 +551,19 @@ def add_section(parts: list, title: str, body: RenderableType) -> None:
     parts.append(body)
 
 
-def _add_names(parts: list, title: str, names: list[str]) -> None:
-    """Add a one-line list of projects, if there are any."""
+def _add_names(parts: list, title: str, names: list[str], limit: int | None = None) -> None:
+    """Add a one-line list of projects, if there are any, with at most limit names."""
     if not names:
         return
     cleaned = []
-    for name in names:
+    for name in names[:limit]:
         cleaned.append(clean(name))
     parts.append(Text(""))
     line = Text()
     line.append(f"{title} ({len(names)})", style="bold")
     line.append("  " + ", ".join(cleaned))
+    if len(cleaned) < len(names):
+        line.append(f" and {len(names) - len(cleaned)} more: retep status projects", style="dim")
     parts.append(line)
 
 
@@ -532,7 +675,7 @@ def project_lines(project: dict, notes: dict[str, str], now: float) -> list[str]
             worktrees = f"{worktrees}, {unknown_worktrees} could not be checked"
         summary.append(worktrees)
     if not summary:
-        summary.append("last activity " + age(project["last_active"], now))
+        summary.append(last_activity(project["last_active"], now))
 
     docs_note = notes.get("docs", "")
     files_note = notes.get("files", "")

@@ -19,7 +19,7 @@ Routes, all JSON. This is the contract between daemon, client and commands:
 
 The routes for jobs are listed in jobroutes, those for phone access in phoneroutes, and
 those for the folders Retep looks in in folders, those for Canvas in canvasroutes,
-those for Google in googleroutes, those for finished work, notes and notifications in
+those for Google in googleroutes, those for to-dos in todoroutes, those for finished work, notes and notifications in
 workroutes, and those for Granola and school in connectroutes.
 
 A request that cannot be done answers 400 with {"detail": "<one line to show>"}.
@@ -45,25 +45,32 @@ from pydantic import BaseModel, Field
 
 from retep import collectors  # noqa: F401  (registers the built-in collectors)
 from retep import config as settings
-from retep import folders, launcher, liveconfig, paths, status
+from retep import folders, launcher, liveconfig, paths, processes, status
 from retep.awake import KeepAwake, is_on_power, start_caffeinate
 from retep.canvasroutes import add_canvas_routes
 from retep.channel.folder import FolderChannel
+from retep.collectors.google import confirmation
 from retep.config import Config
+from retep.evening import Evening
 from retep.explain import ask_input, explain_input
 from retep.connectroutes import add_connect_routes
 from retep.googleroutes import add_google_routes
+from retep.harvester import Harvester
 from retep.inbox import Inbox
 from retep.jobroutes import add_routes
 from retep.jobstore import JobStore
+from retep.landing import Landing
 from retep.models import CollectorError, Fact
 from retep.notifier import Notifier
 from retep.phoneroutes import add_phone_routes
 from retep.reasoner import base as reasoners
 from retep.redact import redact
 from retep.refresher import Refresher, refresh_loop
+from retep.render import due_items
 from retep.runner import Runner
 from retep.store import Store
+from retep.todoroutes import add_todo_routes
+from retep.todostore import TodoStore
 from retep.workroutes import add_notify_routes, add_work_routes
 
 REASONER = "codex"
@@ -110,6 +117,7 @@ def create_app(
     inbox: Inbox | None = None,
     awake: KeepAwake | None = None,
     notifier: Notifier | None = None,
+    harvester: Harvester | None = None,
 ) -> FastAPI:
     """Build the application around an open store.
 
@@ -138,6 +146,8 @@ def create_app(
     def current_view() -> status.StatusView:
         now = time.time()
         view = status.build_status(store, config, now, refresher.running(), jobs)
+        if harvester is not None:
+            _add_todos(view, store, harvester, now)
         if inbox is not None:
             problem = inbox.state()["error"]
             if problem is not None:
@@ -236,7 +246,8 @@ def create_app(
         def about() -> tuple[list[Fact], dict[str, str]]:
             done = [] if jobs is None else jobs.jobs()
             notes = [] if jobs is None else jobs.memories()
-            return ask_input(body.question, current_view(), store.facts(), done, body.personal, notes)
+            todos = [] if harvester is None else harvester.todos.items()
+            return ask_input(body.question, current_view(), store.facts(), done, body.personal, notes, todos)
 
         return reason(about, lambda reasoner, facts, names: reasoner.ask(body.question, facts, names))
 
@@ -273,10 +284,34 @@ def create_app(
         add_work_routes(app, runner, jobs, store)
     if notifier is not None:
         add_notify_routes(app, notifier, config)
+    if harvester is not None:
+        add_todo_routes(app, harvester, config)
     if inbox is not None and awake is not None:
         add_phone_routes(app, inbox, awake, config)
 
     return app
+
+
+def _add_todos(view: status.StatusView, store: Store, harvester: Harvester, now: float) -> None:
+    """Add the to-dos to the view, and what they and course mail say about its assignments."""
+    harvester.follow_canvas(now)
+    view.todos = harvester.todos.items()
+    off_list = harvester.todos.off_list()
+    mails = []
+    for fact in store.facts():
+        if fact.kind == "google.course_mail":
+            mails.append(fact.value)
+    for assignment in view.assignments:
+        sent = confirmation(assignment["name"], mails) if assignment["elsewhere"] else None
+        assignment["submitted_at"] = None if sent is None else sent["at"]
+        assignment["off_list"] = assignment.get("url") in off_list
+
+
+def _due(store: Store, config: Config, harvester: Harvester, now: float) -> list[dict]:
+    """Return what is due, as status shows it."""
+    view = status.build_status(store, config, now, False)
+    _add_todos(view, store, harvester, now)
+    return due_items(view.todos, view.assignments, now)
 
 
 def serve() -> None:
@@ -330,17 +365,47 @@ def _serve_with_phone(
     """Serve requests while phone jobs are taken and the Mac is kept awake, if turned on."""
     inbox = Inbox(runner, jobs, store, config, FolderChannel)
     awake = KeepAwake(jobs, config, is_on_power, start_caffeinate)
+    todos = TodoStore(paths.db_path())
+    harvester = Harvester(todos, store, config, runner, jobs, REASONER)
+    notifier.evening = Evening(lambda now: _due(store, config, harvester, now))
+    landing = Landing(jobs, store)
     try:
+        landing.start()
         inbox.start()
         awake.start()
-        app = create_app(store, config, runner, jobs, inbox, awake, notifier)
+        harvester.start()
+        app = create_app(store, config, runner, jobs, inbox, awake, notifier, harvester)
         _make_server(app).run(sockets=[listener])
     finally:
         # The helper goes first: closing the inbox can take seconds.
         try:
             awake.close()
         finally:
-            inbox.close()
+            try:
+                landing.close()
+                # The store it asks is closed next.
+                notifier.close()
+                harvester.close()
+                todos.close()
+            finally:
+                inbox.close()
+
+
+class _Listener(socket.socket):
+    """Hangs up on programs whose sandbox closes Retep's folder to them.
+
+    A sandbox with network access lets an agent open any socket, whatever its file rules say.
+    Through this one it could read the person's mail, approve its own requests, or have a
+    setup command run outside its sandbox.
+    """
+
+    def accept(self) -> tuple[socket.socket, object]:
+        """Return the next connection that may come in."""
+        while True:
+            connection, address = super().accept()
+            if processes.peer_can_read(connection, paths.home().resolve()):
+                return connection, address
+            connection.close()
 
 
 def bind_socket(path: Path) -> socket.socket:
@@ -349,7 +414,7 @@ def bind_socket(path: Path) -> socket.socket:
         if launcher.listens(path):
             raise AlreadyRunning(str(path))
         path.unlink(missing_ok=True)
-    listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    listener = _Listener(socket.AF_UNIX, socket.SOCK_STREAM)
     previous = os.umask(0o077)
     try:
         listener.bind(str(path))
