@@ -3,7 +3,8 @@
     GET  /school             School
     POST /school             body {"path": str | null}; School. null forgets the folder
     GET  /granola            Granola
-    POST /granola            body {"key": str}; Granola. Tries the key and keeps it in the Keychain
+    POST /granola            body {"key": str}; Granola with "auto_ended": bool. Tries the key and keeps it
+                             in the Keychain. Another key than before ends looking for to-dos in notes
     POST /granola/off        Granola. Removes the key and what was read, and stops looking for to-dos in notes
     POST /granola/refresh    Granola. Asks Granola now
     GET  /granola/note/{ref}    what granola.Granola.note returns
@@ -23,6 +24,7 @@ from fastapi import FastAPI
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, SecretStr
 
+from retep import config as settings
 from retep import granola, keychain, liveconfig, paths, refresh
 from retep.collectors import base as collectors
 from retep.collectors.granola import COLLECTOR, SECRET
@@ -35,8 +37,27 @@ class SchoolRequest(BaseModel):
     path: str | None
 
 
+ENDED = "Looking for to-dos in your notes was turned off before that."
+
+
 class KeyRequest(BaseModel):
     key: SecretStr
+
+
+def _saved_consent() -> bool:
+    """Say whether config.toml has the yes, which the person may have edited by hand."""
+    latest = settings.load()
+    return latest is not None and latest.todo_granola
+
+
+def _is_known(key: str, config: Config) -> bool:
+    """Say whether this is surely the key of the connection there is now."""
+    if not config.granola:
+        return False
+    try:
+        return keychain.load(SECRET) == key
+    except keychain.KeychainError:
+        return False
 
 
 def add_connect_routes(app: FastAPI, store: Store, config: Config) -> None:
@@ -69,12 +90,6 @@ def add_connect_routes(app: FastAPI, store: Store, config: Config) -> None:
 
     def switch(name: str, value: object) -> None:
         liveconfig.change(config, lambda latest: setattr(latest, name, value))
-
-    def connect_granola(latest: Config) -> None:
-        if not latest.granola:
-            # A yes from an earlier connection does not count for this one.
-            latest.todo_granola = False
-        latest.granola = True
 
     def read_granola() -> None:
         COLLECTOR.forget()
@@ -114,6 +129,7 @@ def add_connect_routes(app: FastAPI, store: Store, config: Config) -> None:
     @app.post("/granola")
     def connect(body: KeyRequest):
         key = body.key.get_secret_value().strip()
+        ended = False
         with switching:
             try:
                 if not key or not key.isascii() or not key.isprintable():
@@ -123,14 +139,19 @@ def add_connect_routes(app: FastAPI, store: Store, config: Config) -> None:
                     notes.notes(0.0)
                 finally:
                     notes.close()
+                # A yes was given for one account. Granola does not say whose a key is, so only the
+                # very same key keeps it. It ends before the new key is there for anyone to use.
+                if (config.todo_granola or _saved_consent()) and not _is_known(key, config):
+                    switch("todo_granola", False)
+                    ended = True
                 keychain.save(SECRET, key)
-                liveconfig.change(config, connect_granola)
+                switch("granola", True)
             except (KeyError, AttributeError):
                 return _refusal("Granola gave an answer that Retep does not understand.")
             except (granola.GranolaError, keychain.KeychainError, ValueError, TypeError, OSError) as error:
-                return _refusal(error)
+                return _refusal(f"{error} {ENDED}" if ended else error)
             read_granola()
-            return granola_state()
+            return {**granola_state(), "auto_ended": ended}
 
     @app.post("/granola/off")
     def disconnect():

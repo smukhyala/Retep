@@ -43,6 +43,9 @@ RESEARCH = (
 log = logging.getLogger(__name__)
 
 
+SETTING_OF = {"mail": "todo_mail", "granola": "todo_granola"}
+
+
 class _NoLongerAllowed(Exception):
     """The person turned it off before the texts were sent."""
 
@@ -62,6 +65,7 @@ class Harvester:
         self._reasoner = reasoner
         self._plans = plans
         self._reading = threading.Lock()
+        self._since: dict[str, int] = {}  # by kind, liveconfig.times_off when its texts were read
         self.sending: str | None = None  # "mail" or "granola", while the model has such a batch
         self._next_read = 0.0
         self._closing = threading.Event()
@@ -173,6 +177,9 @@ class Harvester:
         problem = None
         with self._reading:
             for kind, read in (("mail", self._new_mail), ("granola", self._new_notes)):
+                # A yes that is given while they are looked through is not for these texts. They
+                # may be of another account.
+                self._since[kind] = liveconfig.times_off(SETTING_OF[kind])
                 if not self._may_send({"kind": kind}):
                     continue
                 try:
@@ -206,6 +213,8 @@ class Harvester:
     def _may_send(self, text: dict) -> bool:
         """Say whether the settings allow to send a mail or note by itself, or its kind at all."""
         config = self._config
+        if liveconfig.times_off(SETTING_OF[text["kind"]]) != self._since[text["kind"]]:
+            return False
         if text["kind"] == "granola":
             return config.todo_granola and config.granola
         if not config.todo_mail or not config.google:

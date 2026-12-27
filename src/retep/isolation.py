@@ -1,5 +1,6 @@
 """Gives each job its own copy of a project, and collects what changed in it."""
 
+import errno
 import os
 import secrets
 import shlex
@@ -7,6 +8,8 @@ import stat
 import tempfile
 import threading
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -147,14 +150,15 @@ def follow_move(project: Project, workspace: Workspace) -> Workspace:
     if noted != str(link):
         raise lost
     try:
-        # Opened once, so that a link put in the folder's place later leads nowhere else.
-        folder = os.open(workspace.path, os.O_RDONLY | os.O_NOFOLLOW | os.O_DIRECTORY)
-        try:
+        with _opened(workspace.path) as folder:
             _connect(link, folder, workspace.git_dir, git_dir)
-        finally:
-            os.close(folder)
     except OSError as error:
-        raise IsolationError(f"The worktree could not be connected again: {error}") from error
+        raise IsolationError(
+            # The way out comes first, because a job keeps only the start of a long error.
+            "No agent was started, because the copy could not be connected to the moved project again."
+            f" To go on from its commits: retep run {shlex.quote(project.name)} <task> --from"
+            f" {workspace.branch}. The reason: {error}"
+        ) from error
     return replace(workspace, common_dir=common_dir, git_dir=git_dir)
 
 
@@ -169,7 +173,7 @@ def _connect(link: Path, folder: int, old: Path, new: Path) -> None:
     if found == f"gitdir: {new}\n":
         return  # Done before, by a Retep that did not live to record it.
     if found != f"gitdir: {old}\n":
-        raise OSError(f"{link} is not the file that git made. It was left alone")
+        raise OSError("its .git is not the file that git made. It was left alone")
     # Beside the copy, because the project may be on another disk. Nobody else knows the name.
     spare = Path(tempfile.mkdtemp(prefix=link.parent.name + ".", dir=paths.old_links())) / "git"
     with open(spare, "x", encoding="utf-8") as file:
@@ -181,7 +185,21 @@ def _connect(link: Path, folder: int, old: Path, new: Path) -> None:
             renames.swap(spare, ".git", folder)
         except OSError as error:
             raise OSError(f"{link} was changed meanwhile, and is now {spare}: {error}") from error
-        raise OSError(f"{link} was changed meanwhile. It was left alone")
+        raise OSError("its .git was changed meanwhile. It was left alone")
+
+
+@contextmanager
+def _opened(path: Path) -> Iterator[int]:
+    """Open a folder, but not through a link, for as long as something is done with it.
+
+    What is asked of the opened folder is about that one, whatever is at its path by then. And
+    while it is open, the system gives its number to no other.
+    """
+    folder = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_DIRECTORY)
+    try:
+        yield folder
+    finally:
+        os.close(folder)
 
 
 def _plain_text(file: Path | str, folder: int | None = None) -> str | None:
@@ -210,11 +228,12 @@ def set_aside(workspace: Workspace, main: Path) -> Path:
         raise IsolationError("somebody locked it with git worktree lock")
     try:
         # As with git worktree move, which would replace an empty folder at the new place.
-        if (workspace.git_dir / "modules").exists() or _has_submodules(workspace):
+        if (workspace.git_dir / "modules").exists() or _has_submodules(workspace, main):
             raise IsolationError("it has git submodules, which cannot be moved")
-        if (_plain_text(workspace.path / ".git") or "").startswith("gitdir: ."):
-            raise IsolationError("its .git has a relative path, so it cannot be moved")
-        target = _to_set_aside(workspace.path, main)
+        with _opened(workspace.path) as folder:
+            if _plain_text(".git", folder) != f"gitdir: {workspace.git_dir}\n":
+                raise IsolationError(f"{workspace.path / '.git'} is not the file that git made for it")
+            target = _to_set_aside(workspace.path, folder, main)
     except (GitError, OSError) as error:
         raise IsolationError(f"it could not be moved: {error}") from error
     try:
@@ -231,8 +250,9 @@ def set_aside(workspace: Workspace, main: Path) -> Path:
     return target
 
 
-def _has_submodules(workspace: Workspace) -> bool:
-    for entry in run_git_write(workspace.git_dir, workspace.path, ["ls-files", "--stage", "-z"]).split("\0"):
+def _has_submodules(workspace: Workspace, main: Path) -> bool:
+    # Only the index is read, so git needs no path to the worktree.
+    for entry in run_git_write(workspace.git_dir, main, ["ls-files", "--stage", "-z"]).split("\0"):
         if entry.startswith(GITLINK_MODE):
             return True
     return False
@@ -251,15 +271,12 @@ def retire_branch(common_dir: Path, main: Path, branch: str) -> str:
         number += 1
 
 
-def _to_set_aside(path: Path, main: Path, known: os.stat_result | None = None) -> Path:
+def _to_set_aside(path: Path, folder: int, main: Path) -> Path:
     """Move a folder to a new place below set_aside_root in one step, and return it.
 
-    known is what lstat said when it was looked at. If something else came in its place since,
-    that is put back, or named if it cannot be, and OSError is raised. A link is never followed.
+    folder is the one that was opened there and found to be the job's. If anything else is at
+    path by now, that is put back, or named if it cannot be, and OSError is raised.
     """
-    known = known or path.lstat()
-    if not stat.S_ISDIR(known.st_mode):
-        raise OSError(f"{path} is not a folder. It was left alone")
     while True:
         target = paths.new_set_aside_folder(path.name.split(".")[0]) / main.name
         try:
@@ -267,7 +284,7 @@ def _to_set_aside(path: Path, main: Path, known: os.stat_result | None = None) -
             break
         except FileExistsError:
             continue  # Somebody put something there just now. The next folder has another name.
-    if os.path.samestat(known, target.lstat()):
+    if os.path.samestat(os.fstat(folder), target.lstat()):
         return target
     try:
         renames.move_new(target, path)
@@ -434,33 +451,40 @@ def _put_leftovers_away(common_dir: Path, main: Path, path: Path, branch: str, t
         if place.name.startswith(places.name):
             left.append(place)
     was_moved = False
-    for folder in left:
-        if not os.path.lexists(folder):
+    for place in left:
+        try:
+            with _opened(place) as folder:
+                git_dir = _own_git_dir(common_dir, folder, main, branch)
+                target = None if git_dir is None else _to_set_aside(place, folder, main)
+        except (FileNotFoundError, NotADirectoryError):
             continue
-        known = folder.lstat()
-        git_dir = _own_git_dir(common_dir, folder, branch)
-        if git_dir is not None:
-            _note_place(git_dir, _to_set_aside(folder, main, known))
+        except OSError as error:
+            if error.errno == errno.ELOOP:
+                continue  # A link, which is never one of the job's.
+            raise
+        if target is not None:
+            _note_place(git_dir, target)
             was_moved = True
     if not run_git(main, ["for-each-ref", f"refs/heads/{branch}"]):
         return
-    if was_moved:
+    in_use = f"\0branch refs/heads/{branch}\0" in run_git(main, ["worktree", "list", "--porcelain", "-z"])
+    if was_moved or in_use:
+        # A worktree on it goes along with the new name, wherever it is.
         retire_branch(common_dir, main, branch)
     else:
         # Nothing is on the branch but the commit it started from, or this is refused.
         run_git_write(common_dir, main, ["update-ref", "-d", f"refs/heads/{branch}", tip])
 
 
-def _own_git_dir(common_dir: Path, folder: Path, branch: str) -> Path | None:
-    """Return the git data of a folder if it is this repository's worktree on this branch."""
-    if folder.is_symlink():
-        return None
-    kind, _, data = (_plain_text(folder / ".git") or "").rstrip("\n").partition(": ")
+def _own_git_dir(common_dir: Path, folder: int, main: Path, branch: str) -> Path | None:
+    """Return the git data of an opened folder if it is this repository's worktree on this branch."""
+    kind, _, data = (_plain_text(".git", folder) or "").rstrip("\n").partition(": ")
     git_dir = Path(data)
     if kind != "gitdir" or git_dir.parent != common_dir / "worktrees" or not git_dir.is_dir():
         return None
     try:
-        head = run_git_write(git_dir, folder, ["symbolic-ref", "HEAD"]).strip()
+        # From the project's folder, because the path of this one may lead elsewhere by now.
+        head = run_git_write(git_dir, main, ["symbolic-ref", "HEAD"]).strip()
     except GitError:
         return None
     return git_dir if head == f"refs/heads/{branch}" else None

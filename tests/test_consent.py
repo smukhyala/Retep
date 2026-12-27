@@ -7,8 +7,17 @@ import pytest
 from fastapi.testclient import TestClient
 from test_today import KEY, notes_api  # noqa: F401
 
-from retep import daemon, google, harvester, keychain, liveconfig
 from retep import config as settings
+from retep import (
+    connectcommands,
+    daemon,
+    google,
+    granola,
+    harvester,
+    keychain,
+    liveconfig,
+)
+from retep.collectors.granola import SECRET
 from retep.config import Config
 from retep.googleroutes import secret_name
 from retep.paths import db_path
@@ -70,8 +79,8 @@ def test_disconnecting_granola_takes_the_yes_back(desk):
     assert allow(desk, "granola").status_code == 400, "there is nothing to say yes to yet"
     desk.web.post("/granola", json={"key": KEY})
     assert allow(desk, "granola").status_code == 200 and settings.load().todo_granola
-    # A new key for the same connection is no new connection.
-    desk.web.post("/granola", json={"key": KEY})
+    # The same key again is no new connection.
+    assert desk.web.post("/granola", json={"key": KEY}).json()["auto_ended"] is False
     assert settings.load().todo_granola
     assert desk.web.post("/granola/off").status_code == 200
     assert not desk.config.todo_granola and not settings.load().todo_granola
@@ -89,6 +98,123 @@ def test_a_yes_left_over_from_an_older_retep_does_not_count(desk):
     assert desk.thinker.prompts == []
     desk.web.post("/granola", json={"key": KEY})
     assert not settings.load().todo_granola
+
+
+OTHER = "grn_OTHER-SECRET"
+
+
+@pytest.fixture
+def any_key(monkeypatch):
+    """Granola accepts both made-up keys, and no one can tell whose they are."""
+    monkeypatch.setattr(granola.Granola, "notes", lambda self, now: [])
+
+
+@pytest.fixture
+def agreed(desk, any_key):
+    desk.web.post("/granola", json={"key": KEY})
+    assert allow(desk, "granola").status_code == 200
+    return desk
+
+
+def test_another_key_ends_the_yes_before_it_is_saved(agreed, monkeypatch):
+    real = keychain.save
+    seen = []
+
+    def save(name, value):
+        seen.append((agreed.config.todo_granola, settings.load().todo_granola, keychain.load(name)))
+        real(name, value)
+
+    monkeypatch.setattr(keychain, "save", save)
+    answer = agreed.web.post("/granola", json={"key": OTHER})
+    assert answer.status_code == 200 and answer.json()["auto_ended"] is True
+    assert seen == [(False, False, KEY)], "at that moment the old key was still the one in use"
+    assert keychain.load(SECRET) == OTHER and settings.load().granola and not settings.load().todo_granola
+    assert OTHER not in answer.text
+    monkeypatch.setattr(agreed.finder, "_new_notes", lambda now: (texts("granola", 2), []))
+    agreed.finder.read_new(time.time())
+    assert agreed.thinker.prompts == []
+    # A yes for the new one counts.
+    assert allow(agreed, "granola").status_code == 200
+    agreed.finder.read_new(time.time())
+    assert len(agreed.thinker.prompts) == 1
+
+
+def test_a_key_that_cannot_be_compared_ends_the_yes(agreed, monkeypatch):
+    def fail(name):
+        raise keychain.KeychainError("The Keychain is locked.")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(keychain, "load", fail)
+        assert agreed.web.post("/granola", json={"key": KEY}).json()["auto_ended"] is True
+    assert not settings.load().todo_granola
+
+
+def test_a_key_that_granola_refuses_changes_nothing(agreed, monkeypatch):
+    def refuse(self, now):
+        raise granola.GranolaError("Granola does not accept the key.")
+
+    monkeypatch.setattr(granola.Granola, "notes", refuse)
+    assert agreed.web.post("/granola", json={"key": OTHER}).status_code == 400
+    assert keychain.load(SECRET) == KEY and settings.load().todo_granola
+
+
+@pytest.mark.parametrize("step", ["yes", "key"])
+def test_a_key_change_that_fails_never_leaves_a_new_key_with_the_old_yes(agreed, monkeypatch, step):
+    def fail(*args):
+        raise (OSError if step == "yes" else keychain.KeychainError)("It cannot be saved.")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(settings if step == "yes" else keychain, "save", fail)
+        answer = agreed.web.post("/granola", json={"key": OTHER})
+    assert answer.status_code == 400 and OTHER not in answer.text
+    assert keychain.load(SECRET) == KEY, "the old key is still the one in use"
+    if step == "yes":
+        assert agreed.config.todo_granola and "turned off" not in answer.text
+    else:
+        assert not settings.load().todo_granola and "was turned off before that" in answer.text
+
+
+def test_a_restart_keeps_the_yes(agreed):
+    again = settings.load()
+    assert again.granola and again.todo_granola
+    settings.save(again)
+    assert settings.load().todo_granola
+
+
+@pytest.mark.parametrize("yes_again", [False, True])
+def test_notes_of_the_old_key_do_not_follow_a_key_change(agreed, monkeypatch, yes_again):
+    """Also if the person says yes for the new key while the old notes still wait."""
+    monkeypatch.setattr(agreed.finder, "_new_notes", lambda now: (texts("granola", harvester.MAX_TEXTS * 3), []))
+    agreed.thinker.go_on.clear()
+    thread = look(agreed)
+    assert agreed.thinker.sent.wait(20)
+    begun = time.monotonic()
+    assert agreed.web.post("/granola", json={"key": OTHER}).json()["auto_ended"] is True
+    assert time.monotonic() - begun < 5, "it does not wait for the model"
+    assert agreed.web.get("/todos/settings").json()["sending"] == "granola", "the person can be told"
+    if yes_again:
+        assert allow(agreed, "granola").status_code == 200
+    agreed.thinker.go_on.set()
+    assert ended(thread) and len(agreed.thinker.prompts) == 1
+    assert not agreed.todos.looked_through(f"granola:{harvester.MAX_TEXTS}")
+
+
+def test_the_person_is_told_that_the_yes_ended(monkeypatch, capsys):
+    class Answers:
+        def post(self, path, body=None, timeout=0):
+            return {"connected": True, "error": None, "notes": [], "auto_ended": self.ended}
+
+        def get(self, path, timeout=0):
+            return {"sending": "granola"}
+
+    monkeypatch.setattr(connectcommands.client, "Client", Answers)
+    monkeypatch.setattr(connectcommands.sys.stdin, "isatty", lambda: True, raising=False)
+    monkeypatch.setattr(connectcommands.getpass, "getpass", lambda prompt: OTHER)
+    for Answers.ended in (True, False):
+        assert connectcommands.run_connect_granola([], False) == 0
+        said = " ".join(capsys.readouterr().out.split())
+        assert ("may be of another account" in said and "retep todo auto granola on" in said) is Answers.ended
+        assert ("already on its way" in said) is Answers.ended and OTHER not in said
 
 
 def test_the_yes_ends_also_if_the_key_cannot_be_removed(desk, monkeypatch):

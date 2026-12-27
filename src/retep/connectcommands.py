@@ -112,6 +112,10 @@ def run_connect_granola(args: list[str], as_json: bool) -> int:
         print("The key still works until you also revoke it in Granola.")
     else:
         print_granola(answer)
+        if answer["auto_ended"]:
+            print("This key is another one than before, and may be of another account. So Retep stopped")
+            print("sending notes to Codex to find to-dos. To allow it for this key: retep todo auto granola on")
+            todocommands.say_if_sent(client.Client().get("/todos/settings"), "granola")
     return 0
 
 

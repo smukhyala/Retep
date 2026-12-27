@@ -2,7 +2,6 @@
 
 import errno
 import fcntl
-import filecmp
 import os
 import sqlite3
 import stat
@@ -13,6 +12,7 @@ from pathlib import Path
 
 # Seconds to wait for a database that another connection has locked.
 LOCK_WAIT = 5.0
+PART = 1024 * 1024  # bytes compared at once
 
 # MIGRATIONS[n] turns version n into version n + 1. Never change an entry that has been
 # released: databases that have passed it will not run it again.
@@ -257,6 +257,16 @@ def _migrate(connection: sqlite3.Connection, path: Path) -> None:
     """Bring the database to the latest version, in one transaction, and keep a copy of the old one."""
     if _version(connection) == len(MIGRATIONS):
         return
+    held = []
+    try:
+        _migrate_locked(connection, path, held)
+    finally:
+        # Only now. If one was the database itself, closing it would end SQLite's locks on it.
+        for handle in held:
+            os.close(handle)
+
+
+def _migrate_locked(connection: sqlite3.Connection, path: Path, held: list[int]) -> None:
     connection.execute("BEGIN IMMEDIATE")
     with connection:
         # Read again: another connection may have migrated it before this one had the lock.
@@ -265,12 +275,14 @@ def _migrate(connection: sqlite3.Connection, path: Path) -> None:
             raise RuntimeError(
                 f"{path} has unknown schema version {version}. A newer Retep made it."
             )
-        if version > 0:
-            _keep_copy(path, version)
+        kept = _keep_copy(path, version, held) if version > 0 else None
         for statements in MIGRATIONS[version:]:
             for statement in statements:
                 connection.execute(statement)
         connection.execute(f"PRAGMA user_version = {len(MIGRATIONS)}")
+        if kept is not None and not kept.is_in_place():
+            # Raised before anything of the upgrade is saved.
+            raise RuntimeError(f"{path} was not upgraded, because the copy kept of it was changed or replaced.")
 
 
 def backups(path: Path, version: int) -> list[Path]:
@@ -288,16 +300,43 @@ def _backup_path(path: Path, version: int, number: int) -> Path:
     return path.with_name(f"{path.name}.version-{version}{ending}")
 
 
-def _keep_copy(path: Path, version: int) -> None:
+class _Kept:
+    """An opened file, and the name it is to be found under. All questions are about that file."""
+
+    def __init__(self, handle: int, name: Path):
+        self.handle = handle
+        self.name = name
+        self._about = self._now(os.fstat(handle))
+
+    def is_in_place(self) -> bool:
+        """Say whether its name still leads to this very file, by no link, and it is unchanged."""
+        try:
+            named = self.name.lstat()
+        except OSError:
+            return False
+        return self._now(os.fstat(self.handle)) == self._about == self._now(named)
+
+    def is_independent(self, path: Path) -> bool:
+        """Say whether it is surely another file than the database, so that no upgrade changes it."""
+        return _is_independent(os.fstat(self.handle), path)
+
+    @staticmethod
+    def _now(about: os.stat_result) -> tuple:
+        kind = stat.S_ISREG(about.st_mode)
+        return about.st_dev, about.st_ino, kind, about.st_nlink, about.st_size, about.st_mtime_ns
+
+
+def _keep_copy(path: Path, version: int, held: list[int]) -> _Kept:
     """Copy the database as it is, because an older Retep cannot open it once it is changed.
 
     The caller holds the lock for writing, so nothing changes meanwhile. If this fails, so does
     the upgrade, and the database stays as it was. No file that is there already is changed or
-    removed: a copy from an earlier upgrade may be the only one of what was in it.
+    removed: a copy from an earlier upgrade may be the only one of what was in it. The caller
+    closes the files in held once the upgrade is over.
     """
     # mkstemp makes a new file under a name that nobody has, readable only by this person.
     handle, name = tempfile.mkstemp(prefix=f"{path.name}.version-{version}.", suffix=".new", dir=path.parent)
-    os.close(handle)
+    held.append(handle)
     new = Path(name)
     try:
         with closing(sqlite3.connect(path, timeout=LOCK_WAIT)) as source, closing(sqlite3.connect(new)) as copy:
@@ -306,13 +345,18 @@ def _keep_copy(path: Path, version: int) -> None:
             copy.execute("PRAGMA journal_mode = DELETE")
             if copy.execute("PRAGMA integrity_check").fetchone()[0] != "ok" or _version(copy) != version:
                 raise RuntimeError(f"{path} was not upgraded, because the copy kept of it is damaged.")
-        for kept in backups(path, version):
-            if _is_independent(kept, path) and filecmp.cmp(new, kept, shallow=False):
-                # Such as after an upgrade that failed and is tried again.
-                _make_durable(kept)
-                _make_durable(path.parent)
-                return
-        _make_durable(new)
+        if not os.path.samestat(os.fstat(handle), new.lstat()):
+            raise RuntimeError(f"{path} was not upgraded, because the copy kept of it was replaced.")
+        for earlier in backups(path, version):
+            # Such as after an upgrade that failed and is tried again. Without this, a Retep that
+            # is started again and again would fill the disk.
+            kept = _open_equal(earlier, handle, path, held)
+            if kept is not None:
+                _make_durable(kept.handle)
+                _make_folder_durable(path.parent)
+                if kept.is_in_place():
+                    return kept
+        _make_durable(handle)
         number = 1
         while True:
             try:
@@ -321,33 +365,63 @@ def _keep_copy(path: Path, version: int) -> None:
                 break
             except FileExistsError:
                 number += 1
-        # Only then is its name sure to be there after a power cut.
-        _make_durable(path.parent)
     finally:
-        new.unlink()
+        if os.path.lexists(new) and os.path.samestat(os.fstat(handle), new.lstat()):
+            new.unlink()  # Its other name stays.
+    kept = _Kept(handle, _backup_path(path, version, number))
+    # Only then is its name sure to be there after a power cut.
+    _make_folder_durable(path.parent)
+    if not kept.is_in_place() or not kept.is_independent(path):
+        raise RuntimeError(f"{path} was not upgraded, because the copy kept of it was changed or replaced.")
+    return kept
 
 
-def _is_independent(kept: Path, path: Path) -> bool:
-    """Say whether a file is surely another one than the database, so that no upgrade changes it."""
-    about = kept.lstat()
+def _open_equal(earlier: Path, new: int, path: Path, held: list[int]) -> _Kept | None:
+    """Open an earlier copy and return it if it is a file of its own with the same bytes as new."""
+    try:
+        if not _is_independent(earlier.lstat(), path):
+            return None
+        handle = os.open(earlier, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError:
+        return None  # It is not one to rely on, whatever it is.
+    held.append(handle)
+    # Asked again of the opened file, since something else may have come under its name.
+    kept = _Kept(handle, earlier)
+    if not kept.is_independent(path) or os.fstat(handle).st_size != os.fstat(new).st_size:
+        return None
+    place = 0
+    while True:
+        part = os.pread(handle, PART, place)
+        if part != os.pread(new, PART, place):
+            return None
+        if not part:
+            return kept
+        place += len(part)
+
+
+def _is_independent(about: os.stat_result, path: Path) -> bool:
     # A plain file with one name is reached by no other, unless the database's own name leads to it.
     return stat.S_ISREG(about.st_mode) and about.st_nlink == 1 and not os.path.samestat(about, path.stat())
 
 
-def _make_durable(path: Path) -> None:
-    """Wait until a file, or the names in a folder, are on the disk, or raise OSError."""
-    handle = os.open(path, os.O_RDONLY)
+def _make_folder_durable(folder: Path) -> None:
+    handle = os.open(folder, os.O_RDONLY)
     try:
-        os.fsync(handle)
-        if hasattr(fcntl, "F_FULLFSYNC"):
-            try:
-                # On a Mac, fsync alone may leave it in the disk's own memory.
-                fcntl.fcntl(handle, fcntl.F_FULLFSYNC)
-            except OSError as error:
-                if error.errno not in (errno.ENOTSUP, errno.EINVAL, errno.ENOTTY):
-                    raise  # Any other disk has no more to offer than fsync.
+        _make_durable(handle)
     finally:
         os.close(handle)
+
+
+def _make_durable(handle: int) -> None:
+    """Wait until an opened file, or the names in an opened folder, are on the disk, or raise OSError."""
+    os.fsync(handle)
+    if hasattr(fcntl, "F_FULLFSYNC"):
+        try:
+            # On a Mac, fsync alone may leave it in the disk's own memory.
+            fcntl.fcntl(handle, fcntl.F_FULLFSYNC)
+        except OSError as error:
+            if error.errno not in (errno.ENOTSUP, errno.EINVAL, errno.ENOTTY):
+                raise  # Any other disk has no more to offer than fsync.
 
 
 def _version(connection: sqlite3.Connection) -> int:

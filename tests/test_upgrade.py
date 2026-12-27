@@ -4,6 +4,7 @@ import errno
 import os
 import shutil
 import sqlite3
+import stat
 from contextlib import closing
 from pathlib import Path
 
@@ -76,6 +77,10 @@ def restore(path: Path, backup: Path) -> None:
     for ending in ("-wal", "-shm"):
         Path(str(path) + ending).unlink(missing_ok=True)
     shutil.copyfile(backup, path)
+
+
+def is_folder(handle: int) -> bool:
+    return stat.S_ISDIR(os.fstat(handle).st_mode)
 
 
 @pytest.fixture
@@ -202,6 +207,108 @@ def test_a_hard_link_to_an_equal_copy_is_not_relied_on(path, tmp_path):
     assert len(schema.backups(path, OLD)) == 2
 
 
+@pytest.mark.parametrize("what", ["other file", "symlink", "hard link", "changed", "gone"])
+@pytest.mark.parametrize("moment", ["before it is opened", "after it was compared", "during the upgrade"])
+def test_an_equal_copy_that_is_exchanged_is_not_relied_on(path, tmp_path, monkeypatch, what, moment):
+    """An earlier copy fits, but something else comes under its name while it is looked at."""
+    schema.connect(path).close()
+    first = schema.backups(path, OLD)[0]
+    restore(path, first)
+    with closing(sqlite3.connect(path)) as connection:
+        connection.execute("PRAGMA journal_mode = DELETE")
+    before = content(path)
+    away = tmp_path / "away"
+    done = []
+
+    def exchange():
+        if done:
+            return
+        done.append(what)
+        if what == "changed":
+            with open(first, "r+b") as opened:
+                opened.write(b"mine")
+            return
+        first.rename(away)
+        if what == "other file":
+            first.write_bytes(b"mine")
+        elif what == "symlink":
+            first.symlink_to(path)
+        elif what == "hard link":
+            os.link(path, first)
+
+    if moment == "before it is opened":
+        real_open = os.open
+
+        def opening(name, *args, **more):
+            if name == first:
+                exchange()
+            return real_open(name, *args, **more)
+
+        monkeypatch.setattr(schema.os, "open", opening)
+    elif moment == "after it was compared":
+        real = schema._make_folder_durable
+
+        def folder(which):
+            exchange()
+            real(which)
+
+        monkeypatch.setattr(schema, "_make_folder_durable", folder)
+    else:
+        real_keep = schema._keep_copy
+
+        def keep(*args):
+            kept = real_keep(*args)
+            exchange()
+            return kept
+
+        monkeypatch.setattr(schema, "_keep_copy", keep)
+    if moment == "during the upgrade":
+        with pytest.raises(RuntimeError, match="changed or replaced"):
+            schema.connect(path)
+        assert content(path) == before, "nothing of the upgrade was saved"
+    else:
+        schema.connect(path).close()
+        assert content(path)["version"] == OLD + 1
+        sound = []
+        for copy in schema.backups(path, OLD) + [path.with_name("retep.db.version-8.2")]:
+            if copy.is_file() and not copy.is_symlink() and copy.stat().st_nlink == 1 and copy.read_bytes()[:4] != b"mine":
+                sound.append(copy)
+        assert sound and content(sound[-1]) == before, "there is one to go back to"
+    # What came there is as it was put there.
+    if what in ("other file", "changed"):
+        assert first.read_bytes()[:4] == b"mine"
+    elif what == "symlink":
+        assert first.readlink() == path
+    elif what == "hard link":
+        assert os.path.samefile(first, path)
+    if what != "changed":
+        assert content(away) == before, "the earlier copy itself is untouched"
+
+
+@pytest.mark.parametrize("what", ["other file", "symlink"])
+def test_a_new_copy_that_is_exchanged_stops_the_upgrade(path, tmp_path, monkeypatch, what):
+    before = content(path)
+    copy = path.with_name("retep.db.version-8")
+    real = schema._make_folder_durable
+
+    def folder(which):
+        copy.rename(tmp_path / "away")
+        if what == "symlink":
+            copy.symlink_to(path)
+        else:
+            copy.write_bytes(b"mine")
+        real(which)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(schema, "_make_folder_durable", folder)
+        with pytest.raises(RuntimeError, match="changed or replaced"):
+            schema.connect(path)
+    assert content(path) == before and content(tmp_path / "away") == before
+    schema.connect(path).close()
+    assert content(path.with_name("retep.db.version-8.2")) == before
+    assert copy.is_symlink() if what == "symlink" else copy.read_bytes() == b"mine"
+
+
 def test_the_copy_and_its_name_are_on_the_disk_before_the_upgrade(path, monkeypatch):
     order = []
     real = schema._make_durable
@@ -209,7 +316,7 @@ def test_the_copy_and_its_name_are_on_the_disk_before_the_upgrade(path, monkeypa
     def note(what):
         with closing(sqlite3.connect(path)) as connection:
             assert connection.execute("PRAGMA user_version").fetchone()[0] == OLD
-        order.append((what.is_dir(), len(schema.backups(path, OLD))))
+        order.append((is_folder(what), len(schema.backups(path, OLD))))
         real(what)
 
     monkeypatch.setattr(schema, "_make_durable", note)
@@ -226,7 +333,7 @@ def test_a_folder_that_cannot_be_made_durable_stops_the_upgrade(path, monkeypatc
     real = schema._make_durable
 
     def fail(what):
-        if what.is_dir():
+        if is_folder(what):
             raise OSError("The disk is gone.")
         real(what)
 
@@ -251,10 +358,11 @@ def test_only_a_disk_that_cannot_do_more_gets_by_with_less(path, monkeypatch):
         raise OSError(codes[0], "no")
 
     monkeypatch.setattr(schema.fcntl, "fcntl", refuse)
-    schema._make_durable(path)
-    codes.pop(0)
-    with pytest.raises(OSError):
-        schema._make_durable(path)
+    with open(path, "rb") as opened:
+        schema._make_durable(opened.fileno())
+        codes.pop(0)
+        with pytest.raises(OSError):
+            schema._make_durable(opened.fileno())
 
 
 def test_a_failed_upgrade_changes_nothing_and_repeats_add_no_copies(path, monkeypatch):

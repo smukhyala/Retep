@@ -498,8 +498,6 @@ def test_cleaning_up_follows_no_link_and_moves_nothing_of_others(repo, monkeypat
     monkeypatch.setattr(renames, "move_new", move)
     if way == "set_aside":
         paths.worktree_folder("7f3a01")
-        if what == "folder" and moment == "after the path is known":
-            return  # Nothing tells it from the job's own any more. It would be kept all the same.
         with pytest.raises(IsolationError):
             isolation.set_aside(workspace, repo)
     elif moment == "after it was looked at":
@@ -512,6 +510,81 @@ def test_cleaning_up_follows_no_link_and_moves_nothing_of_others(repo, monkeypat
         assert workspace.path.readlink() == target
     assert sorted(target.iterdir()) == before and (target / "mine.txt").read_text() == "only here\n"
     assert (elsewhere / "work.txt").read_text() == "the job's\n"
+
+
+@pytest.mark.parametrize("way", ["discard_unused", "set_aside"])
+@pytest.mark.parametrize("first", ["somebody's", "the job's"])
+def test_what_was_checked_is_what_is_moved(repo, monkeypatch, tmp_path, way, first):
+    """One folder is there when it is opened, the other during the check, and the first at the move."""
+    project = make_project(repo)
+    workspace = isolation.create(project, "7f3a01", None)
+    (workspace.path / "work.txt").write_text("the job's\n")
+    foreign, away = tmp_path / "foreign", tmp_path / "away"
+    foreign.mkdir()
+    (foreign / "mine.txt").write_text("only here\n")
+    tag(foreign)
+    if first == "somebody's":
+        workspace.path.rename(away)
+        foreign.rename(workspace.path)
+        foreign, away = away, foreign
+    # Now `foreign` is the one that takes the place for a while, and `away` is free.
+    about = workspace.path.stat().st_ino
+    real_text, real_move = isolation._plain_text, renames.move_new
+    steps = []
+
+    def text(file, *folder):
+        if steps or Path(file).name != ".git":
+            return real_text(file, *folder)
+        steps.append("check")
+        workspace.path.rename(away)
+        foreign.rename(workspace.path)
+        found = real_text(file, *folder)
+        workspace.path.rename(foreign)
+        away.rename(workspace.path)
+        return found
+
+    def move(source, target):
+        steps.append("move")
+        return real_move(source, target)
+
+    monkeypatch.setattr(isolation, "_plain_text", text)
+    monkeypatch.setattr(renames, "move_new", move)
+
+    def clean_up():
+        if way == "set_aside":
+            return isolation.set_aside(workspace, repo)
+        return isolation.discard_unused(project, "7f3a01")
+
+    if first == "the job's":
+        clean_up()  # The other one was only there while the opened one was read.
+        kept = paths.set_aside_root().resolve() / "7f3a01" / "app"
+        assert kept.stat().st_ino == about and (kept / "work.txt").read_text() == "the job's\n"
+        assert (foreign / "mine.txt").read_text() == "only here\n"
+        return
+    if way == "set_aside":
+        with pytest.raises(IsolationError, match="not the file that git made"):
+            clean_up()
+    else:
+        clean_up()
+    assert steps == ["check"], "nothing was moved, not even for a moment"
+    assert workspace.path.stat().st_ino == about and "mine" in str(metadata.of(workspace.path))
+    assert (workspace.path / "mine.txt").read_text() == "only here\n"
+    # The job's own is as it was, and still on a branch.
+    assert (foreign / "work.txt").read_text() == "the job's\n"
+    head = git(repo, "--git-dir", str(workspace.git_dir), "symbolic-ref", "HEAD").strip()
+    assert git(repo, "rev-parse", "--verify", head)
+
+
+@pytest.mark.parametrize("text", ["something else\n", None])
+def test_a_copy_whose_git_file_is_not_gits_stays(repo, text):
+    workspace = isolation.create(make_project(repo), "7f3a01", None)
+    link = workspace.path / ".git"
+    link.unlink()
+    if text is not None:
+        link.write_text(text)
+    with pytest.raises(IsolationError, match="not the file that git made"):
+        isolation.set_aside(workspace, repo)
+    assert workspace.path.is_dir() and not paths.set_aside_root().exists()
 
 
 def test_only_the_jobs_own_unfinished_copies_are_moved(repo):
@@ -695,7 +768,7 @@ def test_what_is_put_in_the_place_of_the_git_file_stays(moved, monkeypatch, tmp_
     if moment == "before":
         put()
     monkeypatch.setattr(renames, "swap", swap)
-    with pytest.raises(IsolationError, match="could not be connected again") as caught:
+    with pytest.raises(IsolationError, match="connected to the moved project again") as caught:
         isolation.follow_move(project, workspace)
     if what != "gone":
         assert "It was left alone" in str(caught.value)
@@ -729,7 +802,7 @@ def test_a_link_in_the_place_of_a_copy_is_not_followed_to_its_git_file(moved, mo
 
     if moment == "before":
         exchange()
-        with pytest.raises(IsolationError, match="could not be connected"):
+        with pytest.raises(IsolationError, match="could not be connected to the moved"):
             isolation.follow_move(project, workspace)
     else:
         monkeypatch.setattr(renames, "swap", swap)

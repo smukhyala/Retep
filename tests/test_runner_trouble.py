@@ -503,7 +503,7 @@ def test_cancelled_job_says_how_to_go_on_from_its_work(running):
     job = running.submit("fake:edit")
     running.wait(job.id)
     running.jobs.move(job.id, ["succeeded"], "cancelled")
-    with pytest.raises(JobError, match=f"retep run app <task> --from retep/{job.id}"):
+    with pytest.raises(JobError, match=f"retep run moved <task> --from retep/{job.id}"):
         running.runner.resume(job.id, None)
 
 
@@ -548,14 +548,33 @@ def test_project_that_moves_while_its_job_runs(running, tmp_path):
         running.runner.resume(job.id, None)
 
 
-def test_link_that_an_agent_replaced_is_left_alone(running, tmp_path):
+@pytest.mark.parametrize("queued", [False, True])
+def test_a_copy_with_a_replaced_git_file_gets_no_agent_after_a_move(running, tmp_path, monkeypatch, queued):
+    """Its own git would work on whatever the link leads to."""
     job = running.submit("fake:edit")
     link = running.wait(job.id).worktree / ".git"
     target = tmp_path / "other"
     target.write_text("mine")
     link.unlink()
     link.symlink_to(target)
-    move_app(running, tmp_path)
-    running.runner.resume(job.id, "fake:edit")
-    assert running.wait(job.id).note is None
-    assert target.read_text() == "mine"
+    moved = move_app(running, tmp_path)
+    launches = len(running.agent.launches())
+    if queued:
+        # As if the project moved, or the file was replaced, while the job waited for its turn.
+        with monkeypatch.context() as patch:
+            patch.setattr(running.runner, "_find_copy", lambda found: found)
+            running.jobs.move(job.id, ["succeeded"], "queued")
+        running.runner.start()
+        failed = running.wait(job.id)
+        assert failed.state == "failed"
+        said = failed.error
+    else:
+        with pytest.raises(isolation.IsolationError) as caught:
+            running.runner.resume(job.id, "fake:edit")
+        said = str(caught.value)
+        assert running.jobs.job(job.id).state == "succeeded", "it is as it was"
+    assert "is not the file that git made. It was left alone" in said and "No agent was started" in said
+    assert f"retep run moved <task> --from retep/{job.id}" in said and "\n" not in said
+    assert len(running.agent.launches()) == launches
+    assert link.readlink() == target and target.read_text() == "mine"
+    assert "fake work" in git(moved, "show", f"retep/{job.id}:fake.txt"), "the way out that it names works"
