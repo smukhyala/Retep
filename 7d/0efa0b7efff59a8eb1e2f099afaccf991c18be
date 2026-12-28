@@ -1,0 +1,27 @@
+src/retep/attemptfiles.py
+  s_cf231f9faca03d::t_94debc330c9d0c 29,31-36,81,87-89,91-93,95
+src/retep/supervisor.py
+  s_cf231f9faca03d::t_cdfadb6a8455c2 36-37,71-73,107-110,142-146,163
+tests/test_job_pieces.py
+  s_cf231f9faca03d::t_6670c714006a39 256-350
+tests/test_runner_trouble.py
+  s_cf231f9faca03d::t_79b5f909a9b6ea 167-182
+tests/test_supervisor.py
+  s_cf231f9faca03d::t_3305a8e26dc6dd 757-799
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "7d0efa0b7efff59a8eb1e2f099afaccf991c18be",
+  "prompts": {},
+  "sessions": {
+    "s_cf231f9faca03d": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "c142e07a-27ee-46de-bbef-672b9981d095",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "smukhyala <smukhyala@gmail.com>"
+    }
+  }
+}
