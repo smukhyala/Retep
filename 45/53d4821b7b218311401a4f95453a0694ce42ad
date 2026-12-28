@@ -1,0 +1,29 @@
+docs/decisions.md
+  s_cc40409b0fa6e7::t_d57be446225bd8 306-309
+src/retep/copies.py
+  s_cc40409b0fa6e7::t_250aeea7c1580f 8,11,14,19,23,26-27,31-32,37,53-59,86,99-117,151-152,161,191-194,368,372-373,376-421
+src/retep/gitio.py
+  s_cc40409b0fa6e7::t_088b327962be03 160,174
+src/retep/runner.py
+  s_cc40409b0fa6e7::t_c7def015a7f095 253
+tests/test_copies.py
+  s_cc40409b0fa6e7::t_347d8f7895c6eb 11,36-41,527
+tests/test_copies_processes.py
+  s_cc40409b0fa6e7::t_65124066fcc69e 1-190
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "4553d4821b7b218311401a4f95453a0694ce42ad",
+  "prompts": {},
+  "sessions": {
+    "s_cc40409b0fa6e7": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "672c1a94-5895-4cfc-9d61-40e03d0aa4b5",
+        "model": "unknown"
+      },
+      "human_author": "smukhyala <smukhyala@gmail.com>"
+    }
+  }
+}
