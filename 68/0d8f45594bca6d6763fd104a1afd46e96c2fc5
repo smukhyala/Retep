@@ -1,0 +1,21 @@
+docs/superpowers/plans/2026-12-28-retep-5-start.md
+  s_cf231f9faca03d::t_3a6be71e159c08 265-324
+docs/superpowers/plans/2026-12-28-retep-7-team.md
+  s_cf231f9faca03d::t_b8b94b7e464769 172
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "680d8f45594bca6d6763fd104a1afd46e96c2fc5",
+  "prompts": {},
+  "sessions": {
+    "s_cf231f9faca03d": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "c142e07a-27ee-46de-bbef-672b9981d095",
+        "model": "unknown"
+      },
+      "human_author": "smukhyala <smukhyala@gmail.com>"
+    }
+  }
+}
