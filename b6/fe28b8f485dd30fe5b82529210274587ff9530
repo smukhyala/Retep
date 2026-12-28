@@ -1,0 +1,31 @@
+docs/decisions.md
+  s_cc40409b0fa6e7::t_e761a737db6721 310-312
+tests/conftest.py
+  s_cc40409b0fa6e7::t_145aad5d81590b 15,46-52
+tests/machine.py
+  s_cc40409b0fa6e7::t_6231d121cd6168 17,76,83,179
+tests/own_processes.py
+  s_cc40409b0fa6e7::t_12e6057d4f92ac 1-188
+tests/test_own_processes.py
+  s_cc40409b0fa6e7::t_aa37fd3f97f46a 1-70
+tests/test_runner_crashes.py
+  s_cc40409b0fa6e7::t_b6933a35e4fb28 67
+tests/test_supervisor.py
+  s_cc40409b0fa6e7::t_9e6ae1b0fe106a 10,549-550,553,559,592-593,597,656,666
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "b6fe28b8f485dd30fe5b82529210274587ff9530",
+  "prompts": {},
+  "sessions": {
+    "s_cc40409b0fa6e7": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "672c1a94-5895-4cfc-9d61-40e03d0aa4b5",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "smukhyala <smukhyala@gmail.com>"
+    }
+  }
+}
