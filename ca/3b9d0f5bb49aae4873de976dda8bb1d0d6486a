@@ -1,0 +1,25 @@
+docs/decisions.md
+  s_cc40409b0fa6e7::t_0fb58a4a79f8ba 282
+src/retep/redact.py
+  s_cc40409b0fa6e7::t_f7cdd8310b223d 8,24,94-96,98-143
+tests/test_redact.py
+  s_cc40409b0fa6e7::t_23dd19dab0ccef 3-4,123-140
+tests/test_typed.py
+  s_cc40409b0fa6e7::t_da11255a286d6f 7,528-551
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "ca3b9d0f5bb49aae4873de976dda8bb1d0d6486a",
+  "prompts": {},
+  "sessions": {
+    "s_cc40409b0fa6e7": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "672c1a94-5895-4cfc-9d61-40e03d0aa4b5",
+        "model": "unknown"
+      },
+      "human_author": "smukhyala <smukhyala@gmail.com>"
+    }
+  }
+}
