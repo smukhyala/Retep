@@ -1,0 +1,41 @@
+README.md
+  s_cf231f9faca03d::t_6fa9257a083e27 11,95,98,137-138,141-142
+docs/decisions.md
+  s_cf231f9faca03d::t_dd4dc9bbf95942 289,291,392-421
+src/retep/copies.py
+  s_cf231f9faca03d::t_d86f7fdcaa3c4f 9,38-39,44-51,63-67,69-76,83-86,92-122,142-147,149,151-175,231,235,249,252-254,260-261,282,285-287,297,303-306,313-352,413,415-419,429-433,439
+src/retep/copiescommand.py
+  s_cf231f9faca03d::t_aa397456336aac 1,40,65-72,84,86,89,91,108-116
+src/retep/guide.py
+  s_cf231f9faca03d::t_f05cfc09d90558 135,141,149,151-152,188
+src/retep/jobcommands.py
+  s_cf231f9faca03d::t_d6c815d5a6d2dc 593-596
+src/retep/jobstore.py
+  s_cf231f9faca03d::t_463d709aca2357 389-392,396-399
+src/retep/models.py
+  s_cf231f9faca03d::t_4ac4052f1f8eb6 27,233
+src/retep/snapshot.py
+  s_cf231f9faca03d::t_c5fa05a74d4847 73-74
+src/retep/workroutes.py
+  s_cf231f9faca03d::t_b07c6ced859493 4-5,70,74-79
+tests/test_copies.py
+  s_cf231f9faca03d::t_2859965dfadeca 14,579-680,698,709,714-717,746-747,797-798,807-909
+tests/test_team_screens.py
+  s_cf231f9faca03d::t_68125011e02c44 5,16-30,233-259
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "c21a421d2c5afef102e2334f38cd71e362a32c00",
+  "prompts": {},
+  "sessions": {
+    "s_cf231f9faca03d": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "c142e07a-27ee-46de-bbef-672b9981d095",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "smukhyala <smukhyala@gmail.com>"
+    }
+  }
+}
