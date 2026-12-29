@@ -1,0 +1,33 @@
+src/retep/agents/claude.py
+  s_cf231f9faca03d::t_9f10cc3cf06642 15-22,121,135,156,174,193-194,214-216,223-227,240-242,254-281,285-287,304-310,316
+src/retep/agents/output.py
+  s_cf231f9faca03d::t_d0ad26dd94a301 14-16
+src/retep/claude_cli.py
+  s_cf231f9faca03d::t_4bbd445c2ac321 83-84
+src/retep/jobcommands.py
+  s_cf231f9faca03d::t_30f03ae9d83bd9 28,760-761
+src/retep/runner.py
+  s_cf231f9faca03d::t_e463c13cbabc6a 991,993-1003,1005
+tests/test_claude_agent.py
+  s_cf231f9faca03d::t_b3e04b13f25aa7 446-583
+tests/test_jobcommands.py
+  s_cf231f9faca03d::t_e4b2f49a1d88e6 502-519
+tests/test_runner.py
+  s_cf231f9faca03d::t_fcd5da97a50e52 849-874
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "db67d352ec09c305f0c5aa0cfbadd045b5c4ffcc",
+  "prompts": {},
+  "sessions": {
+    "s_cf231f9faca03d": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "c142e07a-27ee-46de-bbef-672b9981d095",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "smukhyala <smukhyala@gmail.com>"
+    }
+  }
+}
