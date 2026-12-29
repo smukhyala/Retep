@@ -1,0 +1,65 @@
+README.md
+  s_cf231f9faca03d::t_7099c1b03adafc 98
+docs/decisions.md
+  s_cf231f9faca03d::t_0a3d0f901c2466 409,421-423
+src/retep/copies.py
+  s_cf231f9faca03d::t_ed6ef2fc21f615 43-44,78,82-85,100,106-127,168-169,172-174,186-187,194-205,207-209,213,286,292-296
+src/retep/copiescommand.py
+  s_cf231f9faca03d::t_e9f79ca6c0b3cb 46-47,103,105,113-116
+src/retep/jobcommands.py
+  s_cf231f9faca03d::t_e12b6997d02174 582
+src/retep/jobrender.py
+  s_cf231f9faca03d::t_586ee34fdb37f2 38,121-123,125,134-139,153,157-170,173-174,183,186-187,192,196-200,202-206,325,431-432
+src/retep/render.py
+  s_cf231f9faca03d::t_aca59143ded719 158-163
+src/retep/resultfile.py
+  s_cf231f9faca03d::t_d242e91cc4fa8c 10-11,29-31,33,35
+src/retep/review.py
+  s_cf231f9faca03d::t_4efb82ed8f1558 20,120,162-164,178,236,242
+src/retep/runner.py
+  s_cf231f9faca03d::t_b7d5bf01a5cc6a 406-407,413-418,424,426-427,429-433,442-443,852,864-873
+src/retep/snapshot.py
+  s_cf231f9faca03d::t_e6f00f8b6530d4 57,81-82,310,322-323,437,460-462,464-473,476-477,481-488
+src/retep/team/recap.py
+  s_cf231f9faca03d::t_402d122224480f 5-10,17,33-35,96-98,155-157,161-167,248,253,286,288,354,364-368,372
+src/retep/team/resume.py
+  s_cf231f9faca03d::t_b43b96eef3d196 156,165-166,185-189
+src/retep/workroutes.py
+  s_cf231f9faca03d::t_199d06b1809513 5-8
+tests/test_copies.py
+  s_cf231f9faca03d::t_2f896fce946f31 716
+tests/test_resultfile.py
+  s_cf231f9faca03d::t_7bae8d0020a64b 147-157
+tests/test_snapshot.py
+  s_cf231f9faca03d::t_0f1ae57e95aaf6 924,1012-1045
+tests/test_team_crashes.py
+  s_cf231f9faca03d::t_59bb8bf17fcfb3 14,337-339
+tests/test_team_engine.py
+  s_cf231f9faca03d::t_a0c744ac376d36 167,295-296,413,465
+tests/test_team_limits.py
+  s_cf231f9faca03d::t_c8e7c1354c8349 15,71-72,236-239,249-250,255-257,391
+tests/test_team_recap.py
+  s_cf231f9faca03d::t_5fbc656df2b158 179-180,220,238,329-330,334-337,348,358
+tests/test_team_resume.py
+  s_cf231f9faca03d::t_86b0025a1bdd09 139,222-226,298
+tests/test_team_screens.py
+  s_cf231f9faca03d::t_faf1cfe45ca862 38,189,442,455,532,542-543,560-643
+tests/test_team_steps.py
+  s_cf231f9faca03d::t_70067e944a10ed 1-182
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "03f3f3f4d13cfd70c628e2da1951d0309e48fbd2",
+  "prompts": {},
+  "sessions": {
+    "s_cf231f9faca03d": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "c142e07a-27ee-46de-bbef-672b9981d095",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "smukhyala <smukhyala@gmail.com>"
+    }
+  }
+}
