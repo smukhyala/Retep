@@ -1,6 +1,6 @@
 # A first setup for anybody
 
-Date: 2026-12-29. Status: waiting for approval. Items marked **(call)** were decided by Claude and are open to correction.
+Date: 2026-12-29. Status: approved on 2026-12-29. Items marked **(call)** were decided by Claude and are open to correction.
 
 ## Intent
 
