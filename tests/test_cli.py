@@ -413,7 +413,8 @@ def test_install_prints_plist_and_needs_confirmation(launchctl):
     for typed in ["n\n", ""]:
         result = shell("daemon", "install", typed=typed)
         assert result.exit_code == 0
-        assert launchd.plist().decode() in result.output
+        # Cleaned line by line, which makes a space of each tab.
+        assert launchd.plist().decode().replace("\t", " ") in result.output
         assert "Nothing was installed." in result.output
         assert launchctl.verbs == [] and not service_file().exists()
     result = shell("daemon", "install", "--json", typed="y\n")
@@ -607,8 +608,58 @@ def test_doctor_says_nothing_of_a_uv_that_is_not_there(agents, monkeypatch):
     assert "git" in names and "uv" not in names
 
 
+def write_service_file():
+    service_file().parent.mkdir(parents=True)
+    service_file().write_bytes(launchd.plist())
+
+
+@pytest.fixture
+def shared_claude(tmp_path, monkeypatch):
+    """Claude Code in a folder that others can write to, with a name that would steer a terminal."""
+    folder = tmp_path / "to\u202eols"
+    folder.mkdir()
+    make_script(folder / "claude", "exit 0")
+    folder.chmod(0o775)
+    monkeypatch.setenv("PATH", f"{folder}:/usr/bin:/bin")
+    return folder
+
+
+def test_doctor_names_a_folder_that_the_service_leaves_out(fake, agents, shared_claude):
+    config.save(config.suggested())
+    agents("exit 0", CLAUDE_IN)
+    write_service_file()
+    fake.answers["/health"] = {"ok": True, "pid": 42, "agents": {"codex": True, "claude": False}}
+    detail = doctor_checks()[1]["service"]["detail"]
+    shown = str(shared_claude).replace("\u202e", "")
+    assert detail.startswith(
+        "Retep's background service does not find claude."
+        f" It leaves out {shown}, because others can write to it. Run: chmod go-w "
+    )
+    assert "\u202e" not in shell("doctor").output
+    shared_claude.chmod(0o755)
+    assert doctor_checks()[1]["service"]["detail"].endswith("find claude. Run: retep daemon install")
+    # A daemon that a command starts has the PATH of the shell, so there a restart helps.
+    shared_claude.chmod(0o775)
+    service_file().unlink()
+    assert doctor_checks()[1]["service"]["detail"].endswith("find claude. Run: retep daemon restart")
+
+
+def test_install_names_a_folder_that_the_service_leaves_out(launchctl, shared_claude):
+    config.save(config.suggested())
+    output = shell("daemon", "install", typed="n\n").output
+    told = "The service will not find claude. It leaves out "
+    assert output.index("</plist>") < output.index(told) < output.index("Install this service")
+    assert "will not find codex" not in output and "\u202e" not in output
+    shared_claude.chmod(0o755)
+    output = shell("daemon", "install", typed="n\n").output
+    assert "will not find" not in output
+    # The definition holds the folder now, and is shown without what would steer a terminal.
+    assert str(shared_claude).replace("\u202e", "") in output and "\u202e" not in output
+
+
 @pytest.mark.parametrize("label", [None, launchd.LABEL, "com.sanjay.retep"])
-def test_doctor_names_an_agent_that_only_the_shell_finds(fake, agents, label):
+def test_doctor_names_an_agent_that_only_the_shell_finds(fake, agents, label, monkeypatch):
+    monkeypatch.setenv("PATH", "/usr/bin:/bin")
     config.save(config.suggested())
     agents("exit 0", CLAUDE_OUT)
     if label is not None:

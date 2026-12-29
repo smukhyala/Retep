@@ -32,6 +32,7 @@ class FakeLaunchctl:
         if loaded:
             self.labels.add(launchd.LABEL)
         self.broken = broken
+        self.may_have_two = False
         self.calls = []
 
     def __call__(self, args: list[str]) -> subprocess.CompletedProcess:
@@ -51,8 +52,8 @@ class FakeLaunchctl:
             # launchd goes by what the file says, at the time it reads it.
             assert plistlib.loads(Path(args[-1]).read_bytes())["Label"] == label
             self.labels.add(label)
-            # Two services would start two daemons.
-            assert len(self.labels) == 1
+            # Two services would start two daemons. Only what was there before may return to that.
+            assert len(self.labels) == 1 or self.may_have_two
         if code == 0 and verb == "bootout":
             self.labels.discard(label)
         return subprocess.CompletedProcess(args, code, "", "boom\n")
@@ -348,15 +349,85 @@ def test_the_old_file_is_gone_before_the_new_service_starts(agents):
     assert seen == [[NEW + ".plist"]]
 
 
-@pytest.mark.parametrize("labels", [(OLD,), (NEW,), (OLD, NEW)])
-def test_a_failed_start_puts_back_what_was_there(agents, labels):
-    for label in labels:
-        write_service(agents, label)
+@pytest.mark.parametrize("label", [OLD, NEW])
+def test_a_failed_start_puts_back_what_was_there(agents, label):
+    write_service(agents, label)
     before = contents(agents)
-    launchctl = FakeLaunchctl({"bootstrap": [5] * launchd.START_ATTEMPTS}, labels=labels)
-    with pytest.raises(launchd.LaunchdError, match="boom The earlier definition was kept, but is stopped"):
+    launchctl = FakeLaunchctl({"bootstrap": [5] * launchd.START_ATTEMPTS}, labels=(label,))
+    with pytest.raises(launchd.LaunchdError) as caught:
         launchd.install(agree, folder=agents, run=launchctl)
+    told = f"boom The earlier definition was kept, but is stopped: {label}."
+    assert str(caught.value).endswith(told)
     assert contents(agents) == before and launchctl.labels == set()
+
+
+@pytest.mark.parametrize(
+    "new_home, old_home, kept",
+    [(None, None, NEW), ("/elsewhere", None, OLD), ("/elsewhere", "/elsewhere", NEW)],
+)
+def test_a_failed_start_puts_back_only_the_one_that_counts(agents, new_home, old_home, kept):
+    """The next login would load both."""
+    write_service(agents, NEW, new_home)
+    write_service(agents, OLD, old_home)
+    before = contents(agents)
+    launchctl = FakeLaunchctl({"bootstrap": [5] * launchd.START_ATTEMPTS}, labels=(OLD, NEW))
+    with pytest.raises(launchd.LaunchdError) as caught:
+        launchd.install(agree, folder=agents, run=launchctl)
+    other = OLD if kept == NEW else NEW
+    told = f"The earlier definition was kept, but is stopped: {kept}. Removed: {other}."
+    assert str(caught.value).endswith(told)
+    assert contents(agents) == {kept + ".plist": before[kept + ".plist"]}
+
+
+@pytest.mark.parametrize("has_old", [True, False])
+def test_a_new_service_that_may_still_run_is_told_and_can_be_ended(agents, has_old):
+    if has_old:
+        write_service(agents, OLD)
+    else:
+        agents.mkdir()
+
+    class Hanging(FakeLaunchctl):
+        def __call__(self, args):
+            if args[0] == "bootout" and NEW in self.labels:
+                raise launchd.LaunchdError("launchctl bootout did not finish.")
+            result = super().__call__(args)
+            if args[0] == "bootstrap":
+                raise launchd.LaunchdError("launchctl bootstrap did not finish.")
+            return result
+
+    hanging = Hanging(labels=(OLD,) if has_old else ())
+    with pytest.raises(launchd.LaunchdError) as caught:
+        launchd.install(agree, folder=agents, run=hanging)
+    assert "bootstrap did not finish." in str(caught.value)
+    told = "The new service may still be running. To end it, run: retep daemon uninstall"
+    assert str(caught.value).endswith(told)
+    assert hanging.labels == {NEW} and not (agents / (NEW + ".plist")).exists()
+    # Its file is gone, and it is unloaded all the same.
+    launchctl = FakeLaunchctl(labels=(NEW,))
+    launchd.uninstall(folder=agents, run=launchctl)
+    assert launchctl.labels == set() and list(agents.iterdir()) == []
+
+
+@pytest.mark.parametrize(
+    "has_file, codes, told, left",
+    [
+        (True, [], "was stopped, and started again.", {OLD, NEW}),
+        (True, [5] * launchd.START_ATTEMPTS, "was stopped, and could not be started again.", {OLD}),
+        (False, [], "was stopped, and has no definition to start it from.", {OLD}),
+    ],
+)
+def test_the_first_is_started_again_when_the_second_will_not_stop(agents, has_file, codes, told, left):
+    write_service(agents, OLD)
+    if has_file:
+        write_service(agents, NEW)
+    before = contents(agents)
+    launchctl = FakeLaunchctl({"bootout " + OLD: [5], "bootstrap": codes}, labels=(OLD, NEW))
+    launchctl.may_have_two = True
+    with pytest.raises(launchd.LaunchdError) as caught:
+        launchd.install(agree, folder=agents, run=launchctl)
+    assert "did not stop, so nothing was installed" in str(caught.value)
+    assert str(caught.value).endswith(f"{NEW} {told}")
+    assert contents(agents) == before and launchctl.labels == left
 
 
 def test_a_start_that_does_not_finish_leaves_no_service_behind(agents):
@@ -486,3 +557,37 @@ def test_search_path_leaves_out_a_folder_of_somebody_else(tmp_path, monkeypatch)
     monkeypatch.setenv("PATH", str(folder))
     monkeypatch.setattr(os, "getuid", lambda: folder.stat().st_uid + 1)
     assert launchd.search_path() == fixed_folders()
+
+
+def test_left_out_says_why_and_what_helps(tmp_path, monkeypatch):
+    folder = make_programs(tmp_path / "my tools", "claude")
+    monkeypatch.setenv("PATH", str(folder))
+    assert launchd.left_out("claude") is None and launchd.left_out("codex") is None
+    folder.chmod(0o775)
+    told = launchd.left_out("claude")
+    assert told == (
+        f"It leaves out {folder}, because others can write to it."
+        f" Run: chmod go-w '{folder}', then: retep daemon install"
+    )
+    folder.chmod(0o755)
+    assert launchd.left_out("claude") is None
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("PATH", "my tools")
+    told = launchd.left_out("claude")
+    assert "my tools, because your PATH does not name it in full" in told
+    assert told.endswith("Name it from / on in your PATH, then run: retep daemon install")
+
+    monkeypatch.setenv("PATH", str(folder))
+    monkeypatch.setattr(os, "getuid", lambda: folder.stat().st_uid + 1)
+    told = launchd.left_out("claude")
+    assert "because it belongs to another user" in told
+    assert told.endswith("Install claude in a folder of your own, then run: retep daemon install")
+
+
+def test_left_out_says_nothing_when_the_service_finds_another_copy(tmp_path, monkeypatch):
+    shared = make_programs(tmp_path / "shared", "claude")
+    shared.chmod(0o775)
+    make_programs(Path.home() / ".local" / "bin", "claude")
+    monkeypatch.setenv("PATH", str(shared))
+    assert launchd.left_out("claude") is None

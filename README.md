@@ -28,7 +28,7 @@ retep
 
 Install from the checkout you intend to keep: `retep` runs its code, so `git pull` there updates it. Run the install command again with `--force` if the dependencies have changed. While working on Retep itself, `uv run retep` runs the code of the current checkout.
 
-There is no service to start. The first command that needs the daemon starts it in the background, where it stays until the Mac restarts. `retep daemon stop` ends it, and jobs go on without it. To have it from login on, which phone jobs need, run `retep daemon install`. It shows the service definition and asks first. The service looks for the agents where your shell finds them at that moment, so run it again if `retep doctor` says that it does not find one.
+There is no service to start. The first command that needs the daemon starts it in the background, where it stays until the Mac restarts. `retep daemon stop` ends it, and jobs go on without it. To have it from login on, which phone jobs need, run `retep daemon install`. It shows the service definition and asks first. The service looks for the agents where your shell finds them at that moment, but not in a folder that other users of the Mac can write to. If it does not find one, `retep doctor` says what to do.
 
 ## The interface
 

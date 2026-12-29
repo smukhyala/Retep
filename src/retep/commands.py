@@ -528,11 +528,13 @@ def run_doctor(args: list[str], as_json: bool) -> int:
     for standing in standings:
         if standing.state != "missing" and found.get(standing.name) is False:
             # The service has the PATH of its definition, any other daemon that of its shell.
-            action = "restart" if launchd.installed_label() is None else "install"
-            detail = (
-                f"Retep's background service does not find {standing.name}. Run: retep daemon {action}"
-            )
-            checks.append(_check("service", False, detail))
+            if launchd.installed_label() is None:
+                advice = "Run: retep daemon restart"
+            else:
+                # Installing again does not help while it leaves out the agent's folder.
+                advice = launchd.left_out(standing.name) or "Run: retep daemon install"
+            detail = f"Retep's background service does not find {standing.name}. {advice}"
+            checks.append(_check("service", False, render.clean(detail)))
 
     for name, ok, detail in phone_checks:
         checks.append(_check(name, ok, detail))
@@ -584,7 +586,13 @@ def run_daemon(args: list[str], as_json: bool) -> int:
             out = sys.stderr if as_json else sys.stdout
 
             def agree(definition: str) -> bool:
-                print(definition, file=out)
+                # It holds names of folders from the person's PATH.
+                for line in definition.split("\n"):
+                    print(render.clean(line), file=out)
+                for name in agentcheck.SIGN_IN:
+                    reason = launchd.left_out(name)
+                    if reason is not None:
+                        print(render.clean(f"The service will not find {name}. {reason}"), file=out)
                 if not _confirm("Install this service and start it now?", out):
                     return False
                 # One started by a command would keep the service's own from running.

@@ -5,6 +5,7 @@ The LaunchAgents folder and the launchctl runner can both be passed in.
 
 import os
 import plistlib
+import shlex
 import shutil
 import stat
 import subprocess
@@ -65,7 +66,7 @@ def search_path() -> list[str]:
         if found is None:
             continue
         folder = str(Path(found).parent)
-        if folder not in folders and (folder in usual or _is_safe(folder)):
+        if folder not in folders and (folder in usual or _problem(folder) is None):
             folders.append(folder)
     for folder in usual:
         if folder not in folders:
@@ -73,20 +74,44 @@ def search_path() -> list[str]:
     return folders
 
 
-def _is_safe(folder: str) -> bool:
-    """Say whether a folder is there wherever the service starts, and only this person changes it.
+def left_out(name: str) -> str | None:
+    """Say why the service will not find a program that this process finds, and what helps.
 
-    The service runs programs from it, so no other user of the Mac may put one there.
+    Return None if it will, or if this process does not find it either.
+    """
+    found = shutil.which(name)
+    if found is None or shutil.which(name, path=":".join(search_path())) is not None:
+        return None
+    folder = str(Path(found).parent)
+    problem = _problem(folder)
+    if problem is None:
+        return None
+    reason, remedy = problem
+    if remedy is None:
+        remedy = f"Install {name} in a folder of your own, then run:"
+    return f"It leaves out {folder}, because {reason}. {remedy} retep daemon install"
+
+
+def _problem(folder: str) -> tuple[str, str | None] | None:
+    """Return why the service may not run programs from a folder, and what helps, or None if it may.
+
+    The folder must be there wherever the service starts, and no other user of the Mac may be
+    able to put a program into it. What helps is None where only another folder does.
     """
     if not os.path.isabs(folder):
-        return False
+        return "your PATH does not name it in full", "Name it from / on in your PATH, then run:"
     try:
         found = os.stat(folder)
     except OSError:
-        return False
-    if not stat.S_ISDIR(found.st_mode) or found.st_mode & (stat.S_IWGRP | stat.S_IWOTH):
-        return False
-    return found.st_uid in (0, os.getuid())
+        return "it cannot be looked at", None
+    if found.st_uid not in (0, os.getuid()):
+        return "it belongs to another user", None
+    if found.st_mode & (stat.S_IWGRP | stat.S_IWOTH):
+        command = f"chmod go-w {shlex.quote(folder)}"
+        if found.st_uid != os.getuid():
+            command = "sudo " + command
+        return "others can write to it", f"Run: {command}, then:"
+    return None
 
 
 def plist() -> bytes:
@@ -138,20 +163,43 @@ def install(
         path = _plist_path(folder, label)
         if path.is_file():
             earlier[path] = path.read_bytes()
+    # With both there, only the one that counts is put back: the next login would load two.
+    kept = installed_label(folder)
+    if kept is None:
+        for label in LABELS:
+            if kept is None and _plist_path(folder, label) in earlier:
+                kept = label
+    stopped = None
     for label in LABELS:
-        _stop(run, label)
+        try:
+            if _stop(run, label):
+                stopped = label
+        except LaunchdError as error:
+            if stopped is None:
+                raise
+            raise LaunchdError(f"{error} {_start_again(run, folder, stopped)}") from error
 
     path = _plist_path(folder, LABEL)
+    has_tried = False
     try:
         _write(path, content)
         # Before the start: with both files there, the next login would start two services.
         _plist_path(folder, OLD_LABEL).unlink(missing_ok=True)
+        has_tried = True
         _start(run, path)
     except (OSError, LaunchdError) as error:
-        _put_back(run, path, earlier)
-        if not earlier:
-            raise
-        raise LaunchdError(f"{error} The earlier definition was kept, but is stopped.") from error
+        message = str(error)
+        may_run = has_tried and not _is_stopped(run)
+        _put_back(folder, earlier, kept)
+        if kept is not None:
+            message += f" The earlier definition was kept, but is stopped: {kept}."
+        for label in LABELS:
+            file = _plist_path(folder, label)
+            if label != kept and file in earlier and not file.exists():
+                message += f" Removed: {label}."
+        if may_run:
+            message += " The new service may still be running. To end it, run: retep daemon uninstall"
+        raise LaunchdError(message) from error
     return True
 
 
@@ -211,32 +259,53 @@ def _serves_this_home(folder: Path | None, label: str) -> bool:
     return Path(str(served)).resolve() == paths.location().resolve()
 
 
-def _stop(run: Runner, label: str) -> None:
-    """Unload a service and wait until it has gone. None being loaded is fine."""
+def _stop(run: Runner, label: str) -> bool:
+    """Unload a service and wait until it has gone. Return False if it was not loaded."""
     result = run(["bootout", _target(label)])
     for attempt in range(STOP_ATTEMPTS):
         if run(["print", _target(label)]).returncode != 0:
-            return
+            return result.returncode == 0 or attempt > 0
         time.sleep(RETRY_SECONDS)
-    raise LaunchdError(
-        "The service that is already running did not stop, so nothing was installed. "
-        + result.stderr.strip()
-    )
+    message = "The service that is already running did not stop, so nothing was installed. "
+    raise LaunchdError((message + result.stderr.strip()).strip())
 
 
-def _put_back(run: Runner, path: Path, earlier: dict[Path, bytes]) -> None:
-    """Undo a failed install: the new service at path goes, and the earlier definitions return."""
+def _start_again(run: Runner, folder: Path | None, label: str) -> str:
+    """Start a service that was stopped for an install that did not happen. Say how that went."""
+    path = _plist_path(folder, label)
+    if not path.is_file():
+        return f"{label} was stopped, and has no definition to start it from."
     try:
-        # A start that did not finish in time may have loaded it all the same.
+        _start(run, path)
+    except LaunchdError:
+        return f"{label} was stopped, and could not be started again."
+    return f"{label} was stopped, and started again."
+
+
+def _is_stopped(run: Runner) -> bool:
+    """Unload the new service, and say whether it has gone for certain.
+
+    A start that did not finish in time may have loaded it all the same.
+    """
+    try:
         _stop(run, LABEL)
     except LaunchdError:
-        # The reason to show is why it did not start.
-        pass
-    if path not in earlier:
-        path.unlink(missing_ok=True)
-    for file, content in earlier.items():
-        if not file.is_file() or file.read_bytes() != content:
-            _write(file, content)
+        return False
+    return True
+
+
+def _put_back(folder: Path | None, earlier: dict[Path, bytes], kept: str | None) -> None:
+    """Undo a failed install: of the definitions, only the earlier one to be kept is left."""
+    for label in LABELS:
+        path = _plist_path(folder, label)
+        if label != kept:
+            try:
+                path.unlink(missing_ok=True)
+            except OSError:
+                # In a folder that cannot be changed, nothing has been changed either.
+                pass
+        elif not path.is_file() or path.read_bytes() != earlier[path]:
+            _write(path, earlier[path])
 
 
 def _start(run: Runner, path: Path) -> None:
