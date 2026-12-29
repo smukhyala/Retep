@@ -1,0 +1,25 @@
+src/retep/gitio.py
+  s_cf231f9faca03d::t_39ffa7c6654298 173-176,207-208
+src/retep/isolation.py
+  s_cf231f9faca03d::t_5fa685ae0a5931 48-51,607-623,1030-1033,1099-1116,1194-1195,1301,1305-1312,1314,1316-1320,1324-1331,1429,1443-1444
+tests/test_combining.py
+  s_cf231f9faca03d::t_3fcaa9de816631 901-913,946-971,976-1026,1141-1213
+tests/test_gitio.py
+  s_cf231f9faca03d::t_ea3ef67d1cfd62 6-14,202-211
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "f61832c089ef8294c0026ba1e1459888897c3370",
+  "prompts": {},
+  "sessions": {
+    "s_cf231f9faca03d": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "c142e07a-27ee-46de-bbef-672b9981d095",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "smukhyala <smukhyala@gmail.com>"
+    }
+  }
+}
