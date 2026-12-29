@@ -59,6 +59,14 @@ AWAY = (
     " Do not go beyond the task or your permissions."
 )
 
+# What a person has to know before agents may work in a project.
+SETUP_WARNING = (
+    "An agent works on a copy and cannot push or merge. First, a project's setup command",
+    "runs as you, with the network and outside that protection. Choose only projects",
+    "whose code you trust.",
+)
+
+
 def run_allow(args: list[str], as_json: bool) -> int:
     """projects allow <name> [--setup CMD | --no-setup]: ask, then let agents run there."""
     usage = "projects allow <name> [--setup CMD | --no-setup] [--json]"
@@ -190,11 +198,8 @@ def ask_allow(daemon, setup: dict, command: str | None, out) -> bool | None:
         print("Setup command: none", file=out)
     else:
         print(f"Setup command: {command}", file=out)
-        print(
-            "It runs before a job's agent starts, with network access and outside the agent's"
-            " limits, on the files of the commit the job starts from.",
-            file=out,
-        )
+        print(" ".join(SETUP_WARNING), file=out)
+        print("Setup runs on the files of the commit the job starts from.", file=out)
     if setup["allowed"]:
         print("Agents are already allowed here.", file=out)
     proposed = setup["proposed"]

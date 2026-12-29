@@ -218,6 +218,7 @@ TOPICS: dict[str, Topic] = {
         [
             "A project is a git repository, or a folder with a README or a file such as package.json.",
             "macOS may ask whether to allow access to Documents, Desktop or Downloads.",
+            "/init goes through your agents, these folders and where agents may work. It asks only about what is missing.",
         ],
     ),
     "connect": Topic(

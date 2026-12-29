@@ -35,13 +35,39 @@ def change(config: Config, action: str, given: str) -> None:
 
     def apply(latest: Config) -> None:
         if action == "add":
-            _add(latest, folder)
+            add(latest, folder)
         elif action == "skip":
             _skip(latest, folder)
         else:
             _remove(latest, folder)
 
     liveconfig.change(config, apply)
+
+
+def add(latest: Config, folder: Path) -> None:
+    """Add a folder, as paths.true_path spells it, to settings that the caller saves.
+
+    ValueError says in one line why Retep may not look there.
+    """
+    if not folder.is_dir():
+        raise ValueError(f"{folder} is not a folder.")
+    user = paths.true_path(Path.home())
+    if paths.is_inside(user, folder):
+        raise ValueError(f"{folder} holds your whole home folder. Choose folders inside it.")
+    if paths.is_inside(folder, user / "Library"):
+        raise ValueError(f"{folder} holds data of your apps, so Retep does not look there.")
+    if paths.is_inside(folder, paths.true_path(paths.location())):
+        raise ValueError(f"{folder} is where Retep keeps its own data.")
+    problem = _problem(folder)
+    if problem is not None:
+        raise ValueError(f"{folder}: {problem}.")
+    for skipped in latest.exclude:
+        if paths.is_inside(folder, _true(skipped)):
+            raise ValueError(f"{skipped} is skipped. First: retep folders remove '{skipped}'")
+    for root in latest.roots:
+        if paths.is_inside(folder, _true(root)):
+            raise ValueError(f"Retep already looks there, because of {root}.")
+    latest.roots = [*latest.roots, folder]
 
 
 def describe(config: Config, store: Store) -> dict:
@@ -68,28 +94,6 @@ def describe(config: Config, store: Store) -> dict:
     for folder in config.extra:
         extra.append(str(folder))
     return {"roots": roots, "exclude": exclude, "extra": extra}
-
-
-def _add(latest: Config, folder: Path) -> None:
-    if not folder.is_dir():
-        raise ValueError(f"{folder} is not a folder.")
-    user = paths.true_path(Path.home())
-    if paths.is_inside(user, folder):
-        raise ValueError(f"{folder} holds your whole home folder. Choose folders inside it.")
-    if paths.is_inside(folder, user / "Library"):
-        raise ValueError(f"{folder} holds data of your apps, so Retep does not look there.")
-    if paths.is_inside(folder, paths.true_path(paths.location())):
-        raise ValueError(f"{folder} is where Retep keeps its own data.")
-    problem = _problem(folder)
-    if problem is not None:
-        raise ValueError(f"{folder}: {problem}.")
-    for skipped in latest.exclude:
-        if paths.is_inside(folder, _true(skipped)):
-            raise ValueError(f"{skipped} is skipped. First: retep folders remove '{skipped}'")
-    for root in latest.roots:
-        if paths.is_inside(folder, _true(root)):
-            raise ValueError(f"Retep already looks there, because of {root}.")
-    latest.roots = [*latest.roots, folder]
 
 
 def _skip(latest: Config, folder: Path) -> None:

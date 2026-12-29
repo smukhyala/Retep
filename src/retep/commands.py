@@ -23,6 +23,7 @@ from retep import (
     config,
     connectcommands,
     context,
+    firstsetup,
     github,
     goalcommands,
     googlecommands,
@@ -264,47 +265,10 @@ def _explanation(daemon_client) -> dict:
 
 
 def run_init(args: list[str], as_json: bool) -> int:
-    """Approve the folders Retep may look in."""
+    """Set Retep up, or show what is there and ask about what is missing."""
     if args:
         raise UsageError("init [--json]")
-    current = config.load()
-    existing = current is not None
-    if not existing:
-        current = config.suggested()
-    roots = []
-    for root in current.roots:
-        roots.append(str(root))
-    exclude = []
-    for folder in current.exclude:
-        exclude.append(str(folder))
-    # With --json, stdout carries only the JSON answer.
-    out = sys.stderr if as_json else sys.stdout
-    target = config.file()
-    if current.roots:
-        print("Retep will look for projects in:", file=out)
-    else:
-        print("Retep has no folder to look in yet. You choose it in the next step.", file=out)
-    for root in current.roots:
-        print(f"  {one_line(str(root))}{'' if root.is_dir() else '  (it is not there)'}", file=out)
-    if exclude:
-        print("and will skip:", file=out)
-    for folder in exclude:
-        print(f"  {one_line(folder)}", file=out)
-    written = False
-    if existing:
-        print("These are already set. To change them: retep folders", file=out)
-    elif _confirm(f"Write these settings to {target}?", out):
-        config.save(current)
-        written = True
-        if current.roots:
-            print("Saved. Next: retep status", file=out)
-        else:
-            print("Saved. Now choose a folder: retep folders add <path>", file=out)
-    else:
-        print("Nothing was written.", file=out)
-    if as_json:
-        _print_json({"roots": roots, "exclude": exclude, "written": written})
-    return 0
+    return firstsetup.run(as_json)
 
 
 def run_projects(args: list[str], as_json: bool) -> int:
@@ -704,7 +668,7 @@ COMMANDS: dict[str, Command] = {
         needs_daemon=False,
     ),
     "help": Command("help", "List all commands, or explain one: help <command>.", run_help, needs_daemon=False),
-    "init": Command("init", "Approve the folders Retep may look in.", run_init, needs_daemon=False),
+    "init": Command("init", "Set Retep up: your agents, your projects, and where agents may work. Run it again at any time.", run_init, needs_daemon=False),
     "status": Command(
         "status",
         "Show the current state of projects. What happened lately: status yesterday. Options: --refresh, --explain."

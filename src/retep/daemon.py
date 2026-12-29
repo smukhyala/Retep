@@ -11,9 +11,12 @@ Routes, all JSON. This is the contract between daemon, client and commands:
     GET  /projects          {"projects": [{"id", "name", "kind", "path", "missing", "checkouts"}],
                             "looking": bool}, where checkouts is a count. Without any project,
                             it waits for the first look since the start. looking says that
-                            this takes longer
+                            this takes longer. Each project also has "allowed": bool, whether
+                            agents may run there
     POST /projects          body {"path"}; saves it to Config.extra, refreshes, returns GET /projects
     POST /projects/relink   body {"name", "path"}; refreshes, returns GET /projects
+    POST /roles             body {"default_agent": str, "team": {role: agent}}; saves which agent
+                            does what, and returns the same. A role left out stays as it is
     POST /explain           {"statements": [{"text", "fact_ids"}], "facts": [Fact], "error": str | null}
                             where facts are the cited ones. A refresh can give their IDs to
                             other facts, so look them up here and not in an earlier status
@@ -51,6 +54,7 @@ from pydantic import BaseModel, Field
 from retep import collectors  # noqa: F401  (registers the built-in collectors)
 from retep import config as settings
 from retep import claude_cli, codex_cli, folders, launcher, liveconfig, paths, processes, setupcheck, status, todo
+from retep.agents import base as agents_base
 from retep.awake import KeepAwake, is_on_power, start_caffeinate
 from retep.canvasroutes import add_canvas_routes
 from retep.channel.folder import FolderChannel
@@ -109,6 +113,11 @@ class MarkRequest(BaseModel):
 class AskRequest(BaseModel):
     question: str = Field(min_length=1, max_length=4000)
     personal: bool = False
+
+
+class RolesRequest(BaseModel):
+    default_agent: str
+    team: dict[str, str]
 
 
 class FolderRequest(BaseModel):
@@ -203,7 +212,11 @@ def create_app(
     def get_projects() -> dict:
         # In a new home, the first look may not be over yet.
         is_over = store.projects() != [] or refresher.wait_for_first_look()
-        return {**_project_list(store), "looking": not is_over}
+        answer = {**_project_list(store), "looking": not is_over}
+        if jobs is not None:
+            for project in answer["projects"]:
+                project["allowed"] = jobs.permission(project["id"])[0]
+        return answer
 
     @app.post("/projects")
     def add_project(body: AddRequest):
@@ -258,6 +271,23 @@ def create_app(
         except Exception as error:
             return _refusal(f"The folders were saved, but the refresh failed: {_one_line(error)}")
         return folders.describe(config, store)
+
+    @app.post("/roles")
+    def change_roles(body: RolesRequest):
+        def apply(latest: Config) -> None:
+            for role, name in body.team.items():
+                if role not in settings.TEAM:
+                    raise ValueError(f"A team has no role {role}.")
+                agents_base.get_agent(name)  # Raises ValueError if there is no such agent.
+            agents_base.get_agent(body.default_agent)
+            latest.default_agent = body.default_agent
+            latest.team = {**latest.team, **body.team}
+
+        try:
+            liveconfig.change(config, apply)
+        except (ValueError, TypeError, OSError) as error:
+            return _refusal(_one_line(error))
+        return {"default_agent": config.default_agent, "team": config.team}
 
     @app.post("/explain")
     def explain() -> dict:

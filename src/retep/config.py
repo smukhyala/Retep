@@ -59,14 +59,12 @@ class Config:
 
 def suggested() -> Config:
     """Return the settings offered on first use, with those usual folders that are there."""
-    user = Path.home()
-    config = Config(roots=[], exclude=[], lists=list(todo.NEW_LISTS))
-    for folder in [user / "projects", user / "Claude" / "Projects"]:
-        if folder.is_dir():
-            config.roots.append(folder)
-    old = user / "projects" / "old"
+    from retep import firstsetup  # It imports this module.
+
+    config = Config(roots=firstsetup.usual_folders(), exclude=[], lists=list(todo.NEW_LISTS))
+    old = Path.home() / "projects" / "old"
     if old.is_dir():
-        config.exclude.append(old)
+        config.exclude.append(paths.true_path(old))
     return config
 
 

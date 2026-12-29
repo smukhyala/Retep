@@ -19,7 +19,7 @@ from prompt_toolkit.styles import Style
 from rich.console import Console, Group, RenderableType
 from rich.text import Text
 
-from retep import banner, client, commands, config, docommand, home, last, launcher, paths, repl, tokens
+from retep import banner, client, commands, config, docommand, firstsetup, home, last, launcher, paths, repl, tokens
 from retep.completion import RetepCompleter
 from retep.livestate import LiveState
 from retep.redact import redact
@@ -108,7 +108,11 @@ class Interface:
             stored = self._read_stored(now)
         except launcher.NotSetUp:
             self._show_picture(Console(), 2)
-            print("Welcome to Retep. First choose where it may look for projects: /init")
+            print("Welcome to Retep.")
+            if is_opening and firstsetup.offer():
+                self.show_home(is_opening=True)
+            else:
+                print("To set it up: /init")
             return
         except (
             launcher.LaunchFailed, client.DaemonUnavailable, client.RequestFailed, config.ConfigError,

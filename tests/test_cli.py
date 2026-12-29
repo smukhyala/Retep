@@ -365,7 +365,7 @@ def test_broken_config_is_one_line(monkeypatch, text, words):
     assert "config.toml" in result.output
 
 
-def test_init_json_keeps_stdout_parseable():
+def test_init_json_keeps_stdout_parseable(agents):
     result = shell("init", "--json", typed="y\n")
     assert json.loads(result.stdout)["written"] is True
 
