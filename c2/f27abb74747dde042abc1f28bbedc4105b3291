@@ -1,0 +1,31 @@
+src/retep/gitio.py
+  s_cf231f9faca03d::t_ec19ba230eeb4b 24-29,154-155,157-159,166-168,171-189
+src/retep/isolation.py
+  s_cf231f9faca03d::t_0aa4258737d6d1 29,56-57,1095-1096,1098,1275,1277-1285,1290-1300
+tests/conftest.py
+  s_cf231f9faca03d::t_bc5ddb62098162 13,138-153
+tests/test_combining.py
+  s_cf231f9faca03d::t_79f4cd31bb0826 11,1002,1006,1015
+tests/test_gitio.py
+  s_cf231f9faca03d::t_eda452422e303b 13,202-237,244
+tests/test_isolation.py
+  s_cf231f9faca03d::t_0f40e060692357 13,991-993,995-996,998-1032
+tests/test_runner_crashes.py
+  s_cf231f9faca03d::t_a403b0ce50187b 152,159
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "c2f27abb74747dde042abc1f28bbedc4105b3291",
+  "prompts": {},
+  "sessions": {
+    "s_cf231f9faca03d": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "c142e07a-27ee-46de-bbef-672b9981d095",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "smukhyala <smukhyala@gmail.com>"
+    }
+  }
+}
