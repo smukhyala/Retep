@@ -1,0 +1,49 @@
+README.md
+  s_cf231f9faca03d::t_50f550f61c73d4 66-67
+src/retep/commands.py
+  s_cf231f9faca03d::t_07b2c83f47a1fe 736
+src/retep/completion.py
+  s_cf231f9faca03d::t_fe9a512116bb33 43
+src/retep/goalcommands.py
+  s_cf231f9faca03d::t_cdf89aacbe9a86 16,26,69-70,76,80,83,87-91,164-171,221-224,374,421-424,455-456,461-464,466-467,481-484,502,509,516,518,520-522,524-525,527,530-536,538-539,541-543,547-554,556-558,569-570,573-578,580-581,583,589,599,604,642,649-653,661,663-666,668,677,679,683-692,749,751,756,758,764,781-782,790,794,796,798,803,805-806,823,850,852-853,859,872-890,895,897-898,916-917,935-936,938-939,947-951,954-958,960
+src/retep/goalroutes.py
+  s_cf231f9faca03d::t_bd220bbcdf477a 7-10,12,15,56,61,89-97,139-158,192,210
+src/retep/goals.py
+  s_cf231f9faca03d::t_04cbcbfe784031 47-58,156-157,302,336,345-355,854-856,887,896,1022-1030,1034-1035,1045-1048,1053
+src/retep/goalstore.py
+  s_cf231f9faca03d::t_3d98d7b7cc3803 5,7,10,21-22,24,53-54,56,59-60,62,65-66,69-71,130,137-139,177,180,184-185,188,193,224-226,230,233-234,237,239-246,249,278-293
+src/retep/goalwords.py
+  s_cf231f9faca03d::t_ae111dee48d86e 29-31,43,77-80,99-108,111,170-173,189-195,199-211,250-251
+src/retep/guide.py
+  s_cf231f9faca03d::t_e13657792e9d68 82,88
+src/retep/repl.py
+  s_cf231f9faca03d::t_427ec883c6cb39 105-109,112,123,155-162
+src/retep/schema.py
+  s_cf231f9faca03d::t_2ada016757b0c6 257-264
+tests/test_goalcommands.py
+  s_cf231f9faca03d::t_65549235a0b9ee 184,226,277,279,341,489-491,565,587,590-591,593-727
+tests/test_goals.py
+  s_cf231f9faca03d::t_b122b5fc993f95 754-756,779-780,799-813
+tests/test_goalstore.py
+  s_cf231f9faca03d::t_cf9ee05d1d8f02 256,258-285
+tests/test_schema.py
+  s_cf231f9faca03d::t_acbe1321aee172 10,126-144
+tests/test_upgrade.py
+  s_cf231f9faca03d::t_676733900533b9 102,212,286,364,394
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "667e8ae6d75cb95f5b034384335c35550ff426da",
+  "prompts": {},
+  "sessions": {
+    "s_cf231f9faca03d": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "c142e07a-27ee-46de-bbef-672b9981d095",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "smukhyala <smukhyala@gmail.com>"
+    }
+  }
+}
