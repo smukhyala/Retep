@@ -19,7 +19,7 @@ from prompt_toolkit.styles import Style
 from rich.console import Console, Group, RenderableType
 from rich.text import Text
 
-from retep import banner, client, commands, config, docommand, home, launcher, paths, repl, tokens
+from retep import banner, client, commands, config, docommand, home, last, launcher, paths, repl, tokens
 from retep.completion import RetepCompleter
 from retep.livestate import LiveState
 from retep.redact import redact
@@ -91,15 +91,18 @@ class Interface:
     def run(self) -> int:
         """Show the overview, then read commands until the person leaves."""
         launcher.own_version()  # Before an update can change the files.
-        self.show_home()
+        self.show_home(is_opening=True)
         self.state.start()
         try:
             return repl.run_prompt(self._read, {"home": self._clear_and_show_home})
         finally:
             self.state.close()
 
-    def show_home(self) -> None:
-        """Show the overview from what is stored. Nothing here waits for the daemon."""
+    def show_home(self, is_opening: bool = False) -> None:
+        """Show the overview from what is stored. Nothing here waits for the daemon.
+
+        On opening, it begins with what the person did last.
+        """
         try:
             now = time.time()
             stored = self._read_stored(now)
@@ -115,6 +118,8 @@ class Interface:
             print(commands.one_line(str(error)), file=sys.stderr)
             print("To see what is wrong: /doctor", file=sys.stderr)
             return
+        if is_opening:
+            stored["last"] = last.lines(stored["jobs"], now)
         # So that /do goes by the list on the screen.
         docommand.keep(stored["first"], now)
         names = []

@@ -12,7 +12,7 @@ from rich.text import Text
 
 from retep import config, launcher, paths, status, today, todocommands, triage, waiting
 from retep.jobstore import JobStore, paths_to_text
-from retep.render import add_section, clean, due_when, event_rows, first_line, grid, header, primary
+from retep.render import add_section, age, clean, due_when, event_rows, first_line, grid, header, primary
 from retep.store import Store
 from retep.todostore import TodoStore
 
@@ -109,6 +109,10 @@ def render_home(stored: dict, now: float, limit: int = MAX_LISTED) -> Renderable
     title = Text(header(stored["view"], now), style="dim")
     title.stylize(f"not dim bold {ACCENT}", 0, len("Retep"))
     parts = [title]
+    if stored.get("last"):
+        at, rows = stored["last"]
+        add_section(parts, f"LAST TIME · {age(at, now)}", grid(rows))
+        parts.append(Text("  Go on with the first: /last", style="dim"))
     rows = []
     for number, thing in enumerate(stored["first"], 1):
         rows.append((f"{number}.", thing["text"]))

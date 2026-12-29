@@ -116,7 +116,7 @@ def test_shell_and_prompt_use_the_same_commands(monkeypatch):
     plan_3 = {"inbox", "awake"}
     later = {"guide", "banner", "folders", "connect", "assignments", "calendar", "mail"}
     later |= {"github", "usage", "agents", "skydive", "today", "week", "ask", "school", "notes"}
-    later |= {"help", "review", "handoff", "remember", "forget", "eli5", "notify", "do", "work", "todo", "harvest", "context", "sessions", "triage", "watch", "goals"}
+    later |= {"help", "review", "handoff", "remember", "forget", "eli5", "notify", "do", "work", "todo", "harvest", "context", "sessions", "triage", "watch", "goals", "last"}
     assert set(commands.COMMANDS) == plan_1 | plan_2 | plan_3 | later
     calls = []
 

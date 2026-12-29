@@ -9,12 +9,13 @@
                              "already" has the number of an open goal with its title, where "differs"
                              says that it reads otherwise, or if "repeats" has the place, from 1, of
                              an earlier line that reads the same
-    POST /goals/{id}/log     body {"value", "day"}; Changed, with "entry": null if the habit had that day
+    POST /goals/{id}/log     body {"value", "day"}; Changed, with "entry": null if the habit had that day,
+                             and "also": [Goal], the cardio habits whose day a run marked too
     POST /goals/{id}/step    body {"title"} adds a step, {"done": its id, "day"?} finishes it; Changed, with
                              "step": null if it was finished before
     POST /goals/{id}/edit    body {"text"}; Changed
     POST /goals/{id}/move    body {"state": "active" | "done" | "dropped", "day"?}; Changed
-    POST /goals/undo         GoalStore.undo's answer, with a Goal
+    POST /goals/undo         GoalStore.undo's answer, with a Goal, and Goals in "also"
 
     Goal     a goal of goalstore with "progress" as goals.progress has it, "steps", and "start",
              the first value of a measure or null
@@ -130,6 +131,12 @@ def add_goal_routes(app: FastAPI, store: GoalStore) -> None:
         goal = shown(store, store.goal(goal_id), today)
         return {**found, "goal": goal, "met": before != "met" and goal["progress"]["state"] == "met"}
 
+    def standing(numbers: list[int], now: float) -> list[dict]:
+        found = []
+        for number in numbers:
+            found.append(shown(store, store.goal(number), date.fromtimestamp(now)))
+        return found
+
     @app.get("/goals")
     def list_goals(all: bool = False):
         def work() -> dict:
@@ -207,13 +214,18 @@ def add_goal_routes(app: FastAPI, store: GoalStore) -> None:
             undone = store.undo(now)
             if undone is None:
                 raise ValueError("There is nothing left from the last day to take back.")
-            return {**undone, "goal": shown(store, undone["goal"], date.fromtimestamp(now))}
+            goal = shown(store, undone["goal"], date.fromtimestamp(now))
+            return {**undone, "goal": goal, "also": standing(undone["also"], now)}
 
         return answer(work, True)
 
     @app.post("/goals/{goal_id}/log")
     def log_entry(goal_id: int, body: LogRequest):
-        return answer(lambda: changed(goal_id, lambda now: {"entry": store.log(goal_id, body.day, body.value, now)}), True)
+        def work(now: float) -> dict:
+            entry, marked = store.log_run(goal_id, body.day, body.value, now)
+            return {"entry": entry, "also": standing(marked, now)}
+
+        return answer(lambda: changed(goal_id, work), True)
 
     @app.post("/goals/{goal_id}/step")
     def step(goal_id: int, body: StepRequest):

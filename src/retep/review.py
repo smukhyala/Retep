@@ -13,7 +13,7 @@ from pathlib import Path
 from rich.console import Console, Group
 from rich.text import Text
 
-from retep import client, github, gitio, jobcommands, jobrender
+from retep import client, github, gitio, jobcommands, jobrender, last
 from retep.agents.base import base_environment
 from retep.models import PULL_REFS, pull_number
 from retep.redact import is_secret_name, redact
@@ -239,6 +239,7 @@ def run_review(args: list[str], as_json: bool) -> int:
     if as_json:
         jobcommands._print_json({"job": job, "diff": diff, "warnings": warnings(job, diff)})
         return 0
+    last.note_job(job["id"])
     Console().print(render_review(job, diff, time.time()), crop=False)
     if "--diff" in options:
         print_diff(diff)

@@ -80,6 +80,7 @@ TOPICS: dict[str, Topic] = {
             ("/goals add", "Asks for them, one per line. A whole list can be pasted, here or after /goals add."),
             ("/goals", "How all of them stand this week, with their numbers."),
             ("/goals done swim", "Done today. Also: /goals done swim yesterday, monday, 4th, 4 Jan, 1/4 (month first) or 2 days ago."),
+            ("/goals log run 5", "A run also counts as a day of a cardio habit, if you have one."),
             ("/goals log books 1", "One more. With -1, one less. For a value, the new one: /goals log 4 74 kg."),
             ("/goals done piano scales", "Finish a step. Add one: /goals step piano a duet"),
             ("/goals swim", "One goal and its history. A number from the list will do too."),
@@ -183,6 +184,7 @@ TOPICS: dict[str, Topic] = {
                 " an agent, Enter shows its details, q leaves. The job goes on.",
             ),
             ("/watch e8a40d", "One job. Once it has ended, this is its recap, with the next command."),
+            ("/last", "Go back to what you did last, also after closing the terminal: a job, or a question with its answer. Before that: /last 2."),
             ("/jobs", "All jobs, newest first."),
             ("/jobs PuzzleEngine", "Only those of one project."),
             ("/jobs copies", "What finished jobs left on your disk, with sizes. Sets aside what is not needed, and asks first. It deletes nothing."),
@@ -297,7 +299,7 @@ MORE = {
 
 # Every command, by what it is for, as /help lists them.
 GROUPS: dict[str, list[str]] = {
-    "YOUR DAY": ["today", "week", "do", "ask", "work", "todo", "triage", "goals", "harvest", "calendar", "mail", "assignments", "school", "notes"],
+    "YOUR DAY": ["today", "week", "do", "last", "ask", "work", "todo", "triage", "goals", "harvest", "calendar", "mail", "assignments", "school", "notes"],
     "YOUR PROJECTS": ["status", "projects", "github", "folders"],
     "AGENTS AND JOBS": [
         "run", "jobs", "watch", "review", "logs", "resume", "approve", "stop", "remember", "forget",

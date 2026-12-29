@@ -19,7 +19,7 @@ from prompt_toolkit.output import DummyOutput
 from rich.cells import cell_len
 from rich.console import Console
 
-from retep import client, commands, daemon, goalcommands, goalreading, goalroutes, goalwords, jobcommands, paths, repl
+from retep import client, commands, daemon, goalcommands, goalreading, goalroutes, goalwords, goals, jobcommands, paths, repl
 from retep.completion import SUBCOMMANDS
 from retep.config import Config
 from retep.goalstore import GoalStore
@@ -922,3 +922,43 @@ def test_a_locked_database_says_that_nothing_was_logged(shell, goal_store, capsy
         other.rollback()
         other.close()
     assert goal_store.entries(1) == [] and len(goal_store.goals()) == 1
+
+
+def test_a_run_counts_as_cardio_and_undo_takes_back_both(shell, goal_store, capsys):
+    run = add(goal_store, "Run 200 miles by 7/20/2027")
+    cardio = add(goal_store, "Cardio 3x a week")
+    swim = add(goal_store, "Swim 3x a week")
+    assert shell("log run 4") == 0
+    assert "That counts as cardio too. Cardio: 1 of 3" in " ".join(capsys.readouterr().out.split())
+    assert len(goal_store.entries(cardio)) == 1 and goal_store.entries(swim) == []
+    # A day counts once, and a second run alone is taken back alone.
+    assert shell("log run 2") == 0
+    assert "cardio" not in capsys.readouterr().out
+    shell("undo")
+    assert len(goal_store.entries(run)) == 1 and len(goal_store.entries(cardio)) == 1
+    capsys.readouterr()
+    shell("undo")
+    assert "Its day of cardio went with it." in " ".join(capsys.readouterr().out.split())
+    assert goal_store.entries(run) == [] and goal_store.entries(cardio) == []
+
+
+def test_a_run_of_another_day_marks_that_day_and_a_correction_marks_none(shell, goal_store):
+    run = add(goal_store, "Run 200 miles by 7/20/2027", date(2026, 12, 1))
+    cardio = add(goal_store, "Cardio 3x a week", date(2026, 12, 1))
+    assert shell("log run 5 yesterday") == 0
+    [entry] = goal_store.entries(cardio)
+    assert entry["day"] == goal_store.entries(run)[0]["day"] == TODAY - timedelta(days=1)
+    assert shell("log run -1") == 0
+    assert len(goal_store.entries(cardio)) == 1
+
+
+@pytest.mark.parametrize(
+    "words, counts",
+    [
+        ("Run 3x a week", True), ("Go for a run daily", True), ("Do 40 runs by 7/20/2027", True), ("Running 300 km by 7/20/2027", True),
+        ("Run the shop 5x a week", False), ("Raise 100 dollars for the run", False), ("Swim 40 miles by 7/20/2027", False),
+    ],
+)
+def test_what_is_a_run(words, counts):
+    [goal] = goalreading.parse(words, TODAY)
+    assert goals.is_run(goal) == counts

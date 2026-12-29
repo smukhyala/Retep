@@ -9,6 +9,7 @@ were changed "earlier_targets": [{"until": the day of the change, "target"}], th
 """
 
 import math
+import re
 from datetime import date, timedelta
 
 from retep import todo
@@ -32,7 +33,24 @@ ONE_OF = {
     "tomatoes": "tomato", "loaves": "loaf", "yes": "yes",
 }
 PERIODS = {"day": 1, "week": 7, "month": 30.44}  # days
+DISTANCES = ("km", "kilometer", "kilometers", "kilometre", "kilometres", "mi", "mile", "miles", "m", "meters", "metres")
+RUNS = r"(?:runs?|running|jogs?|jogging)"
 HUGE = 1_000_000_000  # from here on, a number is a slip, unless the target is that large
+
+
+def is_run(goal: dict) -> bool:
+    """Say whether what is logged for a goal is a run: a distance or a number of runs, or a habit of running."""
+    if goal["kind"] == "count":
+        unit = goal["unit"].casefold()
+        names_it = re.search(rf"\b{RUNS}\b", goal["title"], re.I) is not None
+        return re.fullmatch(RUNS, unit) is not None or (names_it and unit in DISTANCES)
+    # Not "Run the shop" or "Run errands".
+    return goal["kind"] == "habit" and re.fullmatch(rf"(?:go )?(?:for a |on a )?{RUNS}", goal["title"].strip(), re.I) is not None
+
+
+def is_cardio(goal: dict) -> bool:
+    """Say whether a goal is a habit that a run is a day of."""
+    return goal["kind"] == "habit" and re.search(r"\bcardio\b", goal["title"], re.I) is not None
 
 
 def said_day(day: date) -> str:

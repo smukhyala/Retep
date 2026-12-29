@@ -24,7 +24,7 @@ from rich.console import Console
 from rich.padding import Padding
 from rich.text import Text
 
-from retep import client, jobrender, launcher, render, setupcheck
+from retep import client, jobrender, last, launcher, render, setupcheck
 from retep.agents.output import PIECE_START
 from retep.models import start_name
 
@@ -296,6 +296,7 @@ def run_run(args: list[str], as_json: bool, started: Callable[[str], None] | Non
         else:
             _print_json(answer)
     else:
+        last.note_job(job["id"])
         _print_started(job)
     if started is not None:
         started(job["id"])
@@ -435,6 +436,7 @@ def run_jobs(args: list[str], as_json: bool) -> int:
     if as_json:
         _print_json(answer)
     elif "job" in answer:
+        last.note_job(answer["job"]["id"])
         # Without cropping, the terminal wraps long commands, and they can be copied whole.
         Console().print(jobrender.render_job(answer["job"], time.time()), crop=False)
     elif args and not answer["jobs"]:
@@ -560,6 +562,8 @@ def run_resume(args: list[str], as_json: bool) -> int:
     if "--after-reset" in options:
         body["after_reset"] = True
     answer = client.Client().post(_job_path(words[0]) + "/resume", body)
+    if not as_json:
+        last.note_job(answer["job"]["id"])
     if as_json:
         _print_json(answer)
     elif answer["job"].get("waits_until"):

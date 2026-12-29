@@ -794,6 +794,8 @@ def _log(daemon, active: list[dict], verb: str, words: list[str], as_json: bool,
         _say(f"{_short_day(day or today)} is logged already. {_stands(answer['goal'], False)}")
     else:
         _say(_stands(answer["goal"], answer["met"], day))
+        for also in answer["also"]:
+            _say(f"That counts as cardio too. {_stands(also, False, day)}")
     return 0
 
 
@@ -1109,6 +1111,8 @@ def _undo(daemon, as_json: bool) -> int:
         what = f"it is no longer {answer['what']}"
     _say(f"Taken back: {what}.")
     _say(_stands(goal, False))
+    for also in answer["also"]:
+        _say(f"Its day of cardio went with it. {_stands(also, False)}")
     return 0
 
 

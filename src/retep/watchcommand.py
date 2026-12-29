@@ -24,7 +24,7 @@ from prompt_toolkit.output import ColorDepth
 from rich.console import Console
 from rich.text import Text
 
-from retep import client, commands, diagram, jobcommands, jobrender, render, usage, watchview
+from retep import client, commands, diagram, jobcommands, jobrender, last, render, usage, watchview
 
 POLL_SECONDS = 1.0
 PLAN_SECONDS = 3.0  # how long the last view stays for the plans, once the job has ended
@@ -59,6 +59,7 @@ def run_watch(args: list[str], as_json: bool) -> int:
     if as_json:
         commands._print_json(snapshot)
         return 0
+    last.note_job(snapshot["id"])
     if snapshot["state"] not in ACTIVE or not _has_screen():
         _print(snapshot, [], None, False)
         return 0

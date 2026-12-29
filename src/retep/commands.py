@@ -216,6 +216,12 @@ def _run_watch(args: list[str], as_json: bool) -> int:
     return watchcommand.run_watch(args, as_json)
 
 
+def _run_last(args: list[str], as_json: bool) -> int:
+    from retep import last
+
+    return last.run_last(args, as_json)
+
+
 def _run_ask(args: list[str], as_json: bool) -> int:
     from retep import askcommand  # It imports this module.
 
@@ -725,6 +731,7 @@ COMMANDS: dict[str, Command] = {
         "Ask a question about your projects and jobs. --personal adds mail, calendar and courses.",
         _run_ask,
     ),
+    "last": Command("last", "Go back to what you did last: a job, or a question with its answer. Before that: last 2.", _run_last),
     "do": Command("do", "Act on one of the things that today put first: do <number>.", _run_do),
     "work": Command(
         "work",

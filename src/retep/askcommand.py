@@ -5,7 +5,7 @@ import sys
 from rich.console import Console, Group
 from rich.text import Text
 
-from retep import client, commands
+from retep import client, commands, last
 from retep.render import clean
 
 TIMEOUT = 150
@@ -45,6 +45,8 @@ def run_ask(args: list[str], as_json: bool) -> int:
     if answer["error"] is not None:
         commands._complain(f"No answer: {answer['error']}")
         return 1
+    if not personal:
+        last.note_answer(question, answer)
     Console().print(render_answer(answer, personal))
     return 0
 

@@ -12,6 +12,7 @@ from retep import goals, schema, todo
 STATES = ("active", "done", "dropped")
 BACK_DAYS = 31  # how far back an entry can be made
 UNDO_SECONDS = 86_400
+WITH = "with"  # in goal_changes.state, of an entry that came with the one before it
 
 
 class Unreadable(Exception):
@@ -200,6 +201,24 @@ class GoalStore:
             row = self._connection.execute("SELECT * FROM goal_entries WHERE id = ?", (made.lastrowid,)).fetchone()
             return _entry(row)
 
+    def log_run(self, goal_id: int, day: date, value: float, now: float) -> tuple[dict | None, list[int]]:
+        """Do what log does. If it is a run, also mark the day of each cardio habit that lacks it.
+
+        Returns the entry, and the numbers of those habits. undo takes back all of it at once.
+        """
+        with self._writing():
+            entry = self.log(goal_id, day, value, now)
+            marked = []
+            # A number below 0 corrects an earlier one.
+            if entry is None or value <= 0 or not goals.is_run(self._one(goal_id)):
+                return entry, marked
+            for goal in self.goals():
+                if goal["id"] != goal_id and goals.is_cardio(goal) and self.log(goal["id"], day, 1, now) is not None:
+                    # The mark that this came with the change before it.
+                    self._connection.execute("UPDATE goal_changes SET state = ? WHERE id = last_insert_rowid()", (WITH,))
+                    marked.append(goal["id"])
+            return entry, marked
+
     def undo(self, now: float) -> dict | None:
         """Take back what was done last in the last day, to any goal.
 
@@ -207,14 +226,21 @@ class GoalStore:
         last change was another one, nothing is changed: never is an older one taken back instead.
         Returns {"goal", "what", "undone"}. what is "entry", with "day" and "value", "step", with
         "step", or "done", "dropped" or "active", which is the state it had until now. Not undone
-        are "added", "edited" and "step added". None if there is nothing to take back.
+        are "added", "edited" and "step added". None if there is nothing to take back. "also" has the
+        numbers of the cardio habits whose day came with a run, and went with it.
         """
         with self._writing():
-            change = self._connection.execute("SELECT * FROM goal_changes ORDER BY id DESC LIMIT 1").fetchone()
+            change = self._last_change()
             if change is None or change["at"] < now - UNDO_SECONDS:
                 return None
+            also = []
+            while change["what"] == "entry" and change["state"] == WITH:
+                self._connection.execute("DELETE FROM goal_entries WHERE id = ?", (change["item_id"],))
+                self._connection.execute("DELETE FROM goal_changes WHERE id = ?", (change["id"],))
+                also.append(change["goal_id"])
+                change = self._last_change()
             goal_id = change["goal_id"]
-            found = {"what": change["what"], "undone": True}
+            found = {"what": change["what"], "undone": True, "also": also}
             if change["what"] == "moved":
                 found["what"] = self._one(goal_id)["state"]
                 self._connection.execute(
@@ -232,6 +258,9 @@ class GoalStore:
                 return {**found, "undone": False, "goal": self._one(goal_id)}
             self._connection.execute("DELETE FROM goal_changes WHERE id = ?", (change["id"],))
             return {**found, "goal": self._one(goal_id)}
+
+    def _last_change(self):
+        return self._connection.execute("SELECT * FROM goal_changes ORDER BY id DESC LIMIT 1").fetchone()
 
     def steps(self, goal_id: int) -> list[dict]:
         """Return a goal's steps in the order they were added."""
