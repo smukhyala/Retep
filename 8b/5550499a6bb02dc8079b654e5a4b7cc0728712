@@ -1,0 +1,57 @@
+src/retep/attemptfiles.py
+  s_cf231f9faca03d::t_333fa904a54e18 15,265-274,324-342
+src/retep/jobstore.py
+  s_cf231f9faca03d::t_f57e66b56cc241 374-420
+src/retep/models.py
+  s_cf231f9faca03d::t_73ea0716e76c1c 229-231
+src/retep/processes.py
+  s_cf231f9faca03d::t_fd528af29870ec 265-275
+src/retep/runner.py
+  s_cf231f9faca03d::t_c897e63a687850 59,61,111,140,354,696-697,705,729-732,734-735,742-744,754-757,905-907,909-928,966,970,1304-1306,1318-1325
+src/retep/schema.py
+  s_cf231f9faca03d::t_89917507a19ff0 284-285,294
+src/retep/team/briefs.py
+  s_cf231f9faca03d::t_1e1dd66f899f38 97,104-112,115-116,120
+src/retep/team/decide.py
+  s_cf231f9faca03d::t_8f3c7ff923a76b 10,293-297,305-317
+src/retep/team/engine.py
+  s_cf231f9faca03d::t_808768e98113a8 15-18,31-33,53,124,126-127,145-146,250-254,266,332,401,405-410,418-419
+src/retep/team/plans.py
+  s_cf231f9faca03d::t_5febbd017b03a7 107-127
+src/retep/team/recap.py
+  s_cf231f9faca03d::t_85d683a743c959 43-49,53-54,73-74,109,111-112,232-239,245
+src/retep/team/resume.py
+  s_cf231f9faca03d::t_1b3f25ffb43a6b 3-14,17,20-21,25,32-34,40-41,45,47-48,64,70,77,81,85-91,96-108,110-111,113-122,125-135,142-144,154-155,157,159
+src/retep/waiting.py
+  s_cf231f9faca03d::t_b63b0b32d2749b 66-67,69,71-73,75-86,170-186
+tests/crash_at.py
+  s_cf231f9faca03d::t_d59eae89cdaca9 8-9,95-102
+tests/test_jobstore.py
+  s_cf231f9faca03d::t_806fc9734421c1 971-1001
+tests/test_team_crashes.py
+  s_cf231f9faca03d::t_c6ac01e475d9bb 15,219,270-273,312-313,347,382,413-506
+tests/test_team_limits.py
+  s_cf231f9faca03d::t_05d56a8afa7711 97-110,407,411-412,443-444,470-482,486-541
+tests/test_team_resume.py
+  s_cf231f9faca03d::t_00f3f90d2bfb7e 7,164-180,184-193,220-223,269,273-274
+tests/test_team_setup.py
+  s_cf231f9faca03d::t_f26ced4cc5e159 33-39,261,279,300,316,360,418,433,482,517
+tests/test_upgrade.py
+  s_cf231f9faca03d::t_77c13ab52cd763 105
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "8b5550499a6bb02dc8079b654e5a4b7cc0728712",
+  "prompts": {},
+  "sessions": {
+    "s_cf231f9faca03d": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "c142e07a-27ee-46de-bbef-672b9981d095",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "smukhyala <smukhyala@gmail.com>"
+    }
+  }
+}
