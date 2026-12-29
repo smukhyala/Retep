@@ -1,0 +1,29 @@
+src/retep/goals.py
+  s_cf231f9faca03d::t_52e26d4b19852e 1-641
+src/retep/goalstore.py
+  s_cf231f9faca03d::t_93b7102161a901 1-240
+src/retep/schema.py
+  s_cf231f9faca03d::t_41ababa7d12273 218-254
+tests/test_goals.py
+  s_cf231f9faca03d::t_25273a46e83c3f 1-371
+tests/test_goalstore.py
+  s_cf231f9faca03d::t_5a90045b8eb42f 1-192
+tests/test_upgrade.py
+  s_cf231f9faca03d::t_443b7384072c2c 14,102,119-121,212,286,364,394
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "814628631d405629b0b10f3abe831d3ea08a6ed8",
+  "prompts": {},
+  "sessions": {
+    "s_cf231f9faca03d": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "c142e07a-27ee-46de-bbef-672b9981d095",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "smukhyala <smukhyala@gmail.com>"
+    }
+  }
+}
