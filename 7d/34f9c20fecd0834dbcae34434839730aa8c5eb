@@ -1,0 +1,29 @@
+src/retep/isolation.py
+  s_cf231f9faca03d::t_18677820c70474 52-54,95,122-126,180-182,199,208-213,374-375,690
+src/retep/pythonchoice.py
+  s_cf231f9faca03d::t_f8c078174651e7 17-18,102-104
+src/retep/supervisor.py
+  s_cf231f9faca03d::t_7deef80cf3cba7 140,142-146
+tests/test_isolation.py
+  s_cf231f9faca03d::t_23ca5dba0e1c51 1155-1210
+tests/test_pythonchoice.py
+  s_cf231f9faca03d::t_693e03beac4532 73,130-136
+tests/test_supervisor.py
+  s_cf231f9faca03d::t_7cc0b308e0d885 196-222
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "7d34f9c20fecd0834dbcae34434839730aa8c5eb",
+  "prompts": {},
+  "sessions": {
+    "s_cf231f9faca03d": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "c142e07a-27ee-46de-bbef-672b9981d095",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "smukhyala <smukhyala@gmail.com>"
+    }
+  }
+}
