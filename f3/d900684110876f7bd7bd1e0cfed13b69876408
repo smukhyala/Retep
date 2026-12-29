@@ -1,0 +1,39 @@
+src/retep/commands.py
+  s_cf231f9faca03d::t_d5c64990882b3e 333-338,358
+src/retep/daemon.py
+  s_cf231f9faca03d::t_1af656ee6065cb 9-11,197-202,308
+src/retep/jobroutes.py
+  s_cf231f9faca03d::t_f2e8304f635e3c 193-199,204,221,235,257,423-431
+src/retep/projectpage.py
+  s_cf231f9faca03d::t_061d338fe970d8 12,257-264,269-273
+src/retep/refresh.py
+  s_cf231f9faca03d::t_23c9de0fde7427 5,28-29,34,60-69
+src/retep/refresher.py
+  s_cf231f9faca03d::t_c6f0e3767a99c9 5-6,13-15,64-82,85,95-100
+tests/test_cli.py
+  s_cf231f9faca03d::t_22ed0ccdfe27f4 251-263
+tests/test_daemon.py
+  s_cf231f9faca03d::t_faf247f77787f9 7,15,354,384-451
+tests/test_jobroutes.py
+  s_cf231f9faca03d::t_36e37a3ac180a8 3,10,201-230
+tests/test_projectpage.py
+  s_cf231f9faca03d::t_2f2c684d99832b 12,192-206
+tests/test_refresh.py
+  s_cf231f9faca03d::t_93641fac64aaf3 83-90
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "f3d900684110876f7bd7bd1e0cfed13b69876408",
+  "prompts": {},
+  "sessions": {
+    "s_cf231f9faca03d": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "c142e07a-27ee-46de-bbef-672b9981d095",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "smukhyala <smukhyala@gmail.com>"
+    }
+  }
+}
