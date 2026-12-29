@@ -1,0 +1,21 @@
+src/retep/team/testcommands.py
+  s_cf231f9faca03d::t_c190f6a35c6606 20,58-62,73,84-85,91,94,96,99-102,157,159,165,167-171,217-218,251,254-255,257-273,347-349,351-358
+tests/test_team_evidence.py
+  s_cf231f9faca03d::t_66455e87325abf 228-252,391-408,552-561
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "033fe6bcf1837fa73084956ac4e54be9e9a5d83c",
+  "prompts": {},
+  "sessions": {
+    "s_cf231f9faca03d": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "c142e07a-27ee-46de-bbef-672b9981d095",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "smukhyala <smukhyala@gmail.com>"
+    }
+  }
+}
