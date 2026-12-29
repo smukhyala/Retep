@@ -1,5 +1,8 @@
+import hashlib
 import io
 import json
+import re
+from pathlib import Path
 
 import pytest
 from rich.console import Console
@@ -77,3 +80,17 @@ def test_help_for_one_command_explains_only_that():
         for line in shell("help", name).output.splitlines():
             if line.startswith("  /"):
                 assert line.split()[0] == "/" + name
+
+
+# The first owner's company and university, and the name of its Canvas. This repository is public,
+# so they are not spelled out here either.
+OWNERS = {"8e424db8e5664ade", "b07ec327d75c9759", "29688e5d553a1aba"}
+
+
+def test_nothing_in_the_code_names_the_first_owners_places():
+    found = []
+    for file in sorted(Path(cli.__file__).parent.rglob("*.py")):
+        for word in sorted(set(re.findall("[a-z]+", file.read_text(encoding="utf-8").lower()))):
+            if hashlib.sha256(word.encode()).hexdigest()[:16] in OWNERS:
+                found.append((file.name, word))
+    assert found == []

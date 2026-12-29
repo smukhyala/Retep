@@ -17,6 +17,7 @@ from retep.collectors import sessions
 from retep.config import Config
 from retep.models import Checkout, Fact, FoundProject
 from retep.reasoner import base as reasoners
+from retep.todostore import TodoStore
 
 
 @pytest.fixture(autouse=True)
@@ -668,3 +669,50 @@ def test_a_second_daemon_makes_no_runner(short_home, fake_runner):
         with pytest.raises(SystemExit, match="already running"):
             daemon.serve()
     assert fake_runner.made == []
+
+
+def test_a_home_from_before_gets_its_lists_once(short_home, monkeypatch):
+    """The lists that its to-dos are in, also deleted ones, become the person's own."""
+    settings.save(Config(roots=[], exclude=[]))
+    todos = TodoStore(paths.db_path())
+    todos.move(todos.add("Water the plants", "Garden", 1.0)["id"], "deleted", 2.0)
+    todos.add("Fix the fence", "Garden", 3.0)
+    todos.add("Read the paper", "Research", 4.0)
+    before = [todos.items("deleted"), todos.items()]
+    saved = []
+    save = settings.save
+    monkeypatch.setattr(settings, "save", lambda config: (saved.append(config.lists), save(config)))
+
+    def lists_after_a_start():
+        with monkeypatch.context() as patch:
+            server, thread = start_serving(patch)
+            try:
+                return ask("/todos")["lists"][1:-3]
+            finally:
+                server.should_exit = True
+                thread.join(10)
+
+    try:
+        assert lists_after_a_start() == ["Research", "Garden", "Projects"]
+        assert settings.load().lists == ["Research", "Garden", "Projects"] and len(saved) == 1
+        assert [todos.items("deleted"), todos.items()] == before
+        save(Config(roots=[], exclude=[], lists=[]))
+        assert lists_after_a_start() == [] and settings.load().lists == [] and len(saved) == 1
+    finally:
+        todos.close()
+
+
+def test_lists_that_cannot_be_saved_count_until_the_next_start(short_home, monkeypatch):
+    settings.save(Config(roots=[], exclude=[]))
+
+    def full(config):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(settings, "save", full)
+    server, thread = start_serving(monkeypatch)
+    try:
+        assert ask("/todos")["lists"][1:-3] == ["Research", "Projects"]
+    finally:
+        server.should_exit = True
+        thread.join(10)
+    assert settings.load().lists is None

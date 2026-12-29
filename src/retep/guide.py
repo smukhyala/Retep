@@ -53,7 +53,7 @@ TOPICS: dict[str, Topic] = {
             ("/todo 4", "One item: where it came from, its day and its project."),
             ("/todo complete hw5", "Done. A part of the name will do, or numbers: /todo complete 3 5."),
             ("/todo assign date login page Jan 3", "Also: today, friday, in 2 weeks, 2027-01-03, or none."),
-            ("/todo move login page Projects", "Another category."),
+            ("/todo move login page Projects", "Another category. Your own ones are named in config.toml, as lists."),
             ("/todo delete 4", "Off the list. What came from mail does not come back."),
             ("/todo run 3", "Suggest an agent job for an item. Asks first, also for a project if it has none."),
             ("/todo week", "A look back: what you finished, what slipped, your projects, and what agents did."),
@@ -226,7 +226,7 @@ TOPICS: dict[str, Topic] = {
         [
             (
                 "/connect canvas",
-                "Asks for your token, invisibly. Make one in Canvas: Account, Settings, New Access Token.",
+                "Asks for your school's Canvas address, then for your token, invisibly. Make one in Canvas: Account, Settings, New Access Token.",
             ),
             ("/assignments", "What you have not handed in."),
             ("/connect canvas off", "Disconnect, and remove the token from this Mac."),
@@ -249,7 +249,7 @@ TOPICS: dict[str, Topic] = {
             "Tokens and sign-ins stay in your Mac's Keychain. What is read goes to no model, except with /ask --personal, /harvest and /todo auto.",
             "Canvas cannot see work handed in elsewhere, such as on Gradescope. Retep marks it.",
             "To drop such an item from the list, tick it off in the to-do list on your Canvas dashboard.",
-            "Berkeley may not allow connecting a school account. Google then says so, and nothing changes.",
+            "A school may not allow connecting its accounts. Google then says so, and nothing changes.",
             "Connected Google before Retep could open mail? Sign in again: /connect google <address>",
             "Instinct has no way in for other programs. Mail and events it makes in Google show here.",
             "Gradescope and Pensieve have no way in for students, and their terms forbid bots.",

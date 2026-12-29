@@ -50,7 +50,7 @@ Every command works in the shell, as `retep status`, and in the interface, as `/
 | `guide`, `guide <topic>`, `guide all` | Show how to begin, or explain one part or everything with examples |
 | `help`, `help <command>` | List all commands, or explain one with its examples |
 | `init` | Approve the folders to look in. It suggests only usual ones that are there |
-| `connect canvas`, `connect canvas off` | Connect Canvas for reading, after asking for a token, or disconnect it. `connect canvas <site>` is for a Canvas other than bCourses |
+| `connect canvas`, `connect canvas off` | Connect Canvas for reading, after asking for your school's Canvas address and a token, or disconnect it. `connect canvas <site>` gives the address at once |
 | `assignments` | List what is not handed in on Canvas. Canvas is slow, so an answer under two minutes old is shown again. `--refresh` asks in any case |
 | `connect google` | Connect Gmail and Google Calendar for reading, with a Google client of your own. It explains the steps. `connect google add` adds another account, such as a school one, which needs a client of its own. `connect google <address>` signs in again. With `--mail-only`, Retep asks for no access to that account's calendar |
 | `connect google off [<address>]` | Take the access back and remove the sign-in |
@@ -124,6 +124,8 @@ Every command works in the shell, as `retep status`, and in the interface, as `/
 Commands exit with 0 on success, 1 when something failed, 2 for wrong arguments and 3 when the daemon does not start or answer. `status --explain` needs the Codex CLI, signed in; everything else works without it.
 
 Everything Retep stores is in `~/.retep`; set `RETEP_HOME` to move it. Settings are in `config.toml` there. Restart the daemon after editing them by hand. What the commands change applies at once.
+
+The to-do lists School, Personal, Waiting on and For Skydive are always there, because rules depend on them. The others are yours to name: `lists = ["Work", "Projects"]` in `config.toml`, with at most 40 characters for each. What is in a list that you take out stays on your to-do list, under its old name, until you move it.
 
 ## Jobs
 

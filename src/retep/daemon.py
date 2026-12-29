@@ -48,7 +48,7 @@ from pydantic import BaseModel, Field
 
 from retep import collectors  # noqa: F401  (registers the built-in collectors)
 from retep import config as settings
-from retep import folders, launcher, liveconfig, paths, processes, setupcheck, status
+from retep import folders, launcher, liveconfig, paths, processes, setupcheck, status, todo
 from retep.awake import KeepAwake, is_on_power, start_caffeinate
 from retep.canvasroutes import add_canvas_routes
 from retep.channel.folder import FolderChannel
@@ -406,6 +406,7 @@ def _serve_with_phone(
     awake = KeepAwake(jobs, config, is_on_power, start_caffeinate)
     todos = TodoStore(paths.db_path())
     goals = GoalStore(paths.db_path())
+    _settle_lists(config, todos)
     harvester = Harvester(todos, store, config, runner, jobs, REASONER)
     notifier.evening = Evening(
         lambda now: _due(store, config, harvester, now), lambda now: _open_habits(goals, now)
@@ -432,6 +433,19 @@ def _serve_with_phone(
                 goals.close()
             finally:
                 inbox.close()
+
+
+def _settle_lists(config: Config, todos: TodoStore) -> None:
+    """Give a home from before its own to-do lists, and save them."""
+    if config.lists is not None:
+        return
+    used = todos.used_lists()
+    try:
+        liveconfig.change(config, lambda latest: todo.settle_lists(latest, used))
+    except (ValueError, TypeError, OSError):
+        log.exception("the to-do lists could not be saved")
+        # They count for now, and the next start tries again.
+        todo.settle_lists(config, used)
 
 
 class _Listener(socket.socket):

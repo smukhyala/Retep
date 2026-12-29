@@ -43,6 +43,15 @@ class TodoStore:
                 found.append(dict(row))
             return found
 
+    def used_lists(self) -> list[str]:
+        """Return each list that a to-do is in, by first use, also of finished and deleted ones."""
+        with self._lock:
+            rows = self._connection.execute("SELECT category FROM todos GROUP BY category ORDER BY MIN(id)")
+            names = []
+            for row in rows.fetchall():
+                names.append(row["category"])
+            return names
+
     def gone_titles(self, since: float) -> list[str]:
         """Return the titles of what was finished or deleted since a time."""
         with self._lock:

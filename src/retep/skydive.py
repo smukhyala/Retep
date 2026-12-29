@@ -69,7 +69,7 @@ def _next(as_json: bool) -> int:
 
     launcher.ensure_running()
     for item in client.Client().get("/todos")["items"]:
-        if item["category"] == todo.CATEGORIES[-1]:
+        if item["category"] == todo.SKYDIVE:
             code = run_skydive(["--", item["title"]], as_json)
             if code == 0 and not as_json:
                 print(f"When it is done: retep todo complete {item['id']}")

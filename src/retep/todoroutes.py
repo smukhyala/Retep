@@ -18,8 +18,9 @@
                              After a switch is confirmed off, nothing more of its kind is sent
     POST /todos/settings     body {"name", "on"} or {"block" or "unblock": str}; the same
 
-    Todos  {"items": [Todo], "left": [Todo], "off_list": [str], "error": str | null}, and Todo
-           is a row of todostore. left is what was finished in the last day because Canvas no
+    Todos  {"items": [Todo], "left": [Todo], "off_list": [str], "error": str | null,
+           "lists": [str]}, and Todo is a row of todostore. lists has every list, built-in ones too,
+           in the order to show them. An item can be in one that the person removed since. left is what was finished in the last day because Canvas no
            longer lists it. off_list has the addresses of Canvas work that is done or deleted here
     Added  {"added": [Todo]}
 """
@@ -103,7 +104,7 @@ def add_todo_routes(app: FastAPI, harvester: Harvester, config: Config) -> None:
             if item["moved_by"] == "canvas" and item["finished_at"] > now - LEFT_SECONDS:
                 left.append(item)
         return {"items": items, "left": left, "off_list": todos.off_list(), "error": harvester.error,
-                "to_sort": len(harvester.to_sort(now))}
+                "to_sort": len(harvester.to_sort(now)), "lists": todo.categories(config.lists or [])}
 
     @app.get("/todos/triage")
     def to_sort() -> dict:
@@ -171,7 +172,7 @@ def add_todo_routes(app: FastAPI, harvester: Harvester, config: Config) -> None:
             title = todo.tidy_title(body.text, len(body.text))
             if not title or len(title) > todo.MAX_TASK:
                 raise ValueError(f"A task for later needs 1 to {todo.MAX_TASK:,} characters.")
-            item = todos.add(title, todo.CATEGORIES[-1], time.time())
+            item = todos.add(title, todo.SKYDIVE, time.time())
             if item is None:
                 raise ValueError("That is on the list already.")
             return {"item": item}
@@ -217,8 +218,9 @@ def add_todo_routes(app: FastAPI, harvester: Harvester, config: Config) -> None:
         def work() -> dict:
             values = {}
             if body.category is not None:
-                if body.category not in todo.CATEGORIES:
-                    raise ValueError("Choose one of: " + ", ".join(todo.CATEGORIES))
+                names = todo.categories(config.lists or [])
+                if body.category not in names:
+                    raise ValueError("Choose one of: " + ", ".join(names))
                 values["category"] = body.category
             if body.title is not None:
                 values["title"] = todo.tidy_title(body.title)

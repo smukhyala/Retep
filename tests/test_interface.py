@@ -470,6 +470,8 @@ def test_a_session_in_a_terminal(machine):
         terminal.type("/daemon --json run\r")
         terminal.wait_for("In the interface: /daemon start.")
         terminal.type("/connect canvas\r")
+        terminal.wait_for("such as canvas.example.edu: ")
+        terminal.type("canvas.example.edu\r")
         terminal.wait_for("then Enter: ")
         terminal.type("   \r")
         terminal.wait_for("Nothing was changed.")

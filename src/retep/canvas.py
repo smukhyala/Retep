@@ -27,12 +27,12 @@ class _NotOpen(CanvasError):
 
 
 def site_of(text: str) -> str:
-    """Return the host name in what the person gave, such as bcourses.berkeley.edu."""
+    """Return the host name in what the person gave, such as canvas.example.edu."""
     host = re.sub(r"^https://", "", text.strip().lower()).rstrip("/")
     if re.fullmatch(r"[a-z0-9-]+(\.[a-z0-9-]+)+", host) is None:
         # Not repeated: it may be the token, given in the wrong place.
         raise ValueError(
-            "That is no Canvas address, such as bcourses.berkeley.edu. If it was your token:"
+            "That is no Canvas address, such as canvas.example.edu. If it was your token:"
             " Retep asks for that separately."
         )
     return host

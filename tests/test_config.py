@@ -75,7 +75,7 @@ def test_suggested_folders():
     suggestion = config.suggested()
     assert suggestion.roots == [home / "projects", home / "Claude" / "Projects"]
     assert suggestion.exclude == [home / "projects" / "old"]
-    assert suggestion.extra == []
+    assert suggestion.extra == [] and suggestion.lists == ["Work", "Projects"]
 
 
 def test_job_settings_have_defaults():
@@ -154,3 +154,27 @@ def test_unusable_team_settings_are_named(retep_home, text, named):
     config.file().write_text(text)
     with pytest.raises(config.ConfigError, match=f"config.toml.*{named}"):
         config.load()
+
+
+def test_lists_are_kept_and_left_out_until_they_are_settled(retep_home):
+    unsettled = Config(roots=[], exclude=[])
+    config.save(unsettled)
+    assert "lists" not in config.file().read_text() and config.load().lists is None
+    for lists in ([], ["Garden", "Band practice"]):
+        config.save(Config(roots=[], exclude=[], lists=lists))
+        assert config.load().lists == lists
+
+
+def test_a_list_that_is_there_already_is_left_out(retep_home):
+    config.file().write_text('lists = ["Garden", "school", "WAITING ON", "garden", " Band  practice ", "For skydive", "Personal"]')
+    assert config.load().lists == ["Garden", "Band practice"]
+    config.file().write_text(f'lists = ["{"x" * 40}"]')
+    assert config.load().lists == ["x" * 40]
+
+
+@pytest.mark.parametrize("text", ['""', '"  "', f'"{"x" * 41}"', "5", '["Garden"]'])
+def test_an_unusable_list_is_named(retep_home, text):
+    for line in (f"lists = [{text}]", "lists = 5", 'lists = "Garden"'):
+        config.file().write_text(line)
+        with pytest.raises(config.ConfigError, match="config.toml.*lists"):
+            config.load()
