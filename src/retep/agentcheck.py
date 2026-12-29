@@ -5,6 +5,7 @@ an organisation, so what a program answers is never shown, stored or logged.
 """
 
 import json
+import logging
 import os
 import subprocess
 import tempfile
@@ -17,15 +18,21 @@ from pathlib import Path
 from retep import claude_cli, codex_cli, processes, render
 from retep.agents.base import base_environment
 
+log = logging.getLogger(__name__)
+
 SIGN_IN = {"codex": ["codex", "login"], "claude": ["claude", "auth", "login"]}
 INSTALL = {
     "codex": "https://learn.chatgpt.com/docs/codex/cli",
     "claude": "https://code.claude.com/docs/en/setup",
 }
-# For everything that one agent is asked.
+# With one of these, an agent keeps its sign-in in another folder, where jobs do not look.
+ELSEWHERE = {"codex": "CODEX_HOME", "claude": "CLAUDE_CONFIG_DIR"}
+# For everything that one agent is asked, with the ending of what still runs.
 SECONDS = 15
 # Between asking a program to end and killing it.
 GRACE_SECONDS = 0.5
+# Of SECONDS, what is kept for ending: the grace, processes.KILL_SECONDS and a look at the end.
+ENDING_SECONDS = 4
 # A real answer is far shorter. The rest is read and dropped, so that the program can go on.
 MOST_BYTES = 100_000
 READ_BYTES = 65_536
@@ -64,6 +71,14 @@ def check_all() -> list[Standing]:
             raise
 
 
+def sign_in_command(name: str) -> list[str]:
+    """Return the command that signs the person in where jobs look, and so this check."""
+    command = list(SIGN_IN[name])
+    if os.environ.get(ELSEWHERE[name]):
+        return ["env", "-u", ELSEWHERE[name], *command]
+    return command
+
+
 def is_usable(standing: Standing) -> bool:
     """Say whether an agent can be given work, as far as Retep knows."""
     return standing.state in ("ready", "unknown")
@@ -87,7 +102,7 @@ def _check(name: str, stop: threading.Event) -> Standing:
     if program is None:
         return Standing(name, "missing", f"not installed; see {INSTALL[name]}")
 
-    limit = time.monotonic() + SECONDS
+    limit = time.monotonic() + SECONDS - ENDING_SECONDS
     if name == "codex":
         state = _codex_state(program, limit, stop)
     else:
@@ -106,7 +121,7 @@ def _check(name: str, stop: threading.Event) -> Standing:
     if state == "ready":
         detail = f"signed in; {program}"
     elif state == "signed_out":
-        detail = f"not signed in; run: {' '.join(SIGN_IN[name])}"
+        detail = f"not signed in; run: {' '.join(sign_in_command(name))}"
     else:
         detail = f"could not check whether it is signed in; {program}"
     return Standing(name, state, render.clean(detail))
@@ -154,7 +169,10 @@ def _ask(
             # As a job has it. What a running session of an agent sets is not in there.
             environment = base_environment()
             environment["DISABLE_AUTOUPDATER"] = "1"
-            # So that processes.Family knows what belongs to this check.
+            # So that processes.Family knows what belongs to this check. Unlike a setup check's, the
+            # folder has no processes.SANDBOX_MARK: that is for the sandbox of a job's agent, and
+            # there is none here. macOS lets no program read a mark that is not there, so nobody's
+            # sandboxed program is taken for one of these.
             environment[processes.MARKER] = str(folder)
             process = subprocess.Popen(
                 command,
@@ -191,7 +209,8 @@ def _follow(
                 family.follow(processes.POLL_SECONDS)
     finally:
         try:
-            family.stop(GRACE_SECONDS)
+            if not family.stop(GRACE_SECONDS):
+                log.warning("something that %s started for a check could not be ended", process.args[0])
         finally:
             family.close()
     code = process.wait(1)

@@ -10,7 +10,7 @@ import psutil
 import pytest
 from conftest import make_script
 
-from retep import agentcheck, claude_cli, codex_cli
+from retep import agentcheck, claude_cli, codex_cli, processes
 from retep.agentcheck import Standing, check, check_all, is_usable
 
 SIGNED_IN = '{"loggedIn": true, "email": "a@example.com", "orgName": "Example Bakery"}'
@@ -126,8 +126,18 @@ def test_what_is_missing_is_named_with_its_install_page():
 def test_who_is_signed_out_is_told_the_command(codex, claude):
     codex("echo 'Not logged in' >&2; exit 1")
     claude("""echo '{"loggedIn": false}'""")
-    assert "codex login" in check("codex").detail
-    assert "claude auth login" in check("claude").detail
+    assert check("codex").detail == "not signed in; run: codex login"
+    assert check("claude").detail == "not signed in; run: claude auth login"
+
+
+def test_the_advice_signs_in_where_jobs_look(codex, claude, monkeypatch):
+    codex("echo 'Not logged in' >&2; exit 1")
+    claude("""echo '{"loggedIn": false}'""")
+    monkeypatch.setenv("CODEX_HOME", "/elsewhere")
+    assert check("codex").detail == "not signed in; run: env -u CODEX_HOME codex login"
+    assert check("claude").detail == "not signed in; run: claude auth login"
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", "/elsewhere")
+    assert check("claude").detail == "not signed in; run: env -u CLAUDE_CONFIG_DIR claude auth login"
 
 
 def test_program_that_cannot_be_started(codex, claude):
@@ -149,18 +159,18 @@ def test_usable(state, usable):
     assert is_usable(Standing("codex", state, "")) is usable
 
 
-def test_a_program_that_does_not_end_is_ended(codex, monkeypatch, tmp_path):
-    monkeypatch.setattr(agentcheck, "SECONDS", 1)
+def test_a_program_that_ignores_being_asked_to_end_is_gone_within_the_limit(codex, monkeypatch, tmp_path):
+    monkeypatch.setattr(agentcheck, "SECONDS", 5)
     codex(f"trap '' TERM\necho $$ > {tmp_path}/pid\nwhile true; do sleep 0.1; done")
     began = time.monotonic()
     assert check("codex").state == "unknown"
-    assert time.monotonic() - began < 6
+    assert time.monotonic() - began < 5
     wait_until_gone(tmp_path / "pid")
 
 
 @pytest.mark.parametrize("where", ["version", "status"])
 def test_the_limit_is_for_all_of_claudes_answers(claude, monkeypatch, tmp_path, where):
-    monkeypatch.setattr(agentcheck, "SECONDS", 1)
+    monkeypatch.setattr(agentcheck, "SECONDS", 5)
     hanging = f"echo $$ > {tmp_path}/pid; sleep 60"
     if where == "version":
         claude(f"echo '{SIGNED_IN}'", version=hanging)
@@ -168,14 +178,14 @@ def test_the_limit_is_for_all_of_claudes_answers(claude, monkeypatch, tmp_path, 
         claude(hanging)
     began = time.monotonic()
     assert check("claude").state == "unknown"
-    assert time.monotonic() - began < 6
+    assert time.monotonic() - began < 5
     wait_until_gone(tmp_path / "pid")
 
 
 @pytest.mark.parametrize("ends", [True, False])
 def test_children_that_keep_the_output_open_are_ended(codex, monkeypatch, tmp_path, ends):
     """Also one in a session of its own, which ending the program's group would miss."""
-    monkeypatch.setattr(agentcheck, "SECONDS", 3)
+    monkeypatch.setattr(agentcheck, "SECONDS", 7)
     child = tmp_path / "child.py"
     child.write_text(
         "import os, time\n"
@@ -188,16 +198,39 @@ def test_children_that_keep_the_output_open_are_ended(codex, monkeypatch, tmp_pa
     codex(f"'{sys.executable}' {child} &\nwhile [ ! -e {tmp_path}/pid ]; do sleep 0.05; done\n{last}")
     began = time.monotonic()
     assert check("codex").state == ("ready" if ends else "unknown")
-    assert time.monotonic() - began < 8
+    assert time.monotonic() - began < 7
     wait_until_gone(tmp_path / "pid")
 
 
 def test_endless_output_does_not_hold_it_up(codex, monkeypatch):
-    monkeypatch.setattr(agentcheck, "SECONDS", 1)
+    monkeypatch.setattr(agentcheck, "SECONDS", 5)
     codex("exec yes")
     began = time.monotonic()
     assert check("codex").state == "unknown"
-    assert time.monotonic() - began < 6
+    assert time.monotonic() - began < 5
+
+
+def test_what_could_not_be_ended_is_logged_without_its_output(claude, monkeypatch, caplog):
+    stop = processes.Family.stop
+
+    def survived(family, grace):
+        stop(family, grace)
+        return False
+
+    monkeypatch.setattr(processes.Family, "stop", survived)
+    file = claude(f"echo '{SIGNED_IN}'")
+    assert check("claude").state == "ready"
+    messages = []
+    for record in caplog.records:
+        messages.append(record.getMessage())
+    # Once for the version and once for the status.
+    assert messages == [f"something that {file} started for a check could not be ended"] * 2
+
+
+def test_nothing_is_logged_when_all_of_it_ended(claude, caplog):
+    claude(f"echo '{SIGNED_IN}'")
+    check("claude")
+    assert caplog.records == []
 
 
 def test_no_terminal_no_input_and_nothing_of_a_running_session(claude, monkeypatch, tmp_path):

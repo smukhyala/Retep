@@ -472,7 +472,8 @@ def agents(fake, monkeypatch, tmp_path):
         if codex is not None:
             programs["codex"] = make_script(tmp_path / "codex", codex)
         if claude is not None:
-            version = '[ "$1" = "--version" ] && echo 2.1.355 && exit\n'
+            number = claude if claude == CLAUDE_OLD else "2.1.355"
+            version = f'[ "$1" = "--version" ] && echo {number} && exit\n'
             programs["claude"] = make_script(tmp_path / "claude", version + claude)
         monkeypatch.setattr(codex_cli, "find_codex", lambda: programs["codex"])
         monkeypatch.setattr(claude_cli, "find_claude", lambda: programs["claude"])
@@ -491,34 +492,66 @@ def doctor_checks():
 
 CLAUDE_IN = """echo '{"loggedIn": true, "email": "a@example.com"}'"""
 CLAUDE_OUT = """echo '{"loggedIn": false}'; exit 1"""
+CLAUDE_OLD = "2.1.354"
 CODEX_OUT = "echo 'Not logged in' >&2; exit 1"
 NEED_CODEX = "ask, work and harvest need Codex"
 
 
+MARKS = {"ready": "ok", "unknown": "?", "signed_out": "--", "too_old": "--", "missing": "--"}
+WORDS = {
+    "ready": "signed in; ",
+    "unknown": "could not check whether it is signed in; ",
+    "signed_out": "not signed in; run: ",
+    "too_old": "Claude Code 2.1.354 is too old. ",
+    "missing": "not installed; see https://",
+}
+
+
 @pytest.mark.parametrize(
-    "codex, claude, code, codex_ok, claude_ok, told",
+    "codex, claude, code, codex_state, claude_state, told",
     [
-        ("exit 0", CLAUDE_IN, 0, True, True, False),
-        ("exit 0", None, 0, True, False, False),
-        (None, CLAUDE_IN, 0, False, True, True),
-        (CODEX_OUT, CLAUDE_IN, 0, False, True, True),
-        ("exit 5", CLAUDE_IN, 0, False, True, False),
-        ("exit 5", None, 0, False, False, False),
-        (None, "echo hello", 0, False, False, True),
-        (None, None, 1, False, False, False),
-        (CODEX_OUT, CLAUDE_OUT, 1, False, False, False),
+        ("exit 0", CLAUDE_IN, 0, "ready", "ready", False),
+        ("exit 0", None, 0, "ready", "missing", False),
+        ("exit 0", CLAUDE_OLD, 0, "ready", "too_old", False),
+        (None, CLAUDE_IN, 0, "missing", "ready", True),
+        (CODEX_OUT, CLAUDE_IN, 0, "signed_out", "ready", True),
+        ("exit 5", CLAUDE_IN, 0, "unknown", "ready", False),
+        ("exit 5", None, 0, "unknown", "missing", False),
+        (None, "echo hello", 0, "missing", "unknown", True),
+        (None, None, 1, "missing", "missing", False),
+        (CODEX_OUT, CLAUDE_OUT, 1, "signed_out", "signed_out", False),
+        (None, CLAUDE_OLD, 1, "missing", "too_old", False),
     ],
 )
-def test_doctor_needs_one_usable_agent(agents, codex, claude, code, codex_ok, claude_ok, told):
+def test_doctor_needs_one_usable_agent(agents, codex, claude, code, codex_state, claude_state, told):
     config.save(config.suggested())
     agents(codex, claude)
     exit_code, checks = doctor_checks()
     assert exit_code == code
-    assert (checks["codex"]["ok"], checks["claude"]["ok"]) == (codex_ok, claude_ok)
     result = shell("doctor")
     assert result.exit_code == code
     assert (NEED_CODEX in result.output) is told
     assert "example.com" not in result.output
+    lines = {}
+    for line in result.output.splitlines():
+        mark, name, detail = line.split(maxsplit=2)
+        lines[name] = (mark, detail)
+    for name, state in [("codex", codex_state), ("claude", claude_state)]:
+        assert sorted(checks[name]) == ["detail", "name", "ok", "state"]
+        assert checks[name]["state"] == state
+        assert checks[name]["ok"] is (state == "ready")
+        mark, detail = lines[name]
+        assert mark == MARKS[state]
+        assert detail.startswith(WORDS[state])
+        assert checks[name]["detail"] == detail
+    assert sorted(checks["git"]) == ["detail", "name", "ok"]
+
+
+def test_doctor_keeps_its_columns(agents):
+    agents("exit 5", None)
+    lines = shell("doctor").output.splitlines()
+    assert any(line.startswith("?   codex     could") for line in lines)
+    assert any(line.startswith("--  claude    not") for line in lines)
 
 
 def test_doctor_says_what_to_do_about_an_agent(agents):

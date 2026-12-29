@@ -519,7 +519,9 @@ def run_doctor(args: list[str], as_json: bool) -> int:
         detail = standing.detail
         if standing.name == "codex" and usable == ["claude"]:
             detail += "; ask, work and harvest need Codex"
-        checks.append(_check(standing.name, standing.state == "ready", detail))
+        check = _check(standing.name, standing.state == "ready", detail)
+        check["state"] = standing.state
+        checks.append(check)
 
     for name, ok, detail in phone_checks:
         checks.append(_check(name, ok, detail))
@@ -534,7 +536,9 @@ def run_doctor(args: list[str], as_json: bool) -> int:
     else:
         for check in checks:
             mark = "ok" if check["ok"] else "--"
-            print(f"{mark}  {check['name']:<9} {check['detail']}")
+            if check.get("state") == "unknown":
+                mark = "?"
+            print(f"{mark:<2}  {check['name']:<9} {check['detail']}")
     return 1 if failed else 0
 
 
