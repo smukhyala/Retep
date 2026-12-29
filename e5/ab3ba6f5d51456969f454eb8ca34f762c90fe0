@@ -1,0 +1,21 @@
+src/retep/agents/claude.py
+  s_cf231f9faca03d::t_9dc17418ab68bb 125-129
+tests/test_claude_agent.py
+  s_cf231f9faca03d::t_5d46895f716077 8,178-192
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "e5ab3ba6f5d51456969f454eb8ca34f762c90fe0",
+  "prompts": {},
+  "sessions": {
+    "s_cf231f9faca03d": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "c142e07a-27ee-46de-bbef-672b9981d095",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "smukhyala <smukhyala@gmail.com>"
+    }
+  }
+}
