@@ -1,0 +1,59 @@
+src/retep/attemptfiles.py
+  s_cf231f9faca03d::t_54da99f643b3ce 12,372-385
+src/retep/inbox.py
+  s_cf231f9faca03d::t_a9132352b4ae89 411
+src/retep/isolation.py
+  s_cf231f9faca03d::t_0a8b73acff1d4b 715-739,990-991,993-994,1005,1256,1263
+src/retep/jobinput.py
+  s_cf231f9faca03d::t_e4e5e5bc3a1bf9 72,93-103
+src/retep/jobwork.py
+  s_cf231f9faca03d::t_583eddffbb3e5e 130,150-151,166-167,172,174
+src/retep/models.py
+  s_cf231f9faca03d::t_b770d0ef587d89 219-222
+src/retep/runner.py
+  s_cf231f9faca03d::t_81d0ae8c4c43f3 72,80,325-329,332-336,341-364,433-434,444,452-453,470,473,487,489,506-512,530-531,548,555-556,620-622,631,633-639,642-648,700,805,913-914,930-933,980-983,1347
+src/retep/schema.py
+  s_cf231f9faca03d::t_8884ac87170d3c 282-283,289-290
+src/retep/team/briefs.py
+  s_cf231f9faca03d::t_cf5ead37af75cd 12-18,55-56,61,127-137
+src/retep/team/decide.py
+  s_cf231f9faca03d::t_5e879d9dac09ba 29-31,48-49,130-137,162,166-167,176-184,238-239,250-252,474
+src/retep/team/engine.py
+  s_cf231f9faca03d::t_46be210ac43e57 20-22,127-133,184,236-238,268-274,276-277,291
+src/retep/team/recap.py
+  s_cf231f9faca03d::t_eec27d8d9da77f 22,45-47,56,106,152-153,215-237,243,248-251
+tests/job_world.py
+  s_cf231f9faca03d::t_c3734a3827e49b 17,130
+tests/test_combining.py
+  s_cf231f9faca03d::t_2b08116152bcdb 1421-1480
+tests/test_inbox.py
+  s_cf231f9faca03d::t_d1167966404d5f 289-303
+tests/test_team_crashes.py
+  s_cf231f9faca03d::t_cb614862ea8858 151-195,203,207
+tests/test_team_decide.py
+  s_cf231f9faca03d::t_b9c5b276c5f0d9 9,495-523,525,715-717,734-741,993,995-996
+tests/test_team_engine.py
+  s_cf231f9faca03d::t_23fa83d549477e 9,13,448,459,789,796,852-1185
+tests/test_team_recap.py
+  s_cf231f9faca03d::t_010517f0dcc964 194-222
+tests/test_team_setup.py
+  s_cf231f9faca03d::t_6a373cd0f26a82 439
+tests/test_upgrade.py
+  s_cf231f9faca03d::t_6a9d6a15ce6eb0 105
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "c6ef715a6a670fa6cbcd18f1f0a8f26b3c4ebf4d",
+  "prompts": {},
+  "sessions": {
+    "s_cf231f9faca03d": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "c142e07a-27ee-46de-bbef-672b9981d095",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "smukhyala <smukhyala@gmail.com>"
+    }
+  }
+}
