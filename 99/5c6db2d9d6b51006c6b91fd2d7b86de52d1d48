@@ -1,0 +1,59 @@
+README.md
+  s_cf231f9faca03d::t_e50a31d9628b60 90
+docs/decisions.md
+  s_cf231f9faca03d::t_d798d471fa1f50 286,356,363,365-366
+src/retep/agents/base.py
+  s_cf231f9faca03d::t_21c0044201f425 116-117
+src/retep/agents/claude.py
+  s_cf231f9faca03d::t_c1cd311dbd6f10 33-34
+src/retep/attemptfiles.py
+  s_cf231f9faca03d::t_2a4bd0c6a939a3 10,29-31,108-123,127,131
+src/retep/harvester.py
+  s_cf231f9faca03d::t_19399323802297 12,18,71,319-321,324,332-341,360-379
+src/retep/isolation.py
+  s_cf231f9faca03d::t_86bbb05de2be7e 171-191,429-434,439,441-444,601-602
+src/retep/jobcommands.py
+  s_cf231f9faca03d::t_a171c32b20cf7d 140-143,250-252
+src/retep/jobroutes.py
+  s_cf231f9faca03d::t_0246c937eff9f3 5-6,8,10-11,137,148
+src/retep/jobwork.py
+  s_cf231f9faca03d::t_08f00ce312474a 91-103
+src/retep/runhelp.py
+  s_cf231f9faca03d::t_8b7a2ed35db747 28-31,34-35,42,51,54-59,65-69
+src/retep/runner.py
+  s_cf231f9faca03d::t_fb64c2cdf63cc2 123,126-128,147-154,242-244,449-450,452,475,733,907,917,957-964
+src/retep/setupcheck.py
+  s_cf231f9faca03d::t_bfaa701176fe99 34,261-263,386-391
+src/retep/supervisor.py
+  s_cf231f9faca03d::t_dcb0c8fcde2138 37,141-142
+tests/test_agents_base.py
+  s_cf231f9faca03d::t_c8ab8958b24ced 206-210
+tests/test_job_pieces.py
+  s_cf231f9faca03d::t_20a665caa48ce0 252-264
+tests/test_jobcommands.py
+  s_cf231f9faca03d::t_afecc85e27eb59 56,121,958-998,1155
+tests/test_jobroutes.py
+  s_cf231f9faca03d::t_126876771f5074 30-32,146,148-149
+tests/test_runner.py
+  s_cf231f9faca03d::t_c7524d3eb6183f 399,405-414,513-538
+tests/test_setupcheck.py
+  s_cf231f9faca03d::t_bc7b36f6faf8ae 115,641-684
+tests/test_todo.py
+  s_cf231f9faca03d::t_6101b95526fe04 8,13,655-695
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "995c6db2d9d6b51006c6b91fd2d7b86de52d1d48",
+  "prompts": {},
+  "sessions": {
+    "s_cf231f9faca03d": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "c142e07a-27ee-46de-bbef-672b9981d095",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "smukhyala <smukhyala@gmail.com>"
+    }
+  }
+}
