@@ -1,0 +1,21 @@
+src/retep/goals.py
+  s_cf231f9faca03d::t_f4d18cd3ba8b99 62,74,123,125,133-139,144,148-155,164,218-224,270,462-464,475-476,491,541,585-591,593-597,604-605,708
+tests/test_goals.py
+  s_cf231f9faca03d::t_3d81d6a062701a 539-542,563-564,637,640-693
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "f8a5762b9ebd349b3742a78f8896643306391916",
+  "prompts": {},
+  "sessions": {
+    "s_cf231f9faca03d": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "c142e07a-27ee-46de-bbef-672b9981d095",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "smukhyala <smukhyala@gmail.com>"
+    }
+  }
+}
