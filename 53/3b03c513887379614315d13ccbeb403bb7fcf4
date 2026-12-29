@@ -1,0 +1,19 @@
+tests/test_files_collector.py
+  s_cf231f9faca03d::t_5607c03e8ad368 257-258
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "533b03c513887379614315d13ccbeb403bb7fcf4",
+  "prompts": {},
+  "sessions": {
+    "s_cf231f9faca03d": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "c142e07a-27ee-46de-bbef-672b9981d095",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "smukhyala <smukhyala@gmail.com>"
+    }
+  }
+}
