@@ -57,13 +57,14 @@ def test_job_folders_are_private(retep_home):
         paths.job_folder("7f3a01"),
         paths.attempt_folder("7f3a01", 2),
         paths.temporary_folder("7f3a01"),
-        paths.worktree_folder("7f3a01"),
+        paths.worktree_folder("7f3a01").parent,
     ]
+    assert not paths.worktree_folder("7f3a01").exists(), "git creates it"
     assert folders == [
         retep_home / "jobs" / "7f3a01",
         retep_home / "jobs" / "7f3a01" / "attempts" / "2",
         retep_home / "tmp" / "7f3a01",
-        retep_home / "worktrees" / "7f3a01",
+        retep_home / "worktrees",
     ]
     for folder in folders:
         while folder != retep_home:
@@ -89,6 +90,9 @@ def test_a_link_in_the_place_of_a_job_folder_is_refused(retep_home, tmp_path):
     (retep_home / "tmp" / "7f3a01").symlink_to(target)
     with pytest.raises(RuntimeError, match="is a link"):
         paths.temporary_folder("7f3a01")
+    paths.worktree_folder("7f3a01").symlink_to(target)
+    with pytest.raises(RuntimeError, match="is a link"):
+        paths.worktree_folder("7f3a01")
     assert target.stat().st_mode & 0o777 == 0o755
 
 

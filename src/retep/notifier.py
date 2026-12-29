@@ -15,7 +15,7 @@ from retep.config import Config
 from retep.evening import Evening
 from retep.jobstore import JobStore
 from retep.models import Job
-from retep.render import clean, first_line
+from retep.render import clean, first_line, telling_ending
 
 LOOK_SECONDS = 5.0
 SESSIONS_SECONDS = 120.0
@@ -29,6 +29,15 @@ TOLD = {
     "failed": "failed. See why: retep jobs {id}",
     "needs_approval": "needs your approval: retep approve {id}",
     "interrupted": "was interrupted. Go on with it: retep resume {id}",
+}
+# For how a job or its team ended, where that says more than the state.
+TOLD_OF_TEAM = {
+    "not_tested": "is finished, but it counts as not tested. Look at it: retep review {id}",
+    "stuck": "is stuck. See why: retep jobs {id}",
+    "not_reviewed": "is not finished, because nobody reviewed it. See it: retep jobs {id}",
+    "limit": "stopped at your limit. See what is done: retep jobs {id}",
+    "plan_used_up": "stopped, because an agent's plan is used up. See more: retep jobs {id}",
+    "question": "has a question for you: retep jobs {id}",
 }
 
 log = logging.getLogger(__name__)
@@ -135,7 +144,8 @@ class Notifier:
 
     def _tell_job(self, job: Job) -> None:
         if job.state in TOLD:
-            said = waiting.told(job) or TOLD[job.state].format(id=job.id)
+            told = TOLD_OF_TEAM.get(telling_ending(job.state, job.ending)) or TOLD[job.state]
+            said = waiting.told(job) or told.format(id=job.id)
             text = f"{first_line(job.prompt, 60)}: {said}"
             self.tell(f"Retep · {clean(job.project_name)}", text)
 

@@ -27,6 +27,8 @@ from pathlib import Path
 
 home = Path(os.environ["HOME"])
 arguments = sys.argv[1:]
+if arguments == ["app-server"]:
+    sys.exit()  # It is asked about the plan, and does no job.
 prompt = sys.stdin.read()
 
 
@@ -45,13 +47,15 @@ def write(name, text):
     say(type="item.completed", item={"type": "file_change", "changes": [change]})
 
 
-def finish(outcome, summary, profile=None, reason=None):
+def finish(outcome, summary, profile=None, reason=None, result=None):
     report = {
         "outcome": outcome,
         "summary": summary,
         "requested_profile": profile,
         "reason": reason,
     }
+    if result is not None:
+        report.update(did="Did it", eli5=summary, decisions=[], result=result)
     say(type="item.completed", item={"type": "agent_message", "text": json.dumps(report)})
     sys.exit(0)
 
@@ -84,6 +88,20 @@ if "Leave programs" in prompt:
     time.sleep(120)
 
 note("launches", launch)
+asked = {}
+for argument in arguments:
+    if argument.endswith("schema.json"):
+        asked = json.loads(Path(argument).read_text())["properties"].get("result", {}).get("properties", {})
+if "pieces" in asked:
+    piece = {"title": "The file", "task": "Do all of it.", "doing": "writing the file", "eli5": "It is a file.",
+             "files": [], "after": []}
+    finish("done", "Planned it.", result={"size": "small", "done_when": ["It is there."], "pieces": [piece]})
+if "tests" in asked:
+    ran = {"type": "command_execution", "command": "make test", "exit_code": 0, "aggregated_output": "ok"}
+    say(type="item.completed", item=ran)
+    result = {"tests": "pass", "commands": ["make test"], "problems": [], "why": None, "verdict": "approve",
+              "question": None, "recap": "The file is there now."}
+    finish("done", "Checked it.", result=result)
 if "Fetch the page" in prompt or "Your request was approved" in prompt:
     if "permissions.retep.network.enabled=true" not in arguments:
         write("plan.txt", "fetch it")
@@ -122,7 +140,7 @@ class JobMachine(Machine):
         (self.home / "go-on").touch()
 
     def submit(self, task: str) -> str:
-        return self.json("run", "engine", task)["job"]["id"]
+        return self.json("run", "engine", task, "--solo")["job"]["id"]
 
     def job(self, job_id: str) -> dict:
         return self.json("jobs", job_id)["job"]

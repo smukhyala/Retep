@@ -5,12 +5,12 @@ import time
 from datetime import date
 
 import pytest
-from conftest import git
+from conftest import git, someone_elses_branch
 from fastapi.testclient import TestClient
 from job_world import World
 from rich.console import Console
 
-from retep import client, commands, daemon, harvester, todo, todocommands
+from retep import client, commands, daemon, harvester, isolation, todo, todocommands
 from retep.models import Fact
 from retep.paths import db_path
 from retep.reasoner import base as reasoners
@@ -175,7 +175,7 @@ def test_canvas_work_that_left_by_itself_says_so_and_comes_back(shell, world, to
     assert shell("todo", []) == 0 and "by itself" not in capsys.readouterr().out
     facts(world.store, "canvas.assignment", quiz)
     assert shell("todo", []) == 0
-    assert "no longer lists it as due: HW 5 (MATH 1). Not done? retep todo reopen 1" in capsys.readouterr().out
+    assert "no longer open on Canvas: HW 5 (MATH 1). Not done? retep todo reopen 1" in capsys.readouterr().out
     facts(world.store, "canvas.assignment", work, quiz)
     assert shell("todo", []) == 0
     assert "by itself" not in capsys.readouterr().out and len(todos.items()) == 2
@@ -231,6 +231,7 @@ def mailbox(world, secrets, monkeypatch):
 
 
 def test_only_allowed_mail_is_sent_and_only_once(world, finder, todos, thinker, mailbox):
+    world.config.google = ["me@example.com"]
     assert finder.read_new(time.time()) == [] and mailbox == [], "it is off until turned on"
     world.config.todo_mail = True
     thinker.items = [task("Send Sam the plots", source="mail:a1", project="app", agent_can_research=True)]
@@ -243,7 +244,7 @@ def test_only_allowed_mail_is_sent_and_only_once(world, finder, todos, thinker, 
 
 
 def test_a_failed_look_is_tried_again(world, finder, thinker, mailbox, monkeypatch):
-    world.config.todo_mail = True
+    world.config.google, world.config.todo_mail = ["me@example.com"], True
     monkeypatch.setattr(thinker, "extract", lambda prompt, schema: {"wrong": 1})
     finder.read_new(time.time())
     assert finder.error is not None
@@ -273,6 +274,10 @@ def test_no_job_starts_when_the_plan_is_low_or_unknown(world, finder, todos):
 
 
 def test_settings_are_switched_and_kept(shell, world, capsys):
+    for name, connect in (("mail", "connect google"), ("granola", "connect granola")):
+        assert shell("todo", ["auto", name, "on"]) == 1 and connect in capsys.readouterr().err
+    assert not world.config.todo_mail and not world.config.todo_granola
+    world.config.google = ["me@example.com"]
     assert shell("todo", ["auto", "mail", "on"]) == 0 and world.config.todo_mail
     assert shell("todo", ["block", "boss@example.com"]) == 0 and world.config.todo_block == ["boss@example.com"]
     assert shell("todo", ["unblock", "boss@example.com"]) == 0 and world.config.todo_block == []
@@ -513,7 +518,7 @@ def test_canvas_work_stays_while_its_course_cannot_be_read(world, finder, todos)
 
 
 def test_mail_is_compared_with_what_was_deleted_lately(world, finder, todos, thinker, mailbox):
-    world.config.todo_mail = True
+    world.config.google, world.config.todo_mail = ["me@example.com"], True
     now = time.time()
     for title, days in (("Send the form", 1), ("Water the plants", 90)):
         todos.add(title, "Personal", now)
@@ -570,13 +575,15 @@ def test_an_item_without_a_project_can_start_a_job_which_it_then_knows(shell, wo
 
 
 def test_the_look_back_has_projects_and_jobs_too(shell, world, todos, capsys):
-    todos.add("HW 5", "School", NOW, None, "canvas", "https://c/5")
+    todos.add("HW 5", "School", NOW, NOW, "canvas", "https://c/5")
     todos.move(1, "done", time.time(), "canvas")
+    todos.add("Sampling", "School", NOW, None, "canvas", "https://c/6")
+    todos.move(2, "done", time.time(), "canvas")
     job = world.submit("Fix the parser")
     world.wait(job.id)
     assert shell("todo", ["week"]) == 0
     text = capsys.readouterr().out
-    assert "HW 5  · Canvas no longer lists it as due" in text
+    assert "HW 5  · no longer open on Canvas" in text and "Sampling" not in text
     assert "PROJECTS WORKED ON (2)" in text and "done · Fix the parser" in text
     assert shell("todo", ["done"]) == 0 and "PROJECTS" not in capsys.readouterr().out
 
@@ -643,6 +650,63 @@ def test_a_job_that_starts_by_itself_gets_no_setup_on_unreviewed_work(world, fin
     refused = world.jobs.jobs()[0]
     assert (refused.origin, refused.state) == ("todo", "failed") and first.id in refused.error
     assert not marker.exists()
+
+
+def test_a_todo_that_cannot_start_is_refused_though_its_copy_would_wait(world, finder, todos, monkeypatch):
+    first = world.submit("fake:edit")
+    world.wait(first.id)
+    world.jobs.allow(world.ids["app"], "true")
+    git(world.repo, "checkout", "--quiet", "--detach", f"retep/{first.id}")
+    world.config.todo_jobs = True
+    todos.add("Look into it", "Projects", NOW, project="app", can_research=True)
+
+    def busy(*args):
+        raise isolation.WorktreesBusy("Another copy of the project is being made or deleted.")
+
+    monkeypatch.setattr(isolation, "create", busy)
+    assert finder.start_jobs(time.time()) == []
+    assert todos.items()[0]["job_id"] == "refused"
+
+
+@pytest.mark.parametrize("reason", ["detached", "unknown"])
+def test_a_todo_waits_while_the_start_is_not_the_persons_own(world, finder, todos, monkeypatch, reason):
+    world.jobs.allow(world.ids["app"], "true")
+    if reason == "detached":
+        git(world.repo, "checkout", "--quiet", someone_elses_branch(world.repo))
+    else:
+        def too_slow(*args):
+            raise isolation.IsolationError("git took too long")
+
+        is_own = isolation.is_own
+        monkeypatch.setattr(isolation, "is_own", too_slow)
+    world.config.todo_jobs = True
+    todos.add("Look into it", "Projects", NOW, project="app", can_research=True)
+    asked = []
+    plans = finder._plans
+    finder._plans = lambda: asked.append(1) or plans()
+    now = time.time()
+    assert finder.start_jobs(now) == []
+    assert todos.items()[0]["job_id"] is None
+    assert world.jobs.jobs() == [], "no job is made that could only fail"
+    assert asked == [], "the plan is not read each minute for a to-do that waits"
+
+    if reason == "detached":
+        git(world.repo, "checkout", "--quiet", "main")
+    else:
+        monkeypatch.setattr(isolation, "is_own", is_own)
+    assert finder.start_jobs(now + 60) == [], "it is not looked at each minute"
+    assert len(finder.start_jobs(now + harvester.READ_SECONDS)) == 1
+
+
+def test_a_project_that_waits_does_not_keep_the_others_waiting(world, finder, todos):
+    world.jobs.allow(world.ids["app"], "true")
+    git(world.repo, "checkout", "--quiet", someone_elses_branch(world.repo))
+    world.config.todo_jobs = True
+    for number in range(harvester.JOBS_A_DAY):
+        todos.add(f"Look into {number}", "Projects", NOW, project="app", can_research=True)
+    todos.add("Read the notes", "Projects", NOW, project="notes", can_research=True)
+    [started] = finder.start_jobs(time.time())
+    assert world.jobs.job(started).project_name == "notes"
 
 
 def test_a_question_keeps_blocked_senders_here(web, world, thinker, monkeypatch):

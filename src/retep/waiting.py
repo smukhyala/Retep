@@ -63,6 +63,33 @@ def settle(job_id: str, agent: str, used_up: UsedUp | None, message: str | None 
         _write(job_id, known)
 
 
+def settle_team(job_id: str, used_up: dict[str, float | None], continue_at: float | None = None) -> None:
+    """Keep for a team which plan it can wait for, like a job with one agent: the one back first.
+
+    used_up is as plans.used_up returns it. If it is empty, nothing is kept. continue_at is when
+    the team may start once it is queued, if the person asked it to wait.
+    """
+    if not used_up:
+        _file(job_id).unlink(missing_ok=True)
+        return
+    agent = back_first(used_up)
+    resets_at = used_up[agent]
+    if continue_at is not None:
+        resets_at = continue_at - MARGIN  # The agent may not have said it.
+    _write(job_id, {"agent": agent, "resets_at": resets_at, "continue_at": continue_at, "message": None})
+
+
+def back_first(used_up: dict[str, float | None]) -> str:
+    """Return the agent whose plan resets first, as far as that is known."""
+    first = None
+    for agent, resets_at in used_up.items():
+        if first is None:
+            first = agent
+        elif resets_at is not None and (used_up[first] is None or resets_at < used_up[first]):
+            first = agent
+    return first
+
+
 def ended_so(job_id: str) -> bool:
     """Say whether a job's last attempt ended because the plan was used up."""
     return _read(job_id) is not None
@@ -92,15 +119,21 @@ def waits_until(job_id: str) -> float | None:
     return known["continue_at"]
 
 
-def start_after_reset(job: Job, agent: str | None) -> float:
+def start_after_reset(
+    job: Job, agent: str | None, used_up: dict[str, float | None] | None = None
+) -> float:
     """Return when a job can go on because its plan has reset. Raises JobError if nobody knows.
 
+    used_up is for a team, as plans.used_up returns it now. It waits for the one that is back first.
     This can take a while: where the agent did not say it, its program is asked.
     """
     known = _read(job.id)
     waits = job.state == "queued" and waits_until(job.id) is not None
     if known is None or not (job.state == "failed" or waits):
         raise JobError(f"Job {job.id} did not stop because a plan is used up, so there is no reset to wait for.")
+    if used_up:
+        first = back_first(used_up)
+        known = {**known, "agent": first, "resets_at": used_up[first]}
     if agent is not None and agent != known["agent"]:
         raise JobError(f"--after-reset waits for the {title(known['agent'])} plan. To use {agent} now, leave it out.")
     resets_at = known["resets_at"]
@@ -142,6 +175,25 @@ def sentence(agent: str, used_up: UsedUp) -> str:
     if used_up.resets_at is not None:
         text += f" It resets {usage._moment(used_up.resets_at)}."
     return text
+
+
+def sentences(used_up: dict[str, float | None]) -> str:
+    """Say plainly why a team stopped, and which plan is back first."""
+    first = back_first(used_up)
+    if len(used_up) == 1:
+        return sentence(first, UsedUp(used_up[first]))
+    names = []
+    others = []
+    for agent, resets_at in used_up.items():
+        names.append(title(agent))
+        if agent != first and resets_at is not None:
+            others.append(f" {title(agent)} resets {usage._moment(resets_at)}.")
+    text = f"The {' and '.join(names)} plans are used up."
+    if used_up[first] is not None and used_up[first] <= time.time():
+        text += f" {title(first)} is back by now."
+    elif used_up[first] is not None:
+        text += f" {title(first)} is back first: it resets {usage._moment(used_up[first])}."
+    return text + "".join(others)
 
 
 def _offered(job_id: str) -> dict | None:

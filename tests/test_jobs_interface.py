@@ -14,6 +14,7 @@ from typer.testing import CliRunner
 from retep import cli, client, daemon, jobcommands, paths
 from retep.config import Config
 from retep.jobstore import PATH_FIELDS
+from retep.livestate import news
 from retep.models import Checkout, FoundProject, JobRequest, Report
 
 HOSTILE = "[red]Fix\x1b[2J it"
@@ -156,3 +157,31 @@ def test_raw_logs_come_from_the_folder_of_each_attempt(daemon_client, jobs, proj
     job = waiting_job(jobs, project)
     (paths.attempt_folder(job.id, 1) / "output.jsonl").write_text('{"type":"x"}\n')
     assert shell("logs", job.id, "--raw") == '{"type":"x"}\n'
+
+
+def test_the_line_for_an_ended_job_says_what_was_done():
+    ended = {"id": "7f3a01", "project_name": "app", "prompt": "Make the export work\nPlease.", "state": "succeeded",
+             "created_at": 1.0, "finished_at": 2.0, "report": {"did": "Fixed the export"}}
+    before = [{**ended, "state": "running", "finished_at": None, "report": None}]
+
+    assert news(before, [ended]) == ["Job 7f3a01 done · app · Fixed the export   /review 7f3a01"]
+
+    # A job from before reports said it, one without a report, and words that show as nothing.
+    for report in [{}, None, {"did": ""}, {"did": " \x1b "}]:
+        line = news(before, [{**ended, "report": report}])
+        assert line == ["Job 7f3a01 done · app · Make the export work   /review 7f3a01"]
+
+    long = news(before, [{**ended, "report": {"did": "Fixed\x1b[2J " + "x" * 500}}])[0]
+    assert "\x1b" not in long and len(long) < 110 and long.endswith("…   /review 7f3a01")
+
+
+@pytest.mark.parametrize("state, command", [("failed", "jobs"), ("needs_approval", "approve"), ("interrupted", "resume")])
+def test_the_line_for_a_job_in_trouble_gives_the_task_and_not_what_was_done(state, command):
+    ended = {"id": "7f3a01", "project_name": "app", "prompt": "Make the export work", "state": state,
+             "created_at": 1.0, "finished_at": 2.0, "report": {"did": "Fixed the export"}}
+    before = [{**ended, "state": "running", "finished_at": None, "report": None}]
+
+    line = news(before, [ended])[0]
+
+    assert "Fixed the export" not in line
+    assert line.endswith(f" · app · Make the export work   /{command} 7f3a01")

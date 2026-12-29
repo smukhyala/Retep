@@ -47,6 +47,7 @@ def test_missing_settings_use_defaults(retep_home):
         "inbox = false",
         "keep_awake = 1",
         'keep_awake = "yes"',
+        'eli5 = "off"',
     ],
 )
 def test_unusable_file_is_named_in_one_error(retep_home, text):
@@ -103,3 +104,53 @@ def test_config_keeps_inbox_and_keep_awake(retep_home):
 def test_inbox_folder_may_start_at_home(retep_home):
     config.file().write_text('inbox = "~/Retep"\n')
     assert config.load().inbox == Path.home() / "Retep"
+
+
+def test_results_are_explained_simply_unless_turned_off(retep_home):
+    # A config.toml from before has no eli5.
+    (paths.home() / "config.toml").write_text('roots = ["/a"]\n')
+    settings = config.load()
+    assert settings.eli5 is True
+
+    settings.eli5 = False
+    config.save(settings)
+    assert config.load().eli5 is False
+
+
+TEAM = {"orchestrator": "claude", "worker": "codex", "tester": "codex", "reviewer": "claude", "checker": "claude"}
+
+
+def test_team_settings(retep_home):
+    # A config.toml from before has neither.
+    config.file().write_text('roots = ["/a"]\n')
+    settings = config.load()
+    assert (settings.job_tokens, settings.team) == (1_000_000, TEAM)
+
+    config.file().write_text('job_tokens = 300000\n[team]\nworker = "claude"\n')
+    settings = config.load()
+    assert (settings.job_tokens, settings.team) == (300_000, {**TEAM, "worker": "claude"})
+    settings.inbox = Path("/c/Retep")
+    config.save(settings)
+    assert config.load() == settings
+    # One that is changed leaves the others' defaults alone.
+    assert Config(roots=[], exclude=[]).team == TEAM
+
+
+@pytest.mark.parametrize(
+    "text, named",
+    [
+        ('[team]\nmanager = "claude"', "manager"),
+        ('[team]\nworker = "grok"', "grok"),
+        ("[team]\nworker = 5", "worker"),
+        ('[team]\nworker = ["codex"]', "worker"),
+        ('team = "codex"', "team"),
+        ("job_tokens = 0", "job_tokens"),
+        ("job_tokens = -5", "job_tokens"),
+        ("job_tokens = 1.5", "job_tokens"),
+        ("job_tokens = true", "job_tokens"),
+    ],
+)
+def test_unusable_team_settings_are_named(retep_home, text, named):
+    config.file().write_text(text)
+    with pytest.raises(config.ConfigError, match=f"config.toml.*{named}"):
+        config.load()

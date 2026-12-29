@@ -80,6 +80,8 @@ def build_command(
         "--output-format",
         "stream-json",
         "--verbose",
+        # Only these tell what a message put out before the whole run is over.
+        "--include-partial-messages",
         # Without these, the person's and the project's own settings, hooks and servers would
         # count, and hooks and servers run outside the sandbox.
         "--setting-sources",

@@ -20,6 +20,10 @@ class RequestFailed(Exception):
     """The daemon answered with an error. The message is its "detail" line."""
 
 
+class NoRoute(RequestFailed):
+    """The daemon does not know what it was asked for, so it runs an older version of Retep."""
+
+
 class Client:
     """Sends requests over the socket at paths.socket_path()."""
 
@@ -50,12 +54,14 @@ def _read(response: httpx.Response) -> dict:
         data = response.json()
     except ValueError:
         data = None
+    # Retep's own routes never answer so.
+    failure = NoRoute if response.status_code == 404 else RequestFailed
     if type(data) is dict:
         if response.is_success:
             return data
         detail = data.get("detail")
         if type(detail) is str:
-            raise RequestFailed(detail)
-    raise RequestFailed(
+            raise failure(detail)
+    raise failure(
         f"The Retep daemon gave an unexpected answer (HTTP {response.status_code})."
     )

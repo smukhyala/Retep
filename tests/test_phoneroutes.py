@@ -186,7 +186,7 @@ def test_status_lists_an_inbox_error(client, inbox):
 @pytest.fixture
 def serve(short_home, monkeypatch):
     """Return a function that runs the real daemon with stand-ins, and one that ends it."""
-    monkeypatch.setattr(refresh, "refresh", lambda config, store, session_dirs: None)
+    monkeypatch.setattr(refresh, "refresh", lambda config, store, session_dirs, when_found: None)
     monkeypatch.setattr(sessions, "session_dirs", lambda codex, claude, since: [])
     install(monkeypatch, daemon)
     settings.save(Config(roots=[], exclude=[]))

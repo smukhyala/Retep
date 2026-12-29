@@ -13,7 +13,7 @@ from datetime import datetime, timedelta
 from rich.console import Console, Group
 from rich.text import Text
 
-from retep import jobcommands, paths, waiting
+from retep import jobcommands, paths, todo, waiting
 from retep.gitio import GitError, run_git
 from retep.jobstore import JobStore
 from retep.models import Project
@@ -37,8 +37,9 @@ def since(now: float) -> float:
 def read(now: float) -> dict:
     """Return {"since", "projects", "problems"}, the project with the latest work first.
 
-    A project is {"name", "at", "commits", "merged", "jobs", "todos"}: four lists, newest first, of
-    {"title", "at"}, and for jobs also "id", "state" and "used_up", as the daemon has them.
+    A project is {"name", "at", "commits", "merged", "jobs", "todos", "canvas"}: lists, newest first, of
+    {"title", "at"}. todos are those the person ticked off, and canvas is work that is no longer open
+    there: handed in, or taken down. For jobs also "id", "state" and "used_up", as the daemon has them.
     Its name is None for the to-dos of no project.
     """
     start = since(now)
@@ -53,14 +54,14 @@ def read(now: float) -> dict:
     problems = []
 
     def add(name: str | None, what: str, title: str, at: float, **more) -> None:
-        empty = {"name": name, "at": 0.0, "commits": [], "merged": [], "jobs": [], "todos": []}
+        empty = {"name": name, "at": 0.0, "commits": [], "merged": [], "jobs": [], "todos": [], "canvas": []}
         entry = found.setdefault(name, empty)
         entry[what].append({"title": title, "at": at, **more})
         entry["at"] = max(entry["at"], at)
 
     jobs = JobStore(path, read_only=True)
     try:
-        every_job = jobs.jobs_in(ENDED)
+        every_job = jobs.own_jobs_in(ENDED)
     finally:
         jobs.close()
     for project in projects:
@@ -101,8 +102,8 @@ def read(now: float) -> dict:
     todos = TodoStore(path, read_only=True)
     try:
         for item in todos.items("done"):
-            if (item["finished_at"] or 0) >= start:
-                add(item["project"], "todos", item["title"], item["finished_at"])
+            if (item["finished_at"] or 0) >= start and not todo.was_undated(item):
+                add(item["project"], "canvas" if item["moved_by"] == "canvas" else "todos", item["title"], item["finished_at"])
     finally:
         todos.close()
 
@@ -113,7 +114,7 @@ def read(now: float) -> dict:
         return entry["name"] is None, -entry["at"]
 
     for entry in found.values():
-        for what in ("commits", "merged", "jobs", "todos"):
+        for what in ("commits", "merged", "jobs", "todos", "canvas"):
             entry[what].sort(key=when, reverse=True)
     return {"since": start, "projects": sorted(found.values(), key=latest), "problems": problems}
 
@@ -177,6 +178,8 @@ def render_yesterday(found: dict, now: float) -> Group:
             others.append(f"{'job' if len(some) == 1 else 'jobs'} {state}: {_named(some)}")
         if project["todos"]:
             others.append(f"ticked off: {_named(project['todos'])}")
+        if project["canvas"]:
+            others.append(f"no longer open on Canvas: {_named(project['canvas'])}")
         lines = []
         for line in (in_git, others):
             if line:

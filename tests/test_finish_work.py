@@ -125,6 +125,16 @@ def test_review_alone_lists_the_work_that_waits(monkeypatch, capsys):
     assert review.run_review([], False) == 0 and "No job" in capsys.readouterr().out
 
 
+def test_a_review_of_a_running_job_says_how_to_watch_it(monkeypatch, capsys):
+    class Daemon:
+        def get(self, path):
+            return {"job": job(state="running", finished_at=None)}
+
+    monkeypatch.setattr(review.client, "Client", Daemon)
+    assert review.run_review(["7f3a01"], False) == 1
+    assert capsys.readouterr().err == "Job 7f3a01 is running. Watch it: retep watch 7f3a01\n"
+
+
 def test_the_test_command_fits_the_project(tmp_path):
     assert review.propose_tests(tmp_path) is None
     (tmp_path / "package.json").write_text('{"scripts": {"test": "echo \\"Error: no test specified\\" && exit 1"}}')
@@ -155,7 +165,13 @@ def test_discard_keeps_the_changes_and_ends_the_job(world, web):
     assert answer.status_code == 200, answer.text
     after = answer.json()["job"]
     assert after["state"] == "cancelled" and after["branch"] is None and after["worktree"] is None
-    assert not done.worktree.exists() and not git(world.repo, "branch", "--list", "retep/*").strip()
+    kept = paths.set_aside_root() / made.id / world.repo.name
+    assert not done.worktree.exists() and (kept / "later.txt").read_text() == "by hand\n"
+    assert not git(world.repo, "branch", "--list", done.branch).strip()
+    branch = f"retep/set-aside/{made.id}"
+    assert git(world.repo, "show", f"{branch}:later.txt").strip() == "by hand"
+    assert str(kept) in after["note"].replace("/private/", "/") or str(kept.resolve()) in after["note"]
+    assert branch in after["note"] and git(kept, "rev-parse", "--abbrev-ref", "HEAD").strip() == branch
     assert git(world.repo, "rev-parse", "HEAD") == before
     patch = (paths.job_folder(made.id) / "diff.patch").read_text()
     assert "fake work" in patch and "by hand" in patch
@@ -234,6 +250,35 @@ def test_a_pull_request_is_made_only_after_a_yes(github_repo, monkeypatch, capsy
     assert command[1:3] == ["pr", "create"] and command[command.index("--base") + 1] == "main"
     assert "`pytest` passed." in body
     assert github_repo.daemon.posts == [("/jobs/7f3a01/pull", {"url": "https://github.com/me/app/pull/5"})]
+
+
+def test_work_on_a_pull_request_goes_into_its_branch(github_repo, monkeypatch, capsys):
+    """Its commits are on GitHub already, so they are not called the person's own."""
+    repo = github_repo.repo
+    theirs = git(repo, "commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "From somebody else").strip()
+    git(repo, "push", "-q", "origin", f"{theirs}:refs/heads/login")
+    git(repo, "update-ref", "refs/retep/pulls/4", theirs)
+    git(repo, "update-ref", "-d", "refs/remotes/origin/login")
+    asked = []
+
+    def details(repository, number):
+        asked.append((repository, number))
+        return {"branch": "login", "from_fork": False, "failing": [], "asked": []}
+
+    monkeypatch.setattr(github, "pull_details", details)
+    monkeypatch.setattr("builtins.input", lambda *_: "n")
+    one = job(base_commit=theirs, base_ref="refs/retep/pulls/4")
+    review._pull(github_repo.daemon, "/jobs/7f3a01", one, "", None)
+    said = capsys.readouterr().out
+    assert "into login" in said and "of your own commits" not in said
+    assert asked == [("me/app", 4)]
+
+    def silent(repository, number):
+        raise github.GitHubError("GitHub did not answer.")
+
+    monkeypatch.setattr(github, "pull_details", silent)
+    with pytest.raises(review.ReviewError, match="did not answer"):
+        review._pull(github_repo.daemon, "/jobs/7f3a01", one, "", None)
 
 
 def test_a_branch_goes_only_where_the_person_is_told(github_repo, monkeypatch):
@@ -336,7 +381,8 @@ def test_work_is_not_stranded_when_its_project_moves(world, web):
     assert git(moved, "show", f"retep/{made.id}:fake.txt").strip().split("\n") == ["fake work", "fake work"]
     answer = web.post(f"/jobs/{made.id}/discard")
     assert answer.status_code == 200, answer.text
-    assert not git(moved, "branch", "--list", "retep/*").strip()
+    assert not git(moved, "branch", "--list", f"retep/{made.id}").strip()
+    assert git(moved, "branch", "--list", "retep/set-aside/*").strip()
 
 
 def test_own_commits_that_would_go_along_are_named(github_repo, monkeypatch, capsys):
@@ -374,7 +420,7 @@ def test_a_note_finds_its_project_in_any_letter_case(web):
 
 
 def test_a_session_that_goes_on_is_not_told_again():
-    one = SimpleNamespace(prompt="Fix it", next_profile=None, next_message=None)
+    one = SimpleNamespace(prompt="Fix it", parent_id=None, next_profile=None, next_message=None)
     text = jobinput.build_prompt(one, None, None, [], "session", [{"text": "Be brief"}])
     assert "Be brief" not in text and memory.told([]) is None
 
@@ -567,6 +613,14 @@ def test_a_handoff_takes_every_id_that_agents_shows(claude_session, tmp_path, mo
     assert "retep resume 7f3a01 --agent claude" in capsys.readouterr().err
 
 
+def test_a_team_is_not_handed_over(claude_session, monkeypatch, capsys):
+    answers = {"/projects": {"projects": []}, "/jobs": {"jobs": [{**job(), "is_team": True}]}}
+    monkeypatch.setattr(client, "Client", lambda: Daemon(answers))
+    assert handoff.run_handoff(["7f3a01"], True) == 1
+    said = capsys.readouterr().err
+    assert "done by a team" in said and 'retep resume 7f3a01 "<message>" --agent codex' in said
+
+
 def test_a_handoff_outside_projects_still_has_the_notes_for_all(monkeypatch):
     notes = [{"text": "Be brief", "everywhere": True}, {"text": "Only here", "everywhere": False}]
     monkeypatch.setattr(client, "Client", lambda: Daemon({"/memories": {"memories": notes}}))
@@ -614,10 +668,10 @@ def test_do_goes_by_the_list_that_was_shown(retep_home, monkeypatch, capsys):
     assert docommand.run_do(["1"], False) == 1
 
 
-def test_do_suggests_a_job_for_a_failing_pull_request(monkeypatch, capsys):
+def test_do_suggests_a_job_for_a_failing_pull_request(tmp_path, monkeypatch, capsys):
     pull = {"repository": "Me/App", "number": 4, "title": "Login", "checks": "FAILURE", "review": None}
     details = {"branch": "login", "from_fork": False, "failing": ["unit"], "asked": ["Rename it"]}
-    project = {"name": "app", "path": "/p/app", "remote": "https://github.com/me/app", "missing": False}
+    project = {"name": "app", "path": str(make_repo(tmp_path / "app")), "remote": "https://github.com/me/app", "missing": False}
     monkeypatch.setattr(client, "Client", lambda: Daemon({"/projects": {"projects": [project]}}))
     monkeypatch.setattr(github, "pull_details", lambda repository, number: details)
     fetched = []
@@ -630,9 +684,9 @@ def test_do_suggests_a_job_for_a_failing_pull_request(monkeypatch, capsys):
     assert docommand._pull(pull) == 0 and started == []
     docommand._pull(pull)
     docommand._pull(pull)
-    assert started[0][:4] == ["--from", "origin/login", "--", "app"]
-    assert "unit" in started[0][4] and "> Rename it" in started[0][4] and started[1][4] == "Only look"
-    assert fetched[0][-1] == "+refs/heads/login:refs/remotes/origin/login"
+    assert started[0][:5] == ["--from", "refs/retep/pulls/4", "--solo", "--", "app"]
+    assert "unit" in started[0][5] and "> Rename it" in started[0][5] and started[1][5] == "Only look"
+    assert fetched[0][-1] == "+refs/heads/login:refs/retep/pulls/4"
     details["from_fork"] = True
     assert docommand._pull(pull) == 1
 

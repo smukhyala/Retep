@@ -7,8 +7,19 @@ from pathlib import Path
 
 import tomli_w
 
+import retep.agents  # noqa: F401  (registers the built-in agents)
 from retep import paths
+from retep.agents import base
 from retep.canvas import site_of
+
+# The roles in a team, and the agent that has each unless the person chose another.
+TEAM = {
+    "orchestrator": "claude",
+    "worker": "codex",
+    "tester": "codex",
+    "reviewer": "claude",
+    "checker": "claude",
+}
 
 
 class ConfigError(ValueError):
@@ -26,8 +37,11 @@ class Config:
     extra: list[Path] = field(default_factory=list)
     max_jobs: int = 2
     default_agent: str = "codex"
+    job_tokens: int = 1_000_000  # the most new tokens for one job, over all its agents
+    team: dict[str, str] = field(default_factory=lambda: dict(TEAM))  # the agent for each role
     inbox: Path | None = None  # the folder that phone jobs arrive in; None means off
     keep_awake: bool = False
+    eli5: bool = True  # whether results are shown in simple words first
     notify: bool = False  # whether to show notifications
     evening: int = 19  # with notify, the hour from which one tells what is due; 0 means none does
     canvas: str | None = None  # the host name of a connected Canvas; its token is in the Keychain
@@ -67,12 +81,15 @@ def load() -> Config | None:
         config.active_days = _to_number(data, "active_days", config.active_days)
         config.max_jobs = _to_number(data, "max_jobs", config.max_jobs)
         config.default_agent = _to_name(data, "default_agent", config.default_agent)
+        config.job_tokens = _to_number(data, "job_tokens", config.job_tokens)
+        config.team = _to_team(data)
         config.inbox = _to_folder(data, "inbox")
         if "canvas" in data:
             config.canvas = site_of(_to_name(data, "canvas", ""))
         config.google = _to_names(data, "google")
         config.granola = _to_switch(data, "granola", config.granola)
         config.school = _to_folder(data, "school")
+        config.eli5 = _to_switch(data, "eli5", config.eli5)
         config.notify = _to_switch(data, "notify", config.notify)
         if data.get("evening") != 0:
             config.evening = _to_number(data, "evening", config.evening)
@@ -100,7 +117,10 @@ def save(config: Config) -> None:
         "active_days": config.active_days,
         "max_jobs": config.max_jobs,
         "default_agent": config.default_agent,
+        "job_tokens": config.job_tokens,
+        "team": config.team,
         "keep_awake": config.keep_awake,
+        "eli5": config.eli5,
         "notify": config.notify,
         "evening": config.evening,
         "google": config.google,
@@ -154,6 +174,20 @@ def _to_name(data: dict, name: str, default: str) -> str:
     if type(value) is not str or not value:
         raise ValueError(f"{name} must be a name")
     return value
+
+
+def _to_team(data: dict) -> dict[str, str]:
+    values = data.get("team", {})
+    if type(values) is not dict:
+        raise ValueError("team must be a table with an agent for each role")
+    result = dict(TEAM)
+    for role in values:
+        if role not in TEAM:
+            raise ValueError(f"team has no role {role}, only {', '.join(TEAM)}")
+        name = _to_name(values, role, "")
+        base.get_agent(name)  # Raises ValueError, naming it, if there is no such agent.
+        result[role] = name
+    return result
 
 
 def _to_names(data: dict, name: str) -> list[str]:

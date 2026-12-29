@@ -64,6 +64,14 @@ def test_behaviors_that_end(fake_agent, start, tmp_path, word, code, outcome, pr
     assert (tmp_path / "fake.txt").exists() is is_edited
 
 
+def test_it_can_report_in_the_old_form(fake_agent, start, tmp_path):
+    assert start("fake:old-report").wait(10) == 0
+    report = fake_agent.report(tmp_path / "output.jsonl")
+    assert report == Report("done", "Edited fake.txt.", None, None)
+    assert (tmp_path / "fake.txt").exists()
+    assert '"did"' not in (tmp_path / "output.jsonl").read_text()
+
+
 def test_output_becomes_events(fake_agent, start, tmp_path):
     start("no word at all").wait(10)
     events = []
@@ -83,7 +91,13 @@ def test_output_becomes_events(fake_agent, start, tmp_path):
     ]
     assert sessions == [fake_agent.launches()[0]["session"]]
     assert fake_agent.report(tmp_path / "output.jsonl") == Report(
-        "done", "Edited fake.txt.", None, None
+        "done",
+        "Edited fake.txt.",
+        None,
+        None,
+        "Did the fake work",
+        "I wrote one line in a file.",
+        [{"what": "Wrote one line", "why": "A test needs a change."}],
     )
     assert fake_agent.read_line("not json") == []
     assert fake_agent.read_line("[1]") == []

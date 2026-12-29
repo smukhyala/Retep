@@ -9,13 +9,13 @@ import threading
 import time
 from collections.abc import Callable
 
-from retep import granola, keychain, todo, usage
+from retep import granola, isolation, jobwork, keychain, liveconfig, todo, triage, usage
 from retep.collectors.google import secret_name, unpack
 from retep.collectors.granola import SECRET as GRANOLA_SECRET
 from retep.config import Config
 from retep.google import Google, GoogleError, explain
 from retep.jobstore import JobStore
-from retep.models import JobRequest
+from retep.models import JobRequest, Project
 from retep.reasoner import base as reasoners
 from retep.redact import redact
 from retep.render import clean, primary
@@ -43,6 +43,13 @@ RESEARCH = (
 log = logging.getLogger(__name__)
 
 
+SETTING_OF = {"mail": "todo_mail", "granola": "todo_granola"}
+
+
+class _NoLongerAllowed(Exception):
+    """The person turned it off before the texts were sent."""
+
+
 class Harvester:
     """Finds to-dos in the background."""
 
@@ -58,7 +65,10 @@ class Harvester:
         self._reasoner = reasoner
         self._plans = plans
         self._reading = threading.Lock()
+        self._since: dict[str, int] = {}  # by kind, liveconfig.times_off when its texts were read
+        self.sending: str | None = None  # "mail" or "granola", while the model has such a batch
         self._next_read = 0.0
+        self._held: dict[str, float] = {}  # by project ID, when to look again whether a job can start
         self._closing = threading.Event()
         self._thread: threading.Thread | None = None
         self.error: str | None = None
@@ -137,20 +147,58 @@ class Harvester:
             if (gone or undated) and item["moved_by"] != "you":
                 self.todos.move(item["id"], "done", now, "canvas")
 
+    def to_sort(self, now: float) -> list[dict]:
+        """Return the to-dos that need a decision, as triage.queue has them."""
+        return triage.queue(
+            [*self.todos.items(None), *self.todos.items("deleted")], self.todos.kept(), self._on_canvas(), now
+        )
+
+    def decide_canvas(self, url: str, state: str, due: float | None, now: float) -> dict:
+        """Do what the person decided about Canvas work without a due date, and return its to-do."""
+        work = None
+        for assignment in self._on_canvas():
+            if assignment["url"] == url:
+                work = assignment
+        if work is None:
+            raise ValueError("Canvas does not list that any more.")
+        title = todo.tidy_title(f"{work['name']} ({work['course']})")
+        return self.todos.decide_canvas(title, url, work["course"], now, state, due)
+
+    def _on_canvas(self) -> list[dict]:
+        found = []
+        if self._config.canvas is not None:
+            for fact in self._store.facts():
+                if fact.kind == "canvas.assignment":
+                    found.append(fact.value)
+        return found
+
     def read_new(self, now: float) -> list[dict]:
         """Look through mail and notes that were not looked through before."""
         added = []
         problem = None
         with self._reading:
-            for wanted, read in ((self._config.todo_mail, self._new_mail), (self._config.todo_granola, self._new_notes)):
-                if not wanted:
+            for kind, read in (("mail", self._new_mail), ("granola", self._new_notes)):
+                # A yes that is given while they are looked through is not for these texts. They
+                # may be of another account.
+                self._since[kind] = liveconfig.times_off(SETTING_OF[kind])
+                if not self._may_send({"kind": kind}):
                     continue
                 try:
                     texts, skipped = read(now)
                     self.todos.note_looked_through(skipped, now)
-                    for start in range(0, len(texts), MAX_TEXTS):
-                        part = texts[start : start + MAX_TEXTS]
-                        added += self.harvest(part, now)
+                    while texts:
+                        part = texts[:MAX_TEXTS]
+                        try:
+                            added += self.harvest(part, now, begin=self._begin)
+                        except _NoLongerAllowed:
+                            # The rest is dropped, not noted as looked through.
+                            allowed = []
+                            for text in texts:
+                                if self._may_send(text):
+                                    allowed.append(text)
+                            texts = allowed
+                            continue
+                        texts = texts[MAX_TEXTS:]
                         keys = []
                         for text in part:
                             keys.append(text["id"])
@@ -163,10 +211,40 @@ class Harvester:
         self.error = problem
         return added
 
-    def harvest(self, texts: list[dict], now: float, source: str | None = None) -> list[dict]:
+    def _may_send(self, text: dict) -> bool:
+        """Say whether the settings allow to send a mail or note by itself, or its kind at all."""
+        config = self._config
+        if liveconfig.times_off(SETTING_OF[text["kind"]]) != self._since[text["kind"]]:
+            return False
+        if text["kind"] == "granola":
+            return config.todo_granola and config.granola
+        if not config.todo_mail or not config.google:
+            return False
+        if "account" not in text:
+            return True
+        return text["account"] in config.google and not self.is_blocked(text["from"])
+
+    def _begin(self, texts: list[dict]) -> None:
+        """Note that a batch begins, or raise _NoLongerAllowed.
+
+        The settings cannot change between the check and the note. So once "off", a disconnection
+        or a blocked sender is confirmed, no batch with that begins any more, and sending names
+        one that had begun before. That one cannot be taken back. The lock is not held while the
+        model works, so nobody who turns something off waits for it.
+        """
+        with liveconfig.unchanged():
+            for text in texts:
+                if not self._may_send(text):
+                    raise _NoLongerAllowed
+            self.sending = texts[0]["kind"]
+
+    def harvest(
+        self, texts: list[dict], now: float, source: str | None = None, begin: Callable[[list[dict]], None] | None = None
+    ) -> list[dict]:
         """Ask the reasoner for the tasks in the texts, and add those that are new.
 
-        A text is {"id", "kind", "about", "text"}. kind is a source of TodoStore.
+        A text is {"id", "kind", "about", "text"}. kind is a source of TodoStore. begin is called
+        right before they are sent, and can raise to prevent it.
         """
         known = []
         for item in self.todos.items():
@@ -185,7 +263,15 @@ class Harvester:
             if not project.hidden and not project.missing:
                 projects.append(project.name)
         prompt = todo.build_prompt(texts, known, projects, now)
-        answer = reasoners.get_reasoner(self._reasoner).extract(prompt, todo.SCHEMA)
+        reasoner = reasoners.get_reasoner(self._reasoner)
+        if begin is None:
+            answer = reasoner.extract(prompt, todo.SCHEMA)
+        else:
+            begin(texts)
+            try:
+                answer = reasoner.extract(prompt, todo.SCHEMA)
+            finally:
+                self.sending = None
         try:
             items = todo.read_items(answer, texts, projects)
         except (KeyError, TypeError) as error:
@@ -230,10 +316,12 @@ class Harvester:
         for job in self._jobs.jobs():
             if job.origin == "todo" and job.created_at > now - 86400:
                 started_today += 1
-        allowed = set()
+        if started_today >= JOBS_A_DAY:
+            return []
+        allowed = {}
         for project in self._store.projects():
             if self._jobs.permission(project.id)[0]:
-                allowed.add(project.name)
+                allowed[project.name] = project
         waiting = []
         for item in self.todos.items():
             if item["category"] == "School" or item["project"] not in allowed:
@@ -241,7 +329,16 @@ class Harvester:
             # The source is asked again here: nothing from a mail may start an agent.
             if item["source"] == "you" and item["can_research"] and not item["job_id"]:
                 waiting.append(item)
-        waiting = waiting[: max(0, JOBS_A_DAY - started_today)]
+        # Left unmarked, those start once the project is on the person's own commit again.
+        held = {}
+        ready = []
+        for item in waiting:
+            name = item["project"]
+            if name not in held:
+                held[name] = self._is_held(allowed[name], now)
+            if not held[name]:
+                ready.append(item)
+        waiting = ready[: JOBS_A_DAY - started_today]
         if not waiting or not self._has_room():
             return []
         started = []
@@ -259,6 +356,26 @@ class Harvester:
             self.todos.change(item["id"], job_id=job.id)
             started.append(job.id)
         return started
+
+    def _is_held(self, project: Project, now: float) -> bool:
+        """Say whether a job here would be refused now for where it starts, but maybe not later.
+
+        A project that is held is looked at again only after READ_SECONDS: git may need long.
+        """
+        if self._jobs.permission(project.id)[1] is None or project.kind == "folder":
+            return False
+        if now < self._held.get(project.id, 0):
+            return True
+        self._held.pop(project.id, None)
+        try:
+            commit = isolation.start_commit(project, None)
+        except isolation.IsolationError:
+            return False  # The refusal of the job names the reason.
+        if not jobwork.waits_for_own_start(project.path, commit):
+            return False
+        log.info("no job starts in %s yet: it is not known to be on a commit of the person's own", project.name)
+        self._held[project.id] = now + READ_SECONDS
+        return True
 
     def _has_room(self) -> bool:
         """Say whether the default agent's plan has enough left. Not knowing means no."""
@@ -299,7 +416,7 @@ class Harvester:
                         if todo.is_sign_in(message["subject"], message["text"]):
                             skipped.append("mail:" + mail["ref"])
                             continue
-                        texts.append(mail_text(mail["ref"], message))
+                        texts.append(mail_text(mail["ref"], message, address))
                 finally:
                     account.close()
             except GoogleError as error:
@@ -332,11 +449,11 @@ class Harvester:
         return texts, []
 
 
-def mail_text(ref: str, message: dict) -> dict:
+def mail_text(ref: str, message: dict, account: str) -> dict:
     """Return a mail in the form that harvest takes."""
     return {
         "id": "mail:" + ref, "kind": "mail", "about": f"{message['subject']} · {message['from']}",
-        "text": message["text"],
+        "text": message["text"], "account": account, "from": message["from"],
     }
 
 

@@ -269,6 +269,33 @@ Claude made these without asking Sanjay, on 21 and 22 December 2026. Each line s
   - Why: The stored facts hold only the last five commits of one branch. An agent's commit counts once the person has taken it over.
   - If wrong: change `_commits` in `yesterday.py`.
 
+- **I55** `triage` asks about late, new and forgotten to-dos, and Canvas work without a due date, one by one. Each answer counts at once, an answer for a whole group needs a yes, and no model is asked.
+  - Why: The list fills itself, so what it needs from the person is decisions, and those should take a key each.
+  - If wrong: `todo` has a command for every one of these answers.
+- **I56** An item kept in `triage` is not asked about for two weeks, unless it becomes late meanwhile. This is stored in the table `meta`, which needs no new database version.
+  - If wrong: change `KEEP_DAYS` in `triage.py`.
+- **I65** What Retep found in mail or notes is asked about in `triage` until the person decides: by an answer there, by choosing a day (also the suggested one, or none), or by finishing, deleting or reopening it. Seeing it in `todo all` only takes the word "new" off.
+  - Why: The list said that items need a decision, and showing them made `triage` forget them. What an older version had shown is asked about once, because it did not store decisions.
+  - If wrong: `triage._is_decided` is the only place that decides. `keep all` ends the questions about what is there.
+- **I57** Every command that needs the daemon, except `stop`, is refused while a daemon of another version runs.
+  - Why: The older one ignores what it does not know, so a job would run with another model than asked for, without a word.
+  - If wrong: set `any_version` for a command in `commands.py`.
+- **I58** Before an upgrade, the database is copied to `retep.db.version-<n>`, or `.2`, `.3` and so on if that name is taken. No file that is there is changed or removed. The copy is checked and made durable with its folder first; if any of that fails, there is no upgrade. An equal earlier copy is used only if it is a plain file with a single name.
+  - Why: An older Retep refuses the newer database, so without a copy there is no way back.
+  - If wrong: the copies can be deleted by hand. To go back, stop the daemon, remove `retep.db-wal` and `retep.db-shm`, and put a copy in the place of `retep.db`.
+- **I59** Retep deletes no worktree and no commit. `jobs copies`, a discarded job and a copy that could not be finished only move the folder to `worktrees/set-aside`, as git's own worktree, and a discarded branch is renamed to `retep/set-aside/<id>`. The person deletes them. The one exception, the copy that a check of a setup command made, is R5 of plan 5.
+  - Why: No system call looks into a folder and deletes it in one step, so something written between the two would be lost. Moving is a single step, and what is written at that moment goes along.
+  - If wrong: a command that empties the folder could be added. It would have to accept that gap, and say so.
+- **I60** `jobs copies` offers a copy only if the project's own folder has everything in it that git does not keep: ignored files with the same bytes, kind and permissions, and extended attributes, flags and access lists of any file and of the folder itself. The names of folders, such as `node_modules`, prove nothing. Only what Python compiled from a source beside it is left out, what a tool marked as its own (T7), and the attribute `com.apple.provenance`, which macOS sets by itself. Times are not compared.
+  - Why: The person will delete the folder one day, and should be told what is only there.
+  - If wrong: copies with files that only seem to matter stay where they are.
+- **I61** After the move, Retep looks once more, and the job's note says what changed. It never calls a folder that was set aside safe to delete.
+- **I62** Git makes a worktree at a private path with a random name, without files. A second step fills it and replaces no file, and it is moved to its place in one step that replaces nothing, not even an empty folder. What somebody else put there stays, and the job says so.
+  - Why: If `git worktree add` fails, it deletes the folder with all that is in it by then. `rename` and `git worktree move` replace an empty folder with its tags.
+  - Left: A program that lists the private folder and writes into the new one in the moment before git fails would still lose that.
+- **I64** After a project moved, the copy's `.git` file is exchanged for a new one in one step, and the old one is kept in `worktrees/old-links`. If it is not the file that git made, the job stops and nothing is changed.
+- **I63** Each answer in `triage` is saved in one step or not at all. If no answer comes from the daemon, `triage` stops, names the item it cannot be sure of, and counts only what was confirmed.
+
 ## Used-up plans
 
 - **W1** A job that stopped because its plan is used up goes on by itself only after `resume --after-reset`, and only once. If the plan is used up again, the person is asked again.
@@ -309,6 +336,111 @@ Claude made these without asking Sanjay, on 21 and 22 December 2026. Each line s
   - Why: Otherwise words that others wrote reach every later session through the list of jobs.
   - If wrong: `jobs` shows all of them to the person.
 
+- **S7** Disconnecting Granola, or the last mail account, also turns off looking through it for to-dos. Connecting again does not turn it on.
+  - Why: The yes was given for that connection.
+  - If wrong: `todo auto granola on` turns it on again.
+- **S9** Connecting Granola with another key, or when the earlier key cannot be read, turns that off too, before the new key is saved. Only the very same key keeps the yes. Until the new one is active, a new yes is refused. A restart or an upgrade changes nothing. Texts that were read before an "off" are never sent under a later yes.
+  - Why: Granola's API does not say whose a key is, so the new one may open another person's notes.
+  - If wrong: `todo auto granola on` turns it on again.
+- **S8** Whether a batch of mail or notes may be sent is checked in one step with noting that it begins, while no setting can change. After an "off", a disconnection or a blocked sender is confirmed, no batch with that begins. One that began before cannot be taken back, its to-dos still appear, and the person is told.
+  - Why: Between a separate check and the sending, an "off" could go unnoticed. Waiting for the model instead would hold up the "off" for minutes.
+  - If wrong: `Harvester._begin` is the only place that decides.
+- **S10** Setup runs only on a commit that is the person's own, or that they said yes to. Their own is what is in a local branch other than `retep/*`, or in `origin/HEAD`. A tag, another branch of `origin`, an author's name or Retep's unmerged work does not count. A job from the terminal goes on without setup otherwise. One from the phone or the to-do list is refused, which widens P6 and S3.
+  - Why: Setup has no sandbox. `do` on a pull request ran the code of whoever pushed its branch.
+  - If wrong: a yes, or a local branch with the commit, lets setup run. A stranger's branch that the person checks out as a local one counts as theirs.
+- **S11** The yes names one full commit ID, and the daemon compares it to the commit the job starts from at every launch that would run setup. If git cannot tell whose a commit is, setup does not run, also after a yes.
+  - Why: A branch can move between the question and the start.
+  - If wrong: `Runner._setup_command` is the only place that decides.
+- **S12** `do` keeps what it fetches of a pull request in `refs/retep/pulls/<number>`, and changes nothing in `refs/heads` or `refs/remotes`. A job starts from there, and is shown as one on that pull request.
+  - Why: Whoever may push chooses the branch's name. A new `master` on GitHub replaced the branch that `origin/HEAD` of an older clone still named, and its code passed for the person's own. So did `HEAD`, and on a Mac `Main` beside `main`.
+  - Left: The person's own `git fetch` can still move the branch that a stale `origin/HEAD` names. `git remote set-head origin --auto` corrects that. The refs stay until the person deletes them. In a mirror clone (`refs/heads/*:refs/heads/*`), any fetch puts strangers' branches in `refs/heads`, where they count as the person's own.
+- **S13** Where git was told to replace a commit by another (`refs/replace`), the check and the job's copy take the commit as it is.
+  - Why: Otherwise a commit ID of the person's own could stand for code that is not.
+  - If wrong: a job's copy differs from what the person's folder shows, in the rare project that replaces files so.
+
+## Runs that start (plan 5)
+
+- **R1** When `uv` is an Intel program on an Apple Silicon Mac, Retep sets `UV_PYTHON` to an Apple Silicon Python for setup, the agent and the tests in `review`. A plain version in `.python-version` is kept, or else the versions that `requires-python` in `pyproject.toml` allows. If either is not plain, or cannot be read, `uv` is left alone. A `UV_PYTHON` in Retep's own environment is kept.
+  - Why: That `uv` picks an Intel Python, and packages that exist only for Apple Silicon then fail to install. It ended a real job.
+  - If wrong: a project that needs an Intel Python gets another one. A `.python-version` that names it, such as `cpython-3.12-macos-x86_64`, is left to `uv`. `UV_PYTHON` overrides it only where Retep's process has that variable: the login service passes on only `PATH` and `RETEP_HOME`.
+  - Left: where only an Intel Python fits `requires-python`, setup has to download another. Without network it fails, and the job goes on without it.
+- **R2** A job goes on when its setup fails. Its agents are told, and its note names the cause. A setup that was stopped or ended from outside still interrupts the job, and `resume` runs it again.
+  - Why: Coming back to a job that never began is worse than work without some packages.
+  - If wrong: an agent spends tokens where it can do little.
+- **R3** The cause shown for a failed setup is the last line that states an error, without lines that only count errors, name a log or give advice. The whole output is in `logs <id> --raw`.
+- **R4** In a terminal, `run` asks to allow a project, and which repository in a folder is meant, and goes on with the same task. Without a terminal, or with `--json`, it refuses as before.
+  - Why: Of the three jobs typed on 28 December 2026, two were refused for this.
+- **R5** `projects check` deletes the copy it made, the only folder with anything in it that Retep ever deletes. Not if something is mounted in it, if a program of setup still runs, or if either cannot be told.
+  - Why: No agent and no person worked in it, and each check would otherwise leave gigabytes. Git's own deletion goes into mounted volumes.
+  - Left: a volume that is mounted between that look and the deletion.
+
+## Watching a job (plan 6)
+
+- **W1** The number shown for an agent, a job and the bar of the interface is new tokens: input that was not read from the vendor's cache, plus output. Re-read tokens show only in an agent's details.
+  - Why: Most input is re-read at every step. It counts far less towards a plan, and would hide the difference between agents.
+  - If wrong: both counts are stored for each attempt, so another number can be shown for earlier jobs too.
+- **W2** While a Codex job runs, its tokens come from Codex's own session file, whose format is not documented. A resumed session counts only what it added.
+  - Why: Codex's output has the count only when a run ends.
+  - If wrong: where the file cannot be read, the view says "counting" until the agent ends.
+- **W3** No model writes the recap of a running job. Retep makes it from the states, the job's note and what the agent did last, and an agent's words stand after its name.
+  - Why: It costs nothing, and cannot be wrong about who is working.
+  - If wrong: it says less than a model could. Once the job has ended, the agent's own report tells the rest.
+- **W4** Results start with the simple words (ELI5), and the technical summary comes after. `eli5 off` turns that around, also for earlier jobs.
+  - Why: The person who asked should understand the result without opening the diff.
+  - If wrong: both texts are always stored, so nothing is lost.
+
+## Teams of agents (plan 7)
+
+- **T1** Every editing job that a person starts is done by a team: `/run`, `retep run`, and a to-do they start. One agent does those with `--solo` or `--profile read`, those from the phone, those the to-do list starts by itself, and those `retep do` starts for a project or a pull request.
+  - Why: The person should not have to ask for tests and a review. Where nobody is there to watch, a job should stay small, and a pull request's fix is one narrow task.
+  - If wrong: `--solo` for one job. The starts in `docommand.py` pass it themselves.
+- **T2** Codex works and tests, and Claude plans and reviews. `[team]` in `config.toml` changes that, and `--agent` puts one agent in every role.
+  - Why: No vendor checks only its own work.
+  - If wrong: change the setting.
+- **T3** If a piece clashes with other work, its worker does it again from the combined state, once. A second clash ends the job as stuck.
+  - Why: It is no fix round, because nothing was tested yet, but it must not go on forever.
+  - If wrong: more tokens are used, or a person has to say how to go on.
+- **T4** When one piece is in trouble, agents that run finish, and pieces that do not depend on it still start, except where the job is bound to fail.
+  - Why: Nothing good is lost, and nothing is spent on a job that cannot succeed.
+  - If wrong: a job ends later than it could.
+- **T5** A job may use 1,000,000 new tokens, over all its agents. That is for jobs of one agent too. The count begins anew when the person says what to do next, but not with an answer or an approval. `--limit 300k` changes it for one job, and `job_tokens` in `config.toml` for all.
+  - Why: A team can use far more than one agent without anybody noticing. The number is a guess.
+  - If wrong: change the setting. A job that stopped there keeps its work.
+- **T6** The copies of a team's agents are set aside when the job succeeds, or is stopped, discarded or cleared. In every other end they stay, and `jobs copies` counts them with the job's own. A team's copy is not offered while work of its agents, also of an earlier plan, is not in it. `watch`, `jobs <id>` and `review` name each branch with such work. They also name the files that git ignores and that only a worker's copy had when it was set aside. `jobs copies` names them before it asks, and the note of a discarded team has them too.
+  - Why: The job can go on with them. Each commit stays on its branch either way.
+  - If wrong: they take disk space until the job is finished, discarded or cleared.
+- **T7** An ignored folder that a tool marked as its own keeps no copy: one with a `pyvenv.cfg` or `CACHEDIR.TAG`, `node_modules` and `.next` with the file their tool writes, and `.egg-info`. That holds also where the folder ignores itself with a `.gitignore` in it, if git tracks nothing there. A `.env`, `*.env` or `.envrc` file in it, or something with its own git, still keeps the copy. Before anything is moved, and in the job's note, the folders that were not looked into are named. So does any other ignored file, also in `dist` or `build` without a mark. What pytest compiled from a test that is there counts as compiled (I60).
+  - Why: Setup makes about 2 GB in each copy, so none could ever go. A mark is written by the tool, while a name can be anybody's.
+  - If wrong: a file that somebody put there, or a package changed by hand, goes along. The folder is only moved, so it is still there.
+- **T8** Lists, notifications and `review` show a team as one job. `watch` shows its agents, also those that have not started, and `watch` and `logs` name the ID of each agent's own log.
+  - Why: The person asked for one thing. Who does what matters only when they look.
+  - If wrong: the agents' jobs are stored like any other, so a list can show them.
+- **T9** A job that ended for a reason of its own is named by that reason, not by its state: stuck, stopped at your limit, not reviewed, plan used up, needs your answer, and done, not tested.
+  - Why: "failed" says neither what happened nor what to do, and work that nobody tested must not look finished.
+  - If wrong: `render.ENDING_WORDS` has them all in one place.
+- **T10** The stored report of a team says what happened, and neither what to do next nor where work was left. Each screen adds that from the state that the job has by then.
+  - Why: A job is merged, cleared or discarded later, and a command that worked when the team ended is then refused.
+  - If wrong: a report read by itself, as on the phone, leads to `retep jobs <id>` for the rest.
+
 ## Claude Code (plan 4)
 
 C1 to C6 are in the [plan](superpowers/plans/2026-12-22-retep-4-claude.md#decisions).
+
+## Goals (plan 8)
+
+- **G1** Fixed rules read a goal's words, and no model. They tell four kinds apart: a habit, a count, a value to reach (the "measure") and a goal with steps. "By end of year" means the coming year in December, and a count without a date runs to that day too. The line that is shown before saving says the date.
+  - Why: It is instant, costs nothing, and keeps the words on this Mac.
+  - If wrong: `goals edit <goal> <words>` says it anew.
+- **G2** When the rules are unsure, the goal becomes a plain one with steps, without a number or a date, with a hint. It is never an error.
+  - Why: A guessed target or day would show the person as behind on something they never said.
+  - If wrong: the person adds the number or the day with `goals edit`.
+- **G3** Goals and entries stay on this Mac. Retep gives them to no model and no agent: not to `ask` (also with `--personal`), `status --explain`, `work`, the search for to-dos, a job, `context`, the phone or its log. An error about goals is logged by its kind only. Only `goals`, `today` and the evening notification show them, and `today` never puts one in DO FIRST.
+  - Why: A resolution is more private than a task, and nothing Retep does for an agent needs one. SQLite and others put what they read into the text of an error.
+  - If wrong: `tests/test_goals_private.py` lists each way out.
+  - Left: the evening notification shows habits' titles on the Mac's screen. A session that the person opened, and that may read their files, can read Retep's database and typing history like any other file. One that runs `retep today` or `retep goals` reads the goals, as it can read the to-dos.
+- **G4** A daily habit asks for every day, also after a missed one. In the week a habit is added, it asks for no more days than are left of that week, and that week breaks no streak.
+  - Why: A missed day should not end the reminders, and a habit added on a Saturday is not behind at once.
+  - If wrong: `goals drop <goal>` ends the reminders and keeps the history.
+- **G5** What is typed about goals is kept in the typing history, as what is typed about to-dos is.
+  - Why: The up arrow is how a log is repeated, and the file is readable only by the person.
+  - If wrong: `interface._History` is the only place that decides.

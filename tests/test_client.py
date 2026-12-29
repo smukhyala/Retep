@@ -9,7 +9,7 @@ from http.server import BaseHTTPRequestHandler
 
 import pytest
 
-from retep import paths
+from retep import client, paths
 from retep.client import Client, DaemonUnavailable, NoAnswer, RequestFailed
 
 
@@ -75,6 +75,17 @@ def test_stale_socket_raises_unavailable(short_home):
         Client().get("/health")
     with pytest.raises(DaemonUnavailable):
         Client().post("/refresh")
+
+
+def test_a_route_the_daemon_does_not_have_is_told_from_a_refusal(server):
+    server.reply = b'{"detail": "Not Found"}'
+    server.status = 404
+    with pytest.raises(client.NoRoute):
+        Client().get("/projects/start?name=app")
+    server.status = 400
+    with pytest.raises(RequestFailed) as refused:
+        Client().get("/projects/start?name=app")
+    assert type(refused.value) is RequestFailed
 
 
 def test_get_returns_the_answer(server):

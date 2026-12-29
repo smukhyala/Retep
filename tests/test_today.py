@@ -1,17 +1,21 @@
 import json
 import time
+from datetime import date, datetime
 
 import httpx
 import pytest
 from fastapi.testclient import TestClient
+from rich.cells import cell_len
 from rich.console import Console
 
-from retep import askcommand, client, commands, connectcommands, daemon, docommand, github, granola, keychain, paths, render, repl, today
+from retep import askcommand, client, commands, connectcommands, daemon, docommand, github, goalreading, goalroutes, granola, home, keychain, paths, render, repl, today
+from retep import config as settings
 from retep.collectors import granola as notes_collector
 from retep.collectors.base import Context
 from retep.collectors.school import SchoolCollector
 from retep.config import Config
 from retep.explain import ask_input
+from retep.goalstore import GoalStore
 from retep.models import Fact, Job, Report
 from retep.reasoner import base as reasoners
 from retep.status import StatusView
@@ -158,23 +162,25 @@ def test_work_that_seems_done_is_shown_but_not_put_first():
 
 
 def test_what_is_due_is_one_list_in_which_everything_is_once():
-    work = {**assignment("Problem set", NOW + 5 * 3600), "url": "https://c/1"}
-    essay = {**assignment("Essay", NOW + 3 * DAY), "url": "https://c/2", "elsewhere": True}
-    told = {**assignment("Told", NOW - DAY), "url": "https://c/3", "elsewhere": True}
+    # Ten on a Thursday, wherever this runs.
+    now = datetime(2026, 5, 28, 10).timestamp()
+    work = {**assignment("Problem set", now + 5 * 3600), "url": "https://c/1"}
+    essay = {**assignment("Essay", now + 3 * DAY), "url": "https://c/2", "elsewhere": True}
+    told = {**assignment("Told", now - DAY), "url": "https://c/3", "elsewhere": True}
     known = {"category": "School", "source": "canvas"}
     todos = [
         todo_item(4, "Problem set (MATH 1)", work["due_at"], found_due=work["due_at"], source_key="https://c/1", **known),
-        todo_item(5, "Essay (MATH 1)", NOW + 3600, found_due=essay["due_at"], source_key="https://c/2", **known),
+        todo_item(5, "Essay (MATH 1)", now + 3600, found_due=essay["due_at"], source_key="https://c/2", **known),
         todo_item(6, "Told (MATH 1)", told["due_at"], found_due=told["due_at"], source_key="https://c/3", **known),
-        todo_item(7, "Send the form", NOW + 2 * DAY),
+        todo_item(7, "Send the form", now + 2 * DAY),
     ]
-    items = render.due_items(todos, [work, essay, told], NOW)
+    items = render.due_items(todos, [work, essay, told], now)
     assert [item["id"] for item in items] == [5, 4, 7], "told is past, and Canvas cannot tell if it was done"
     clock = time.strftime("%H:%M", time.localtime(work["due_at"]))
     assert [item["when"] for item in items] == ["today", f"today {clock}", "Saturday"]
-    chosen = today.pick({"jobs": [], "todos": todos, "canvas": {"assignments": [work, essay, told]}}, NOW)
-    assert today.first_things(chosen, NOW)[0] == "Do Essay for MATH 1 (your day: today)"
-    text = show(today.render_today(chosen, {}, NOW))
+    chosen = today.pick({"jobs": [], "todos": todos, "canvas": {"assignments": [work, essay, told]}}, now)
+    assert today.first_things(chosen, now)[0] == "Do Essay for MATH 1 (your day: today)"
+    text = show(today.render_today(chosen, {}, now))
     assert text.count("Essay (MATH 1) · hand in elsewhere") == 1 and "Told" not in text
 
 
@@ -234,7 +240,7 @@ def test_today_shows_the_rest_when_a_source_fails(monkeypatch, capsys):
         def get(self, path):
             answers = {
                 "jobs": {"jobs": []}, "todos": {"items": []}, "status": {"active": [], "refreshed_at": None},
-                "google": {"accounts": []},
+                "google": {"accounts": []}, "goals": {"goals": []},
             }
             return answers[path.strip("/")]
 
@@ -254,7 +260,7 @@ def test_today_shows_the_rest_when_a_source_fails(monkeypatch, capsys):
 def test_today_is_calm_without_githubs_program(monkeypatch, capsys):
     class Daemon:
         def get(self, path):
-            return {"jobs": [], "items": [], "active": [], "refreshed_at": None, "accounts": [], "site": None, "checked_at": None}
+            return {"jobs": [], "items": [], "active": [], "refreshed_at": None, "accounts": [], "site": None, "checked_at": None, "goals": []}
 
         def post(self, path, body=None, timeout=0):
             return self.get(path)
@@ -501,3 +507,187 @@ def test_a_secret_in_a_task_is_masked_before_the_task_is_cut():
     job = Job("7f3a01", "p2", "ap", task, "codex", "edit", "cli", "local", "succeeded", 5.0)
     facts, _ = ask_input("What now?", view, [], [job], False)
     assert "ghp_" not in facts[0].value["task"]
+
+
+# Goals. Every goal here is made up.
+
+WEDNESDAY = date(2026, 12, 30)
+AT = datetime(2026, 12, 30, 12).timestamp()
+
+
+@pytest.fixture
+def goal_store(retep_home):
+    made = GoalStore(paths.db_path())
+    yield made
+    made.close()
+
+
+def add_goal(goal_store, words, added=date(2026, 12, 1)):
+    day = datetime(added.year, added.month, added.day, 12).timestamp()
+    return goal_store.add(goalreading.parse(words, added)[0], day)["id"]
+
+
+def as_sent(goal_store):
+    """Return the goals as the daemon sends them on the day AT."""
+    found = []
+    for goal in goal_store.goals():
+        found.append(goalroutes.shown(goal_store, goal, WEDNESDAY))
+    return json.loads(json.dumps(found, default=str))
+
+
+def goals_section(chosen, width):
+    """Return the lines of the GOALS section of a window of so many columns."""
+    console = Console(width=width, color_system=None, record=True)
+    console.print(today.render_today(chosen, {}, AT, width))
+    text = console.export_text()
+    if "\nGOALS" not in text:
+        return []
+    lines = []
+    # Without the heading's line.
+    for line in text.split("\nGOALS")[1].split("\n\n")[0].split("\n")[1:]:
+        if line:
+            lines.append(line.rstrip())
+    return lines
+
+
+def five_that_need_something(goal_store):
+    """One goal of each sort that today names, and some that it does not."""
+    add_goal(goal_store, "Visit 10 museums by 12/20", date(2026, 12, 1))  # 1: its date has passed
+    add_goal(goal_store, "Bake 40 cakes by end of March", date(2026, 10, 1))  # 2: behind
+    add_goal(goal_store, "Swim daily")  # 3: needs today
+    add_goal(goal_store, "Practise the accordion piece for the spring concert daily")  # 4: needs today
+    add_goal(goal_store, "Write 4 poems by 12/10", date(2026, 12, 1))  # 5: its date has passed
+    done = add_goal(goal_store, "Stretch daily")  # 6: logged today
+    goal_store.log(done, WEDNESDAY, 1, AT)
+    add_goal(goal_store, "Sing 3x a week")  # 7: there is still time this week
+    add_goal(goal_store, "Learn to juggle")  # 8: nothing to say
+
+
+def test_today_names_three_goals_the_most_pressing_first(goal_store):
+    five_that_need_something(goal_store)
+    due = todo_item(1, "Send the form", AT + 3600)
+    chosen = today.pick({"jobs": [], "todos": [due], "goals": as_sent(goal_store)}, AT)
+    assert [goal["id"] for goal in chosen["goals"]] == [3, 4, 2, 1, 5]
+    for thing in today.first_items(chosen, AT):
+        assert thing["kind"] == "todo", "a goal is never to be done first"
+    text = show(today.render_today(chosen, {}, AT, 140))
+    assert text.index("DUE THIS WEEK") < text.index("\nGOALS\n")
+    lines = goals_section(chosen, 80)
+    assert len(lines) == 3
+    assert lines[0].split() == ["3", "Swim", "needed", "today"]
+    assert lines[1].startswith("  4  Practise the accordion")
+    assert lines[2].startswith("  2  Bake 40 cakes") and "behind" in lines[2]
+    assert lines[2].endswith(" … and 2 more: goals")
+    assert lines[0].index("needed") == lines[1].index("needed") == lines[2].index("19 behind"), "one column"
+
+
+@pytest.mark.parametrize("width", [140, 80, 60, 50, 49, 45, 40])
+def test_a_goal_takes_one_line_and_its_title_is_cut_to_fit(goal_store, width):
+    five_that_need_something(goal_store)
+    chosen = today.pick({"jobs": [], "goals": as_sent(goal_store)}, AT)
+    lines = goals_section(chosen, width)
+    assert len(lines) == 3, lines
+    for line in lines:
+        assert cell_len(line) <= width, line
+    console = Console(width=width, color_system=None, record=True)
+    console.print(today.render_today(chosen, {}, AT, width))
+    text = console.export_text()
+    assert text.count("… and 2 more: goals") == 1
+    # Where the last line has no room for it, the heading says it.
+    on_heading = "\nGOALS … and 2 more: goals\n" in text
+    assert on_heading != lines[2].endswith(" … and 2 more: goals")
+    assert on_heading == (width < 45), text
+
+
+def test_what_a_goal_needs_is_said_briefly(goal_store):
+    add_goal(goal_store, "Sing 3x a week")
+    add_goal(goal_store, "Bake 40 cakes by end of March", date(2026, 10, 1))
+    add_goal(goal_store, "Visit 10 museums\x1b[2J by 12/20")
+    goal_store.log(1, date(2026, 12, 28), 1, AT)
+    saturday = datetime(2027, 1, 2, 12).timestamp()
+    sent = []
+    for goal in goal_store.goals():
+        sent.append(goalroutes.shown(goal_store, goal, date(2027, 1, 2)))
+    chosen = today.pick({"jobs": [], "goals": json.loads(json.dumps(sent, default=str))}, saturday)
+    text = show(today.render_today(chosen, {}, saturday, 140))
+    assert "needed today · 1 of 3 this week" in text
+    assert "behind · " in text and " a " in text.split("behind · ")[1]
+    assert "date passed" in text and "\x1b" not in text and "more: goals" not in text
+
+
+def test_nothing_is_said_of_goals_that_need_nothing(goal_store):
+    assert goals_section(today.pick({"jobs": []}, AT), 80) == []
+    add_goal(goal_store, "Learn to juggle")
+    done = add_goal(goal_store, "Stretch daily")
+    goal_store.log(done, WEDNESDAY, 1, AT)
+    chosen = today.pick({"jobs": [], "goals": as_sent(goal_store)}, AT)
+    assert chosen["goals"] == [] and "GOALS" not in show(today.render_today(chosen, {}, AT))
+
+
+class QuietDaemon:
+    """Has nothing to tell but its goals. What it is asked is kept."""
+
+    asked = []
+    goals = []
+    trouble = None
+
+    def get(self, path):
+        type(self).asked.append(path)
+        if path == "/goals":
+            if self.trouble is not None:
+                raise self.trouble
+            return {"goals": self.goals}
+        return {"jobs": [], "items": [], "active": [], "refreshed_at": None, "accounts": [], "site": None, "checked_at": None}
+
+    def post(self, path, body=None, timeout=0):
+        return self.get(path)
+
+
+@pytest.fixture
+def quiet_daemon(monkeypatch):
+    monkeypatch.setattr(QuietDaemon, "asked", [])
+    monkeypatch.setattr(client, "Client", QuietDaemon)
+    monkeypatch.setattr(github, "my_work", work)
+    return QuietDaemon
+
+
+def test_today_asks_for_goals_and_json_holds_them(goal_store, quiet_daemon, monkeypatch, capsys):
+    add_goal(goal_store, "Swim daily")
+    monkeypatch.setattr(quiet_daemon, "goals", as_sent(goal_store))
+    assert today.run_today([], True) == 0
+    answer = json.loads(capsys.readouterr().out)
+    assert [goal["title"] for goal in answer["goals"]] == ["Swim"] and answer["first"] == []
+    assert today.run_today([], False) == 0
+    assert "GOALS" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("trouble", [client.RequestFailed("The goals could not be read."), client.NoRoute("Not Found"), client.NoAnswer()])
+def test_goals_that_cannot_be_read_leave_the_rest_of_today_as_it_is(quiet_daemon, monkeypatch, capsys, trouble):
+    monkeypatch.setattr(quiet_daemon, "trouble", trouble)
+    assert today.run_today([], False) == 0
+    said = capsys.readouterr().out
+    assert "GOALS" not in said and "Problem" not in said and "Your goals could not be read. What is wrong: goals" in said
+    assert today.run_today([], True) == 0
+    answer = json.loads(capsys.readouterr().out)
+    assert answer["goals"] == [] and answer["problems"] == {}
+
+
+def test_nothing_presses_is_not_said_above_what_is_needed(goal_store):
+    assert "Nothing presses" in show(today.render_today(today.pick({"jobs": []}, AT), {}, AT))
+    add_goal(goal_store, "Swim daily")
+    chosen = today.pick({"jobs": [], "goals": as_sent(goal_store)}, AT)
+    said = show(today.render_today(chosen, {}, AT))
+    assert "needed today" in said and "Nothing presses" not in said
+
+
+def test_only_today_itself_asks_for_goals(quiet_daemon):
+    today.read(("google", "canvas"))
+    assert "/goals" not in quiet_daemon.asked
+
+
+def test_the_opening_screen_shows_no_goals(store, goal_store):
+    add_goal(goal_store, "Swim daily")
+    settings.save(Config(roots=[], exclude=[]))
+    stored = home.read(AT)
+    text = show(home.render_home(stored, AT))
+    assert stored["chosen"]["goals"] == [] and "Swim" not in text and "GOALS" not in text

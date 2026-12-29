@@ -168,7 +168,7 @@ def _jobs(job_store: JobStore | None) -> list[Job]:
     if job_store is None:
         return []
     # One query, so a job that changes state meanwhile is neither lost nor listed twice.
-    found = job_store.jobs_in(JOB_STATES)
+    found = job_store.own_jobs_in(JOB_STATES)
     found.sort(key=_state_order)
     return found
 
@@ -178,7 +178,7 @@ def _to_review(job_store: JobStore | None, now: float) -> list[Job]:
     if job_store is None:
         return []
     found = []
-    for job in job_store.jobs_in(["succeeded"]):
+    for job in job_store.own_jobs_in(["succeeded"]):
         waits = job.changed_files and job.branch and not job.pull_request and not job.has_landed()
         if waits and (job.finished_at or 0) > now - REVIEW_DAYS * SECONDS_PER_DAY:
             found.append(job)
@@ -191,7 +191,7 @@ def _ended(job_store: JobStore | None, now: float) -> list[Job]:
     if job_store is None:
         return []
     found = []
-    for job in job_store.jobs_in(["succeeded", "failed"]):
+    for job in job_store.own_jobs_in(["succeeded", "failed"]):
         has_news = job.state == "failed" or not job.changed_files
         if has_news and not job.has_landed() and (job.finished_at or 0) > now - ENDED_DAYS * SECONDS_PER_DAY:
             found.append(job)
@@ -204,10 +204,14 @@ def _state_order(job: Job) -> int:
 
 
 def _job_attempts(job_store: JobStore | None, jobs: list[Job]) -> dict[str, dict]:
-    """Return the latest attempt's agent and start for each running job."""
+    """Return the latest attempt's agent and start for each running job, and a team's own start."""
     result = {}
     for job in jobs:
         if job.state != "running":
+            continue
+        if job.is_team:
+            # Its own job has no attempts, so all of it counts.
+            result[job.id] = {"agent": job.done_by(), "started_at": job.created_at}
             continue
         attempts = job_store.attempts(job.id)
         if attempts:

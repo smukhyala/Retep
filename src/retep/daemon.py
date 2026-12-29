@@ -6,8 +6,10 @@ Routes, all JSON. This is the contract between daemon, client and commands:
                             where code is the launcher.code_version() it was started with
     GET  /status            status.to_dict(StatusView)
     POST /refresh           waits, joining a run in progress; returns the same as GET /status
-    GET  /projects          {"projects": [{"id", "name", "kind", "path", "missing", "checkouts"}]}
-                            where checkouts is a count
+    GET  /projects          {"projects": [{"id", "name", "kind", "path", "missing", "checkouts"}],
+                            "looking": bool}, where checkouts is a count. Without any project,
+                            it waits for the first look since the start. looking says that
+                            this takes longer
     POST /projects          body {"path"}; saves it to Config.extra, refreshes, returns GET /projects
     POST /projects/relink   body {"name", "path"}; refreshes, returns GET /projects
     POST /explain           {"statements": [{"text", "fact_ids"}], "facts": [Fact], "error": str | null}
@@ -19,7 +21,7 @@ Routes, all JSON. This is the contract between daemon, client and commands:
 
 The routes for jobs are listed in jobroutes, those for phone access in phoneroutes, and
 those for the folders Retep looks in in folders, those for Canvas in canvasroutes,
-those for Google in googleroutes, those for to-dos in todoroutes, those for finished work, notes and notifications in
+those for Google in googleroutes, those for to-dos in todoroutes, those for goals in goalroutes, those for finished work, notes and notifications in
 workroutes, and those for Granola and school in connectroutes.
 
 A request that cannot be done answers 400 with {"detail": "<one line to show>"}.
@@ -35,6 +37,7 @@ import time
 from collections.abc import Callable, Iterator
 from contextlib import asynccontextmanager, contextmanager
 from dataclasses import asdict
+from datetime import date
 from pathlib import Path
 
 import uvicorn
@@ -45,7 +48,7 @@ from pydantic import BaseModel, Field
 
 from retep import collectors  # noqa: F401  (registers the built-in collectors)
 from retep import config as settings
-from retep import folders, launcher, liveconfig, paths, processes, status
+from retep import folders, launcher, liveconfig, paths, processes, setupcheck, status
 from retep.awake import KeepAwake, is_on_power, start_caffeinate
 from retep.canvasroutes import add_canvas_routes
 from retep.channel.folder import FolderChannel
@@ -54,6 +57,8 @@ from retep.config import Config
 from retep.evening import Evening
 from retep.explain import ask_input, explain_input
 from retep.connectroutes import add_connect_routes
+from retep.goalroutes import add_goal_routes, shown as shown_goal
+from retep.goalstore import GoalStore
 from retep.googleroutes import add_google_routes
 from retep.harvester import Harvester
 from retep.inbox import Inbox
@@ -118,6 +123,7 @@ def create_app(
     awake: KeepAwake | None = None,
     notifier: Notifier | None = None,
     harvester: Harvester | None = None,
+    goals: GoalStore | None = None,
 ) -> FastAPI:
     """Build the application around an open store.
 
@@ -135,9 +141,16 @@ def create_app(
         )
         loop.start()
         try:
+            # What a killed daemon left of its checks is cleaned up beside all else.
+            setupcheck.start(store.projects())
+        except Exception:
+            log.exception("the setup checks could not be cleaned up")
+        try:
             yield
         finally:
             stop.set()
+            # Their commands run in sessions of their own, and would outlive this.
+            setupcheck.stop_all()
             reasoners.get_reasoner(REASONER).stop()
             loop.join(SHUTDOWN_WAIT)
 
@@ -162,9 +175,15 @@ def create_app(
     def health() -> dict:
         return {"ok": True, "pid": os.getpid(), "code": code}
 
+    def status_now() -> dict:
+        answer = status.to_dict(current_view())
+        for job in [*answer["jobs"], *answer["to_review"], *answer["ended"]]:
+            job["simple"] = config.eli5
+        return answer
+
     @app.get("/status")
     def get_status() -> dict:
-        return status.to_dict(current_view())
+        return status_now()
 
     @app.post("/refresh")
     def post_refresh():
@@ -172,11 +191,13 @@ def create_app(
             refresher.run()
         except Exception as error:
             return _refusal(f"The refresh failed: {_one_line(error)}")
-        return status.to_dict(current_view())
+        return status_now()
 
     @app.get("/projects")
     def get_projects() -> dict:
-        return _project_list(store)
+        # In a new home, the first look may not be over yet.
+        is_over = store.projects() != [] or refresher.wait_for_first_look()
+        return {**_project_list(store), "looking": not is_over}
 
     @app.post("/projects")
     def add_project(body: AddRequest):
@@ -282,12 +303,14 @@ def create_app(
     add_google_routes(app, store, config)
     add_connect_routes(app, store, config)
     if runner is not None and jobs is not None:
-        add_routes(app, runner, jobs, store)
-        add_work_routes(app, runner, jobs, store)
+        add_routes(app, runner, jobs, store, config, refresher.look)
+        add_work_routes(app, runner, jobs, store, config)
     if notifier is not None:
         add_notify_routes(app, notifier, config)
     if harvester is not None:
         add_todo_routes(app, harvester, config)
+    if goals is not None:
+        add_goal_routes(app, goals)
     if inbox is not None and awake is not None:
         add_phone_routes(app, inbox, awake, config)
 
@@ -318,6 +341,16 @@ def _due(store: Store, config: Config, harvester: Harvester, now: float) -> list
         if not assignment["off_list"]:
             assignments.append(assignment)
     return due_items(view.todos, assignments, now)
+
+
+def _open_habits(goals: GoalStore, now: float) -> list[str]:
+    """Return the titles of the habits that need today and are not logged."""
+    today = date.fromtimestamp(now)
+    titles = []
+    for goal in goals.goals():
+        if shown_goal(goals, goal, today)["progress"]["needs_today"]:
+            titles.append(goal["title"])
+    return titles
 
 
 def serve() -> None:
@@ -372,15 +405,18 @@ def _serve_with_phone(
     inbox = Inbox(runner, jobs, store, config, FolderChannel)
     awake = KeepAwake(jobs, config, is_on_power, start_caffeinate)
     todos = TodoStore(paths.db_path())
+    goals = GoalStore(paths.db_path())
     harvester = Harvester(todos, store, config, runner, jobs, REASONER)
-    notifier.evening = Evening(lambda now: _due(store, config, harvester, now))
+    notifier.evening = Evening(
+        lambda now: _due(store, config, harvester, now), lambda now: _open_habits(goals, now)
+    )
     landing = Landing(jobs, store)
     try:
         landing.start()
         inbox.start()
         awake.start()
         harvester.start()
-        app = create_app(store, config, runner, jobs, inbox, awake, notifier, harvester)
+        app = create_app(store, config, runner, jobs, inbox, awake, notifier, harvester, goals)
         _make_server(app).run(sockets=[listener])
     finally:
         # The helper goes first: closing the inbox can take seconds.
@@ -393,6 +429,7 @@ def _serve_with_phone(
                 notifier.close()
                 harvester.close()
                 todos.close()
+                goals.close()
             finally:
                 inbox.close()
 

@@ -8,7 +8,7 @@ I had an AI agent sitting forgotten in a project for four months. Retep shows ev
 
 - **`retep today`**: calendar, assignments, important mail and pull requests on one screen, with what to do first.
 - **`retep status`**: every project and what was last done in it, found by looking at the disk. There is nothing to keep up to date.
-- **`retep run <project> <task>`**: an agent works in its own copy of the repository. Nothing is merged or pushed.
+- **`retep run <project> <task>`**: a team of agents works in its own copies of the repository: one plans, others do the work, and others test and review it. Nothing is merged or pushed.
 - **`retep agents`** and **`retep usage`**: which agents are open, and what is left of each plan.
 - **`retep ask <question>`**: an answer from those facts, with its sources.
 
@@ -54,12 +54,17 @@ Every command works in the shell, as `retep status`, and in the interface, as `/
 | `assignments` | List what is not handed in on Canvas. Canvas is slow, so an answer under two minutes old is shown again. `--refresh` asks in any case |
 | `connect google` | Connect Gmail and Google Calendar for reading, with a Google client of your own. It explains the steps. `connect google add` adds another account, such as a school one, which needs a client of its own. `connect google <address>` signs in again. With `--mail-only`, Retep asks for no access to that account's calendar |
 | `connect google off [<address>]` | Take the access back and remove the sign-in |
-| `today` | The day on one screen, with to-dos and Canvas work as one list, and up to three things to do first, chosen by rules without a model |
+| `today` | The day on one screen, with to-dos and Canvas work as one list, and up to three things to do first, chosen by rules without a model. Below what is due, up to three goals: habits that need today, then what is behind, then goals whose day has passed |
 | `week` | The next seven days, day by day: events, what is due, and free time between 09:00 and 21:00. It says so when a calendar is missing or was not read lately |
 | `ask <question>` | Codex answers from facts about projects and jobs, and says which. Only with `--personal` do to-dos, calendar, assignments, mail subjects, course file names and note titles go along, for that one question |
 | `connect school <folder>`, `connect school off` | Choose a folder with a folder per term in it, such as `Fall2026`. Nothing else in it is looked at |
 | `work <what you need to do>` | Sort what you say into your to-do list, with dates and categories |
 | `todo`, `todo all` | What is due and new, or everything by category. `todo <number>` shows one, and `todo week` looks back on the week, with projects and jobs. Also `add`, `complete`, `assign date`, `move`, `delete`, `run` and `auto` |
+| `triage` | Go through to-dos that are late, that Retep found and you have not decided about, or that were forgotten, and Canvas work without a due date, one by one: done, a new day, keep, drop or skip. Uses no model. `--json` only lists |
+| `goals`, `goals all`, `goals <goal>` | How your habits, yearly goals and resolutions stand, also finished and dropped ones, or one of them with its history. A goal is named by its number or by words of its title. No model reads any of it |
+| `goals add <words>` | Add a goal in your own words, such as `Swim 3x a week`, `Read 20 books by end of year`, `Get to 70 kg by March 1` or `Learn piano (scales, one sonata)`. It shows how it was understood before it saves. Several lines are several goals, and without words it asks for them |
+| `goals done <goal> [day]`, `goals log <goal> <number> [day]` | Log a day of a habit, or a number, for today or one of the last 31 days, such as `yesterday`, `mon`, `4 Jan`, `1/4` (month first) or `2 days ago`. What is not understood is refused and logs nothing. A run, in a distance or as a habit, also counts as a day of a habit with "cardio" in its name, and `undo` takes back both. `goals done <goal> <step>` finishes a step, and `goals done <goal> all` the goal itself |
+| `goals step <goal> <words>`, `edit <goal> <words>`, `drop <goal>`, `open <goal>`, `undo` | Add a step, say a goal anew, take one off the list, take up a finished or dropped one again, or take back what was logged, finished, dropped or opened last. If the last change was a new goal, a new step or an edit, `undo` changes nothing and says how to change that. What was logged stays |
 | `harvest`, `harvest mail <id>` | Find to-dos in notes you copied, or in one mail |
 | `do <number>` | Act on one of the things that `today` or the opening screen put first, whichever you saw last. It opens it, or suggests a job and asks before starting it |
 | `school` | List courses by term, and the documents changed last. Only names and dates are read |
@@ -86,10 +91,12 @@ Every command works in the shell, as `retep status`, and in the interface, as `/
 | `projects relink <name> <path>` | Reconnect a project that moved |
 | `projects allow <name>` | Let agents run in a project, after showing its folder and setup command. `--setup CMD` or `--no-setup` replaces the proposed command |
 | `projects disallow <name>` | Refuse new jobs there |
-| `run <project> <task>` | Start a job. Options: `--profile read`, `edit` (the default) or `edit+network`, `--from REF`, `--agent codex` (the default) or `claude`, `--model NAME` in that agent's own words, `--follow`. With `--follow` it exits with 1 unless the job succeeds |
+| `projects check <name>` | Try the setup command in a fresh copy, without an agent, for at most 15 minutes. The copy is deleted, unless a volume is mounted in it or something else is in the way, which it then says, and the output of the newest check is kept. On a commit that is not on a branch of your own, it asks first |
+| `run <project> <task>` | Start a job, which a team of agents does. In a terminal, it first asks what it needs to, such as whether agents may run there. Options: `--profile read`, `edit` (the default) or `edit+network`, `--from REF`, `--solo` for a single agent, as with `--profile read`, `--limit 300k` for the most new tokens it may use (1M without it), and `--agent codex` or `claude` for one of them in every role, `--model NAME` in that agent's own words, `--follow`. With `--follow` it exits with 1 unless the job succeeds |
 | `jobs`, `jobs <project>`, `jobs <id>` | List jobs, newest first, also those of one project alone, or show one with its report, branch, changed files and next step |
-| `jobs copies` | Show the copies that finished jobs left, with their sizes, and clear those whose work is merged, after asking. One with uncommitted or unmerged work stays. `--json` only lists |
-| `review`, `review <id>` | List the jobs whose changes wait for you, or show what one changed, then run the tests, open a pull request, ask for a fix or discard the work. Each asks first. `--diff` prints the changes at once |
+| `watch`, `watch <id>` | Watch the newest running job, or one job: how it stands, who works on it, what each agent does, the tokens used, and what is left of your plans. Arrow keys choose an agent, Enter shows its details, and `q`, Esc or Ctrl-C leaves without stopping anything. An ended job is printed once, with its details and the next command. Without a terminal or with `--json`, any job is printed once |
+| `jobs copies` | Show the copies that finished jobs left, with their sizes, and set aside those with no work that is only there, after asking. A team's copies are one row, and files that git ignores and only an agent's copy has are named before it asks. A copy stays if it has uncommitted or unmerged work, ignored files or metadata that your own folder lacks, or a program using it. Folders that a tool marked as its own, such as `.venv` and `node_modules`, do not count, unless a `.env` is in them. Retep names them as not looked into. Retep only moves copies to `~/.retep/worktrees/set-aside`. It never deletes them, so freeing the space is up to you. `--json` only lists |
+| `review`, `review <id>` | List the jobs whose changes wait for you, or show what one changed, then run the tests, open a pull request, ask for a fix or discard the work, which sets its branch and copy aside. Each asks first. `--diff` prints the changes at once |
 | `handoff <project or id>` | Go on with a Claude session in Codex, or the other way, in the same folder. `--show` prints what the other agent would be told, `--to` chooses it |
 | `remember <project> <note>`, `remember` | Keep a note that every new agent job there gets, or list the notes. `--everywhere` is for all projects |
 | `forget <number>` | Remove a note |
@@ -97,14 +104,16 @@ Every command works in the shell, as `retep status`, and in the interface, as `/
 | `context setup`, `context setup off` | Tell the Claude and Codex sessions you open yourself to ask for it, by a few lines in `~/.claude/CLAUDE.md` and `~/.codex/AGENTS.md`, or remove those. Shows them and asks first |
 | `sessions`, `sessions <project>`, `sessions <id>` | List your earlier Claude and Codex conversations, or show one with the command to go on with it |
 | `sessions find <words>` | Search them, on this Mac only. `--days N` looks further back |
+| `last`, `last <number>` | Go back to what you did last: a job you started or looked at, or a question with its answer. Opening Retep shows the last three. The last five are kept, only on this Mac, and no question asked with `--personal` |
 | `logs <id>` | Show a job's events. `--follow` keeps watching, and Ctrl-C ends only the watching. `--raw` shows all output of the setup command and the agent |
 | `stop <id>` | Stop a job, or drop an interrupted one. Its work is kept |
 | `resume <id> [message]` | Give a job another attempt. `--agent A` hands it to another agent. `--after-reset` is for a job whose plan was used up: it goes on by itself once the plan has reset |
 | `approve <id>` | Show what a job asks for, then approve or refuse it. Needs a terminal |
 | `inbox` | Say whether jobs are taken from iCloud Drive, from which folder, and any problem |
 | `inbox on [folder]`, `inbox off` | Turn that on, after asking, or off. Files stay |
+| `eli5`, `eli5 on`, `eli5 off` | Say or change whether a job's result is shown in simple words first (the default) or starts with the technical version. It changes how earlier jobs read too |
 | `notify`, `notify on`, `notify off` | Notifications on this Mac when a job ends, an agent needs you or a plan runs low. `notify test` shows one |
-| `notify evening <hour>`, `notify evening off` | With notifications on, one an evening tells what is due by the next night and still open. From 19:00, unless you choose another hour |
+| `notify evening <hour>`, `notify evening off` | With notifications on, one an evening tells what is due by the next night and still open, and names habits that need today and are not logged. From 19:00, unless you choose another hour |
 | `awake`, `awake on`, `awake off` | Show or change whether the Mac is kept awake |
 | `doctor` | Check the installation, changing nothing |
 | `daemon` | Say whether the background service runs |
@@ -122,19 +131,22 @@ Everything Retep stores is in `~/.retep`; set `RETEP_HOME` to move it. Settings 
 retep projects allow engine                   # once per project
 retep run engine "Fix the failing parser test"
 retep jobs                                    # find the job's ID
-retep logs <id> --follow
+retep watch <id>
 ```
 
+- In a terminal, `run` does not refuse a project that is not allowed yet: it asks what `projects allow` asks, and after a yes starts your task. In a folder without a repository, a job that is to edit lists the repositories inside, and the folder itself for reading only. Without a terminal, or with `--json`, `run` refuses both.
+- An editing job is done by a team: an agent plans it, one to four do the parts, and others test and review the result. Problems go back to the workers at most twice; after that the job is shown as "stuck", with what was tried. Codex works and tests, and Claude plans and reviews, unless `[team]` in `config.toml` says otherwise. `--solo` uses one agent, which is faster, but nobody else checks its work. Jobs from the phone, those the to-do list starts by itself, and `do` on a project or pull request use one agent too.
+- `--limit 300k` stops a job at that many new tokens, over all its agents, and keeps the work so far. Without it, the limit is `job_tokens` in `config.toml`, which is 1,000,000.
 - In a repository, each job works in its own worktree on the branch `retep/<id>`. It starts from the last commit, so uncommitted changes are not included. Retep commits the result there, and never pushes, merges or touches your main folder.
 - A folder without a repository allows only `--profile read`, and only Codex.
-- Claude Code needs version 2.1.355 or newer, signed in. Set `default_agent = "claude"` in `config.toml` to use it for every job. It takes no jobs from the phone yet. Its log does not show how a command ended.
-- Two jobs run at once and the rest wait. Change `max_jobs` in `config.toml` for more.
+- Claude Code needs version 2.1.355 or newer, signed in. Set `default_agent = "claude"` in `config.toml` to use it for every job with one agent. It takes no jobs from the phone yet. Its log does not show how a command ended.
+- Two agents work at once and the rest wait. Change `max_jobs` in `config.toml` for more.
 - A job keeps running when you close the terminal or restart the daemon. Retep never starts the same attempt twice.
 - When an attempt ends or is stopped, Retep ends everything the agent started in its sandbox. A setup command has no sandbox: a program it leaves behind can go unnoticed if it detaches itself and hides or clears its environment, as macOS's own programs do. Do not start services in a setup command.
 - If the plan of its agent is used up, a job stops and says so, with the time of the reset if it is known. It goes on by itself only if you ask for that: `retep resume <id> --after-reset`. Until then it waits in the queue, also over a restart, and `resume` alone starts it at once. `stop` ends the job for good.
 - An agent cannot ask while it works. A job that needs more stops and appears under NEEDS YOU; `approve` grants the request for one attempt.
-- The setup command runs before a job's agent first starts, with network access and outside the agent's sandbox. If it fails or is interrupted, `resume` runs it again; once an agent has worked in the folder, it never runs.
-- Setup runs the code of the commit a job starts from. If that is the work of an earlier job which is on no branch of your own, `run` warns you, and a job from the phone is refused. Review such work first.
+- The setup command runs before a job's agent first starts, with network access and outside the agent's sandbox. If it fails, the agent goes on without it and is told, and the job's note says why; once setup is repaired, start a new job. A stop or an interruption during setup starts no agent, and `resume` of an interrupted job runs setup again. Once an agent has worked in the folder, setup never runs.
+- Setup runs the code of the commit a job starts from, so it runs by itself only on your own: a commit in a local branch, other than `retep/*`, or in the default branch of `origin`. Before it starts from anything else, such as a pull request's branch or the unmerged work of an earlier job, `run` names the command and the commit and asks. Your yes is for that commit only. Without it, also with `--json` or without a terminal, the agent works without setup and is told, and the job's note says why. A job from the phone or the to-do list is refused there if the project has a setup command. If you check out somebody's branch as a local one, it counts as yours.
 - Files committed to the project are in the worktree, including a committed `.env`, and the agent can read them. `run` warns about those too.
 
 ## From your phone

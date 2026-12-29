@@ -297,6 +297,12 @@ def suggest(plans: list[Plan], now: float) -> str | None:
     return f"Use {_title(plan.agent)} first: {left}."
 
 
+def left(plan: Plan) -> float | None:
+    """Return the percent left of a plan, or None if it names no window that counts all models."""
+    tightest = _tightest(plan)
+    return None if tightest is None else 100 - tightest.used
+
+
 def _tightest(plan: Plan) -> Window | None:
     best = None
     for window in plan.windows:

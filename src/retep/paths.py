@@ -2,6 +2,7 @@
 
 import ctypes
 import os
+import secrets
 import struct
 import sys
 from pathlib import Path
@@ -10,6 +11,7 @@ from pathlib import Path
 ATTR_BIT_MAP_COUNT = 5
 ATTR_CMN_FULLPATH = 0x08000000
 FULL_PATH_BYTES = 4096
+SET_ASIDE = "set-aside"
 
 
 def true_path(path: Path) -> Path:
@@ -89,11 +91,28 @@ def job_folder(job_id: str) -> Path:
 def attempt_folder(job_id: str, number: int) -> Path:
     """Return the folder of one attempt, creating it.
 
-    It holds launch.json, prompt.txt, schema.json, process.json, setup.log, output.jsonl,
-    errors.log, descendants.json, events.jsonl and result.json, the empty folder sandbox-mark,
-    and stop-requested once the person has asked for it to end.
+    It holds launch.json, prompt.txt, schema.json, process.json, setup.log, setup.json,
+    output.jsonl, errors.log, descendants.json, events.jsonl and result.json, the empty folder
+    sandbox-mark, stop-requested once the person has asked for it to end, and
+    limit-reached once Retep has, because the job used all the tokens it may. In a team, folders
+    changed-by-setup.<random> hold files of the copy that setup had changed and Retep replaced,
+    and made-by-setup.json names those that it added.
     """
     return _private_folder("jobs", job_id, "attempts", str(number))
+
+
+def setup_checks() -> Path:
+    """Return where the folders of setup checks are, without creating it."""
+    return location() / "setup-checks"
+
+
+def setup_check_folder(project_id: str) -> Path:
+    """Return the folder of a project's setup checks, creating it.
+
+    It holds setup.log of the newest one, the empty folder sandbox-mark, descendants.json,
+    and a note check-<hex>.json for each copy that is not removed yet.
+    """
+    return _private_folder("setup-checks", project_id)
 
 
 def temporary_folder(job_id: str) -> Path:
@@ -102,8 +121,67 @@ def temporary_folder(job_id: str) -> Path:
 
 
 def worktree_folder(job_id: str) -> Path:
-    """Return the folder for a job's worktree, creating it empty, which git accepts."""
-    return _private_folder("worktrees", job_id)
+    """Return where a job's worktree goes. Git creates it, below a folder only this person can read.
+
+    It is not created here, because a git that fails removes the folder it was given.
+    """
+    # Only the folder above may be a link. This one is never followed, also if it becomes one.
+    folder = _private_folder("worktrees").resolve() / _checked_name(job_id)
+    if folder.is_symlink():
+        raise RuntimeError(f"{folder} is a link, so it is not used.")
+    return folder
+
+
+def new_worktree_place(job_id: str) -> Path:
+    """Return a path for git to make a worktree at. Nothing is there, and nobody can guess it.
+
+    A git that fails deletes the folder it was making, with all in it. So it never makes one
+    where a person or a program could know to put something.
+    """
+    return Path(worktree_places(job_id) + secrets.token_hex(16))
+
+
+def worktree_places(job_id: str) -> str:
+    """Return what every new_worktree_place of a job begins with."""
+    return str(_private_folder("worktrees", "being-made").resolve() / _checked_name(job_id)) + "."
+
+
+def old_links() -> Path:
+    """Return the folder for .git files that were exchanged after a project moved."""
+    return _private_folder("worktrees", "old-links")
+
+
+def set_aside_root() -> Path:
+    """Return where the folders are that jobs no longer need, without creating it.
+
+    It is beside the jobs' own, so on the same disk, where moving a folder is a single step.
+    """
+    return location() / "worktrees" / SET_ASIDE
+
+
+def new_set_aside_folder(job_id: str) -> Path:
+    """Return an empty folder below set_aside_root for a job, creating it unless one is left over.
+
+    One that is empty is used again, and never removed: it may have been given tags or an
+    access list, which removing it would lose.
+    """
+    root = _private_folder("worktrees", SET_ASIDE).resolve()
+    number = 1
+    while True:
+        folder = root / (job_id if number == 1 else f"{job_id}.{number}")
+        try:
+            folder.mkdir(mode=0o700)
+            return folder
+        except FileExistsError:
+            if folder.is_dir() and not folder.is_symlink() and not os.listdir(folder):
+                return folder
+            number += 1
+
+
+def _checked_name(name: str) -> str:
+    if name in ("", ".", "..") or "/" in name:
+        raise ValueError(f'"{name}" is not a folder name.')
+    return name
 
 
 def _private_folder(*names: str) -> Path:
@@ -113,8 +191,7 @@ def _private_folder(*names: str) -> Path:
     it there. The person may have moved the folder of all jobs to another disk.
     """
     for name in names:
-        if name in ("", ".", "..") or "/" in name:
-            raise ValueError(f'"{name}" is not a folder name.')
+        _checked_name(name)
     folder = home()
     for name in names:
         folder = folder / name

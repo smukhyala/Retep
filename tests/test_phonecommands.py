@@ -179,3 +179,29 @@ def test_status_shows_an_unreachable_inbox_under_problems(inbox):
     inbox.error = "iCloud Drive is away."
     output = shell("status").output
     assert "inbox: iCloud Drive is away." in output[output.index("PROBLEMS") :]
+
+
+def test_eli5_off_and_on(inbox):
+    on = "Results are explained simply. The technical version first: retep eli5 off\n"
+    off = "Results start with the technical version. Simple first: retep eli5 on\n"
+    assert shell("eli5").output == on
+
+    result = shell("eli5", "off")
+
+    assert (result.exit_code, result.output) == (0, off)
+    assert config.load().eli5 is False
+    assert inbox.config.eli5 is False  # applied to the running daemon
+    assert shell("eli5").output == off
+    assert json.loads(shell("eli5", "--json").output) == {"on": False}
+    assert shell("eli5", "on").output == on
+    assert config.load().eli5 is True and inbox.config.eli5 is True
+    assert AppClient.posts == [("/eli5", {"on": False}), ("/eli5", {"on": True})]
+
+
+@pytest.mark.parametrize("words", [["maybe"], ["on", "off"], ["OFF!"]])
+def test_eli5_refuses_anything_else(inbox, words):
+    result = shell("eli5", *words)
+
+    assert result.exit_code == 2
+    assert "eli5 [on | off]" in result.output
+    assert AppClient.posts == []

@@ -5,11 +5,12 @@ from pathlib import Path
 
 import pytest
 
-from retep import claude_cli
+from retep import claude_cli, codex_cli, tokens
 from retep.agents import base
 from retep.agents import claude as adapter
 from retep.agents.base import LaunchRequest
 from retep.models import Report
+from retep.tokens import Tokens
 
 REPORT = {
     "outcome": "done",
@@ -174,6 +175,24 @@ def test_environment_holds_no_secrets(program, agent, request_for, monkeypatch):
     assert launch.environment["CLAUDE_CODE_DISABLE_BACKGROUND_TASKS"] == "1"
 
 
+def test_developer_tools_are_named_so_that_make_can_start(program, agent, request_for, monkeypatch, tmp_path):
+    # In the sandbox, the programs in /usr/bin that only start them cannot look for them.
+    tools = tmp_path / "tools"
+    monkeypatch.setattr(codex_cli, "DEVELOPER_TOOLS", tools)
+    assert "DEVELOPER_DIR" not in agent.launch(request_for()).environment
+    # What is left of a removed one would keep them from looking elsewhere.
+    (tools / "usr" / "lib").mkdir(parents=True)
+    assert "DEVELOPER_DIR" not in agent.launch(request_for()).environment
+    (tools / "usr" / "lib" / "libxcrun.dylib").touch()
+    launch = agent.launch(request_for())
+    assert launch.environment["DEVELOPER_DIR"] == str(tools)
+    open_paths = settings(launch.command)["sandbox"]["filesystem"]["allowRead"]
+    assert str(tools) in open_paths
+    # /var is a link to /private/var, where every program keeps its data.
+    for path in ["/var", "/private/var", "/private"]:
+        assert path not in open_paths
+
+
 @pytest.mark.parametrize(
     "answer, problem",
     [
@@ -269,6 +288,9 @@ def test_events_from_recorded_output(agent):
         '{"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "Bash"}]}}',
         '{"type": "user"}',
         '{"type": "user", "tool_use_result": [1]}',
+        '{"type": "user", "message": 3}',
+        '{"type": "user", "message": {"content": "text"}}',
+        '{"type": "user", "message": {"content": [1, null]}}',
         '{"type": "user", "tool_use_result": {"type": "create"}}',
         '{"type": "user", "tool_use_result": {"type": "create", "filePath": 4}}',
         '{"type": "result"}',
@@ -361,3 +383,309 @@ def test_a_model_is_the_value_of_its_option(program, agent, request_for):
     request.model = "--settings"
     with pytest.raises(ValueError, match="not the name of a model"):
         agent.launch(request)
+
+
+def step(message_id: str, new: int, written: int, read: int, output: int, parent=None) -> str:
+    """One line of a message. Claude Code prints one for each block, all with the same usage."""
+    usage = {
+        "input_tokens": new,
+        "cache_creation_input_tokens": written,
+        "cache_read_input_tokens": read,
+        "output_tokens": output,
+    }
+    message = {"id": message_id, "content": [], "usage": usage}
+    return line("assistant", message=message, parent_tool_use_id=parent)
+
+
+def write(output, *lines: str) -> None:
+    output.write_text("".join(one + "\n" for one in lines))
+
+
+def test_claude_counts_each_message_once(agent, tmp_path):
+    output = tmp_path / "output.jsonl"
+    assert agent.tokens(output, "s", False) is None
+    write(output, line("system", subtype="init"))
+    assert agent.tokens(output, "s", False) is None
+    write(output, line("system", subtype="init"), *[step("m1", 2, 56733, 20701, 565)] * 3)
+    assert agent.tokens(output, "s", False) == Tokens(57300, 20701)
+    # The same message goes on after the last look, and another one follows.
+    with open(output, "a") as handle:
+        handle.write(step("m1", 2, 56733, 20701, 570) + "\n")
+        handle.write(step("m2", 3, 100, 77434, 7) + "\n")
+    assert agent.tokens(output, "s", False) == Tokens(57305 + 110, 20701 + 77434)
+    # As a restarted Retep reads it, and one that was stopped without a result.
+    assert agent.tokens(output, "s", True) == Tokens(57415, 98135)
+    assert agent.tokens(output, "s", True) == Tokens(57415, 98135)
+
+
+def test_claudes_final_result_replaces_the_running_count(agent, tmp_path):
+    output = tmp_path / "output.jsonl"
+    # Until the result, only a placeholder is known of what a message put out.
+    write(output, step("m1", 10, 15, 20, 1), step("m2", 10, 15, 30, 1))
+    assert agent.tokens(output, "s", False) == Tokens(52, 50)
+    # The last line may lack its newline.
+    output.write_text(output.read_text() + result())
+    assert agent.tokens(output, "s", True) == Tokens(57, 50)
+
+
+def test_a_result_covers_its_own_turn_and_no_subagent(agent, tmp_path):
+    output = tmp_path / "output.jsonl"
+    lines = [step("m1", 1, 1, 1, 1), step("sub", 4, 5, 6, 1, parent="toolu_1"), result()]
+    write(output, *lines)
+    assert agent.tokens(output, "s", True) == Tokens(57 + 10, 50 + 6)
+    write(output, *lines, step("m3", 2, 3, 4, 1))
+    assert agent.tokens(output, "s", True) == Tokens(67 + 6, 56 + 4)
+    write(output, *lines, step("m3", 2, 3, 4, 1), result())
+    assert agent.tokens(output, "s", True) == Tokens(67 + 57, 56 + 50)
+
+
+def test_an_empty_result_after_a_crash_does_not_replace_the_count(agent, tmp_path):
+    output = tmp_path / "output.jsonl"
+    empty = {
+        "input_tokens": 0,
+        "cache_creation_input_tokens": 0,
+        "cache_read_input_tokens": 0,
+        "output_tokens": 0,
+    }
+    write(output, step("m1", 10, 15, 20, 1), result(is_error=True, usage=empty))
+    assert agent.tokens(output, "s", True) == Tokens(26, 20)
+
+
+def test_claudes_usage_in_a_new_form_is_never_guessed_at(agent, tmp_path):
+    output = tmp_path / "output.jsonl"
+    odd = json.loads(step("m1", 10, 15, 20, 1))
+    odd["message"]["usage"]["input_tokens"] = "many"
+    nameless = json.loads(step("m1", 10, 15, 20, 1))
+    del nameless["message"]["id"]
+    for one in (json.dumps(odd), json.dumps(nameless), line("assistant", message=3), result(usage=3)):
+        write(output, step("m0", 1, 1, 1, 1), one)
+        with pytest.raises(ValueError, match="form"):
+            agent.tokens(output, "s", True)
+    # What a result covers need not be known message by message.
+    write(output, json.dumps(odd), result())
+    assert agent.tokens(output, "s", True) == Tokens(57, 50)
+
+
+def usage_of(new: int, written: int, read: int, output: int) -> dict:
+    return {
+        "input_tokens": new,
+        "cache_creation_input_tokens": written,
+        "cache_read_input_tokens": read,
+        "output_tokens": output,
+    }
+
+
+def partial(event: dict, parent=None, session="0199-abc") -> str:
+    """A line that --include-partial-messages adds, in the form of Claude Code 2.1.358."""
+    values = {"type": "stream_event", "event": event, "session_id": session}
+    return json.dumps({**values, "parent_tool_use_id": parent}, separators=(",", ":"))
+
+
+def begun(message_id: str, *usage: int, **stream) -> str:
+    message = {"id": message_id, "content": [], "usage": usage_of(*usage)}
+    return partial({"type": "message_start", "message": message}, **stream)
+
+
+def ended(*usage: int, **stream) -> str:
+    delta = {"stop_reason": "tool_use"}
+    return partial({"type": "message_delta", "delta": delta, "usage": usage_of(*usage)}, **stream)
+
+
+def written(text: str) -> str:
+    delta = {"type": "text_delta", "text": text}
+    return partial({"type": "content_block_delta", "index": 0, "delta": delta})
+
+
+# A real run of two messages. Its result has 4, 329, 40012 and 414.
+STREAMED = [
+    line("system", subtype="init"),
+    begun("m1", 2, 0, 20006, 20),
+    written("a"),
+    step("m1", 2, 0, 20006, 20),
+    step("m1", 2, 0, 20006, 20),
+    ended(2, 0, 20006, 161),
+    partial({"type": "message_stop"}),
+    begun("m2", 2, 329, 20006, 2),
+    step("m2", 2, 329, 20006, 2),
+    written("b"),
+    step("m2", 2, 329, 20006, 2),
+    ended(2, 329, 20006, 253),
+    partial({"type": "message_stop"}),
+]
+
+
+def test_what_a_message_put_out_is_counted_when_it_ends(agent, tmp_path):
+    output = tmp_path / "output.jsonl"
+    found = []
+    text = ""
+    for one in STREAMED:
+        # Each line comes in two halves, with a look after each.
+        for part in (one[:40], one[40:] + "\n"):
+            text += part
+            output.write_text(text)
+            count = agent.tokens(output, "s", False)
+            if count is not None and (not found or found[-1] != count):
+                found.append(count)
+    assert found == [
+        Tokens(22, 20006),
+        Tokens(163, 20006),
+        Tokens(163 + 333, 40012),
+        Tokens(163 + 584, 40012),
+    ]
+    # The same after a restart, and by the vendor's own sum.
+    assert agent.tokens(output, "s", True) == Tokens(4 + 329 + 414, 40012)
+    output.write_text(text + result(usage=usage_of(4, 329, 40012, 414)))
+    assert agent.tokens(output, "s", True) == Tokens(4 + 329 + 414, 40012)
+
+
+def test_the_end_of_a_message_counts_whatever_the_placeholder_was(agent, tmp_path):
+    output = tmp_path / "output.jsonl"
+    write(output, begun("m1", 2, 0, 9, 20), ended(2, 0, 9, 5), step("m1", 2, 0, 9, 20))
+    assert agent.tokens(output, "s", True) == Tokens(7, 9)
+
+
+def test_the_end_of_a_message_belongs_to_the_last_one_of_its_stream(agent, tmp_path):
+    output = tmp_path / "output.jsonl"
+    write(
+        output,
+        begun("m1", 1, 0, 10, 1),
+        begun("sub", 2, 0, 20, 1, parent="toolu_1"),
+        begun("other", 3, 0, 30, 1, parent="toolu_2"),
+        step("silent", 4, 0, 40, 1, parent="toolu_3"),
+        ended(1, 0, 10, 100),
+        ended(2, 0, 20, 200, parent="toolu_1"),
+        # Of a stream that nothing is known of.
+        ended(9, 9, 9, 9, session="0199-def"),
+    )
+    assert agent.tokens(output, "s", False) == Tokens(101 + 202 + 4 + 5, 100)
+    with output.open("a") as handle:
+        handle.write(result(usage=usage_of(1, 0, 10, 100)) + "\n")
+    assert agent.tokens(output, "s", False) == Tokens(101 + 202 + 4 + 5, 100)
+
+
+def test_an_end_that_gives_only_the_output_leaves_the_input(agent, tmp_path):
+    output = tmp_path / "output.jsonl"
+    usage = {"output_tokens": 50, "input_tokens": None}
+    write(output, begun("m1", 2, 3, 9, 1), partial({"type": "message_delta", "usage": usage}))
+    assert agent.tokens(output, "s", False) == Tokens(55, 9)
+
+
+@pytest.mark.parametrize("usage", [{"output_tokens": "many"}, {"output_tokens": 10**30}, None, 3])
+def test_an_odd_end_of_a_message_is_ignored_and_noted_once(agent, tmp_path, caplog, usage):
+    output = tmp_path / "output.jsonl"
+    odd = partial({"type": "message_delta", "usage": usage})
+    write(output, begun("m1", 2, 3, 9, 1), odd, step("m1", 2, 3, 9, 4), begun("m2", 1, 1, 1, 1), odd)
+    assert agent.tokens(output, "s", False) == Tokens(9 + 3, 10)
+    with output.open("a") as handle:
+        handle.write(ended(1, 1, 1, 50) + "\n" + begun("m3", 1, 1, 1, 1) + "\n" + odd + "\n")
+    assert agent.tokens(output, "s", False) == Tokens(9 + 52 + 3, 11)
+    assert len(caplog.records) == 1 and "many" not in caplog.text
+
+
+def test_nothing_is_kept_of_a_run_that_is_over(agent, tmp_path):
+    output = tmp_path / "output.jsonl"
+    agent.tokens(output, "s", False)
+    assert output in agent._runs
+    agent.forget(output)
+    agent.forget(output)
+    assert output not in agent._runs
+
+
+def test_a_sum_that_no_agent_can_reach_is_an_unknown_form(agent, tmp_path):
+    output = tmp_path / "output.jsonl"
+    write(output, step("m1", tokens.LIMIT, 0, 0, 0), step("m2", 1, 0, 0, 0))
+    with pytest.raises(ValueError, match="form"):
+        agent.tokens(output, "s", True)
+
+
+def test_partial_lines_are_nothing_to_all_other_readers(agent, tmp_path, monkeypatch):
+    output = tmp_path / "output.jsonl"
+    refused = line("rate_limit_event", rate_limit_info={"status": "rejected", "resetsAt": 1e9})
+    words = "You've hit your usage limit"
+    streamed = [one for one in STREAMED if one.startswith('{"type":"stream_event"')]
+    streamed.append(written(words))
+    parsed = []
+    parse = adapter.parse_object
+    monkeypatch.setattr(adapter, "parse_object", lambda text: parsed.append(text) or parse(text))
+    for one in streamed:
+        assert agent.read_line(one) == [] and agent.session_id(one) is None
+    write(output, *streamed)
+    assert agent.report(output) is None and agent.failure(output) is None
+    assert agent.used_up(output) is None
+    write(output, *streamed, refused, result(), *streamed)
+    assert agent.report(output) is not None and agent.failure(output) is None
+    for text in parsed:
+        assert not text.startswith('{"type":"stream_event"'), "too many to parse them each time"
+
+
+def test_a_job_asks_for_the_usage_of_each_message(program, agent, request_for):
+    for session_id in (None, "0199-abc"):
+        command = agent.launch(request_for(session_id=session_id)).command
+        assert command.count("--include-partial-messages") == 1
+
+
+def tool_ended(block: dict, use="absent") -> str:
+    values = {"message": {"content": [{"type": "tool_result", "tool_use_id": "t1", **block}]}}
+    if use != "absent":
+        values["tool_use_result"] = use
+    return line("user", **values)
+
+
+RAN = {"stdout": "", "stderr": "", "interrupted": False}
+
+
+@pytest.mark.parametrize(
+    "block, use, code",
+    [
+        ({"is_error": False, "content": "ok"}, "absent", 0),
+        ({"is_error": False, "content": "ok"}, RAN, 0),
+        ({"is_error": True, "content": "Exit code 2\nno tests"}, "Error: Exit code 2\nno tests", 2),
+        ({"is_error": True, "content": [{"type": "text", "text": "Exit code 2\nx"}]}, "absent", 2),
+        ({"is_error": True, "content": "It was blocked."}, "Error: It was blocked.", 1),
+        ({"is_error": True, "content": "Exit code 0"}, "absent", 1),
+        ({"is_error": True}, "absent", 1),
+        # These did not end by themselves, or not in a way that can be told.
+        ({"is_error": True, "content": "Exit code 143\nCommand timed out after 2m 0s"}, "absent", None),
+        ({"is_error": False, "content": ""}, {**RAN, "interrupted": True}, None),
+        ({"is_error": False, "content": ""}, {**RAN, "backgroundTaskId": "b1"}, None),
+        ({"is_error": False, "content": "Command running in background with ID: b1"}, "absent", None),
+        (
+            {"is_error": False, "content": "Command was moved to the background (ID: b1) after 9s."},
+            "absent",
+            None,
+        ),
+        # Claude Code takes an exit code 1 of grep for no error, also after "pytest &&".
+        (
+            {"is_error": False, "content": ""},
+            {**RAN, "returnCodeInterpretation": "No matches found"},
+            None,
+        ),
+    ],
+)
+def test_claude_says_how_a_command_ended(agent, block, use, code):
+    asked = {"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": "make test"}}
+    [command] = agent.read_line(said(asked))
+    assert command.data == {"exit_code": None, "output": "", "id": "t1"}
+    [end] = agent.read_line(tool_ended(block, use))
+    assert (end.kind, end.text, end.data) == ("command_end", "", {"id": "t1", "exit_code": code})
+
+
+@pytest.mark.parametrize(
+    "block, use",
+    [
+        ({"content": "ok"}, "absent"),
+        ({"is_error": None, "content": "ok"}, "absent"),
+        ({"is_error": False, "tool_use_id": 3}, "absent"),
+        ({"is_error": False, "type": "text"}, "absent"),
+        # Another tool, which ran no command.
+        ({"is_error": False, "content": "x"}, {"type": "text", "file": {"filePath": "/w/a.py"}}),
+    ],
+)
+def test_what_tells_no_end_of_a_command(agent, block, use):
+    assert agent.read_line(tool_ended(block, use)) == []
+
+
+def test_a_changed_file_is_still_told(agent):
+    use = {"type": "create", "filePath": "/w/new.py", "content": "x"}
+    [event] = agent.read_line(tool_ended({"is_error": False, "content": "x"}, use))
+    assert (event.kind, event.text) == ("file", "/w/new.py")

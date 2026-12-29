@@ -17,6 +17,7 @@ from retep import (
     daemon,
     launchd,
     paths,
+    pythonchoice,
     render,
     repl,
     status,
@@ -115,7 +116,7 @@ def test_shell_and_prompt_use_the_same_commands(monkeypatch):
     plan_3 = {"inbox", "awake"}
     later = {"guide", "banner", "folders", "connect", "assignments", "calendar", "mail"}
     later |= {"github", "usage", "agents", "skydive", "today", "week", "ask", "school", "notes"}
-    later |= {"help", "review", "handoff", "remember", "forget", "notify", "do", "work", "todo", "harvest", "context", "sessions"}
+    later |= {"help", "review", "handoff", "remember", "forget", "eli5", "notify", "do", "work", "todo", "harvest", "context", "sessions", "triage", "watch", "goals", "last"}
     assert set(commands.COMMANDS) == plan_1 | plan_2 | plan_3 | later
     calls = []
 
@@ -245,6 +246,19 @@ def test_a_path_with_spaces_may_come_unquoted(fake):
         ("POST", "/projects", {"path": "/a/My notes"}),
         ("POST", "/folders", {"action": "add", "path": "/a/Sam's work"}),
     ]
+
+
+@pytest.mark.parametrize(
+    "looking, said",
+    [
+        (True, "Retep is still looking for your projects. Try again in a moment."),
+        (False, "Retep found no projects yet. See where it looks: retep folders"),
+    ],
+)
+def test_an_empty_list_of_projects_says_why(fake, looking, said):
+    fake.answers["/projects"] = {"projects": [], "looking": looking}
+    result = shell("projects")
+    assert (result.exit_code, result.output) == (0, said + "\n")
 
 
 def test_projects_are_readable_in_a_narrow_window(fake, monkeypatch):
@@ -468,6 +482,35 @@ def test_doctor_reports_everything_and_changes_nothing(fake, monkeypatch):
         "claude": False,
     }
     assert sorted(paths.home().iterdir()) == before
+
+
+def test_doctor_warns_of_an_intel_uv(fake, monkeypatch, tmp_path):
+    program = tmp_path / "uv"
+    program.write_bytes(bytes.fromhex("cffaedfe07000001") + bytes(24))
+    monkeypatch.setattr(codex_cli, "find_codex", lambda: None)
+    monkeypatch.setattr(claude_cli, "find_claude", lambda: None)
+    monkeypatch.setattr(shutil, "which", lambda name: str(program))
+    monkeypatch.setattr(pythonchoice, "_is_apple_silicon", lambda: True)
+    config.save(config.suggested())
+    result = shell("doctor", "--json")
+    checks = {}
+    for check in json.loads(result.output)["checks"]:
+        checks[check["name"]] = check
+    assert result.exit_code == 0
+    assert checks["uv"]["ok"] is False
+    assert "Intel" in checks["uv"]["detail"]
+    assert "curl -LsSf https://astral.sh/uv/install.sh | sh" in checks["uv"]["detail"]
+
+
+def test_doctor_says_nothing_of_a_uv_that_is_not_there(fake, monkeypatch):
+    monkeypatch.setattr(codex_cli, "find_codex", lambda: None)
+    monkeypatch.setattr(claude_cli, "find_claude", lambda: None)
+    monkeypatch.setattr(shutil, "which", lambda name: None)
+    monkeypatch.setattr(pythonchoice, "_is_apple_silicon", lambda: True)
+    names = []
+    for check in json.loads(shell("doctor", "--json").output)["checks"]:
+        names.append(check["name"])
+    assert "git" in names and "uv" not in names
 
 
 def test_doctor_creates_nothing_and_survives_a_broken_config(fake, monkeypatch):

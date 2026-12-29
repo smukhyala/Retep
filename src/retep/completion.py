@@ -6,6 +6,7 @@ It only reads what livestate last heard, so typing never waits for the daemon.
 import os
 import re
 import shlex
+import time
 from collections.abc import Iterable
 
 from prompt_toolkit.completion import CompleteEvent, Completer, Completion
@@ -13,7 +14,7 @@ from prompt_toolkit.document import Document
 
 from retep import commands, guide, jobcommands
 from retep.livestate import LiveState
-from retep.render import clean, first_line, state_name
+from retep.render import clean, first_line, job_state
 
 # Commands that only the interface has.
 OWN_COMMANDS = {
@@ -25,7 +26,7 @@ SUBCOMMANDS = {
     "guide": [*guide.TOPICS, "all"],
     "folders": ["add", "skip", "remove"],
     "connect": ["canvas", "google", "granola", "school"],
-    "projects": ["add", "relink", "allow", "disallow"],
+    "projects": ["add", "relink", "allow", "disallow", "check"],
     "banner": ["off"],
     "calendar": ["day", "week", "all"],
     "status": ["yesterday", "projects", "project"],
@@ -33,12 +34,14 @@ SUBCOMMANDS = {
     "daemon": ["start", "stop", "restart", "run", "install", "uninstall"],
     "inbox": ["on", "off"],
     "awake": ["on", "off"],
+    "eli5": ["on", "off"],
     "notify": ["on", "off", "test", "evening"],
     "context": ["setup"],
     "sessions": ["find"],
     "do": ["1", "2", "3"],
     "jobs": ["copies"],
     "todo": ["all", "add", "complete", "assign", "delete", "move", "run", "done", "week", "read", "reopen", "auto", "block", "unblock"],
+    "goals": ["all", "add", "done", "log", "step", "edit", "drop", "open", "undo"],
     "harvest": ["mail", "note"],
     "skydive": ["next"],
     "help": list(commands.COMMANDS),
@@ -63,6 +66,8 @@ OPTIONS = {
     "run": {
         "--profile": ["read", "edit", "edit+network"],
         "--agent": ["codex", "claude"],
+        "--solo": [],
+        "--limit": ["300k", "500k"],
         "--from": None,
         "--model": None,
         "--follow": [],
@@ -83,7 +88,7 @@ OPTIONS = {
     "resume": {"--agent": ["codex", "claude"], "--after-reset": []},
     "projects": {"--setup": None, "--no-setup": []},
 }
-NAMED_PROJECT = ("relink", "allow", "disallow")
+NAMED_PROJECT = ("relink", "allow", "disallow", "check")
 TAKES_FOLDER = {"folders": ("add", "skip", "remove"), "projects": ("add",), "connect": ("school",)}
 
 
@@ -144,7 +149,7 @@ class RetepCompleter(Completer):
                 continue
             job_id = clean(job["id"])
             if job_id.startswith(typed):
-                about = [clean(job["project_name"]), state_name(job["state"])]
+                about = [clean(job["project_name"]), job_state(job, time.time())]
                 about.append(first_line(job["prompt"], 40))
                 yield Completion(job_id, -len(typed), display_meta=" · ".join(about))
 

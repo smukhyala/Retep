@@ -19,7 +19,7 @@ from prompt_toolkit.styles import Style
 from rich.console import Console, Group, RenderableType
 from rich.text import Text
 
-from retep import banner, client, commands, config, docommand, home, launcher, paths, repl
+from retep import banner, client, commands, config, docommand, home, last, launcher, paths, repl, tokens
 from retep.completion import RetepCompleter
 from retep.livestate import LiveState
 from retep.redact import redact
@@ -29,8 +29,8 @@ STYLE = Style.from_dict(
         "prompt": f"{home.ACCENT} bold",
         "bottom-toolbar": "noreverse #888888",
         "bottom-toolbar.on": f"{home.ACCENT}",
-        "bottom-toolbar.off": "#c0605a",
-        "bottom-toolbar.needs": "#d0963c bold",
+        "bottom-toolbar.off": home.TROUBLE,
+        "bottom-toolbar.needs": f"{home.NEEDS} bold",
     }
 )
 PROMPT_LINES = 3  # an empty one, the prompt and the bar
@@ -90,15 +90,19 @@ class Interface:
 
     def run(self) -> int:
         """Show the overview, then read commands until the person leaves."""
-        self.show_home()
+        launcher.own_version()  # Before an update can change the files.
+        self.show_home(is_opening=True)
         self.state.start()
         try:
             return repl.run_prompt(self._read, {"home": self._clear_and_show_home})
         finally:
             self.state.close()
 
-    def show_home(self) -> None:
-        """Show the overview from what is stored. Nothing here waits for the daemon."""
+    def show_home(self, is_opening: bool = False) -> None:
+        """Show the overview from what is stored. Nothing here waits for the daemon.
+
+        On opening, it begins with what the person did last.
+        """
         try:
             now = time.time()
             stored = self._read_stored(now)
@@ -114,6 +118,8 @@ class Interface:
             print(commands.one_line(str(error)), file=sys.stderr)
             print("To see what is wrong: /doctor", file=sys.stderr)
             return
+        if is_opening:
+            stored["last"] = last.lines(stored["jobs"], now)
         # So that /do goes by the list on the screen.
         docommand.keep(stored["first"], now)
         names = []
@@ -156,7 +162,7 @@ class Interface:
         ) as error:
             self.notices.add(commands.one_line(str(error)) + " To see what is wrong: /doctor")
             return
-        if code != launcher.code_version():
+        if code != launcher.own_version():
             self.notices.add("The background service runs another version of Retep. /daemon restart")
         elif not was_running:
             self.notices.add("Retep has started in the background and is looking again. /home shows what is new")
@@ -183,13 +189,19 @@ class Interface:
         if not self.state.running():
             return [("class:bottom-toolbar.off", " ○ "), ("", "not running")]
         counts = {}
+        used = 0
         for job in self.state.jobs():
             counts[job["state"]] = counts.get(job["state"], 0) + 1
+            if job["state"] == "running":
+                # Not there in what was stored, before the daemon has answered.
+                used += job.get("new_tokens") or 0
         parts = [("class:bottom-toolbar.on", " ● ")]
         running = counts.get("running", 0)
         text = "no jobs running"
         if running:
             text = f"{running} job{'s' if running > 1 else ''} running"
+            if used:
+                text += f" · {tokens.short(used)} tokens"
         if counts.get("queued"):
             text += f" · {counts['queued']} queued"
         parts.append(("", text))

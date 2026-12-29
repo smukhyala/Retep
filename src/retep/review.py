@@ -13,10 +13,11 @@ from pathlib import Path
 from rich.console import Console, Group
 from rich.text import Text
 
-from retep import client, github, gitio, jobcommands, jobrender
+from retep import client, github, gitio, jobcommands, jobrender, last
 from retep.agents.base import base_environment
+from retep.models import PULL_REFS, pull_number
 from retep.redact import is_secret_name, redact
-from retep.render import add_section, ago, clean, first_line, grid, state_name
+from retep.render import add_section, ago, clean, first_line, grid, job_state, said_state, state_name, telling_ending
 
 USAGE = "review [<id> [--diff]] [--json]"
 MAX_FILES = 30
@@ -116,23 +117,51 @@ def propose_tests(folder: Path) -> str | None:
 
 
 def render_review(job: dict, diff: str, now: float) -> Group:
-    """Lay out a job's outcome and changes."""
-    title = f"\nReview {clean(job['id'])} · {clean(job['project_name'])} · {state_name(job['state'])}"
+    """Lay out a job's outcome and changes. Print it with crop=False, as jobrender.render_job."""
+    title = f"\nReview {clean(job['id'])} · {clean(job['project_name'])} · {job_state(job, now)}"
     if job["finished_at"] is not None:
         title += f" · {ago(job['finished_at'], now)}"
     parts = [Text(title, style="bold"), Text(first_line(job["prompt"], 200))]
+    author = "the team" if job.get("is_team") else clean(job["agent"])
     report = job["report"]
+    blocks = []
+    is_earlier = job.get("report_is_earlier", False)
     if report is not None:
-        # Indented, so that the agent's words cannot pass for Retep's.
-        lines = []
-        for line in report["summary"].strip().split("\n"):
-            lines.append("  " + clean(line))
-        add_section(parts, f"WHAT {clean(job['agent']).upper()} SAYS", Text("\n".join(lines)))
-    if job["error"]:
-        parts.append(Text("\n" + clean(job["error"]), style="yellow"))
+        simple = job.get("simple", True)
+        blocks = jobrender.report_blocks(report, simple)
+    if blocks and not is_earlier:
+        heading, lines = blocks.pop(0)
+        title = heading.upper()
+        if heading == "Report":
+            title = f"WHAT {author.upper()} SAYS"
+        elif simple:
+            title += f", FROM {author.upper()}"
+        # A report without a simple explanation is shown as it always was.
+        if blocks and report["outcome"] != "done":
+            title += f" ({state_name(report['outcome']).upper()})"
+        _add_words(parts, title, lines)
+    error = jobrender.shown_error(job)
+    if error:
+        # It can be the agent's reason.
+        parts.extend([Text(""), jobrender.indented(clean(error), "yellow")])
     if job["state"] == "needs_approval" and report is not None:
         wanted = clean(report["requested_profile"] or "something only you can do")
-        parts.append(Text(f"\nAsks for: {wanted}\n  {clean(report['reason'] or 'no reason given')}", style="yellow"))
+        asks = f"Asks for: {wanted}"
+        if telling_ending(job["state"], job.get("ending")) == "question":
+            asks = "Asks you:"
+        parts.append(Text(f"\n{asks}", style="yellow"))
+        parts.append(jobrender.indented(clean(report["reason"] or "no reason given"), "yellow"))
+    # The rest of the report comes after what went wrong or is asked, which follows its start.
+    for number, (heading, lines) in enumerate(blocks):
+        if is_earlier:
+            # Another agent than the job's may have written it, so none is named.
+            heading = jobrender.EARLIER + heading
+            if number == 0 and report["outcome"] != "done":
+                heading += f" ({state_name(report['outcome'])})"
+        _add_words(parts, heading.upper(), lines)
+    settled = jobrender.what_settled(job)
+    if settled:
+        parts.append(Text(f"\n{settled}"))
     changes = file_changes(diff)
     if changes:
         rows = []
@@ -143,13 +172,25 @@ def render_review(job: dict, diff: str, now: float) -> Group:
         add_section(parts, f"CHANGED FILES ({len(changes)})", grid(rows))
         if len(changes) > MAX_FILES:
             parts.append(Text(f"  and {len(changes) - MAX_FILES} more", style="dim"))
-    else:
+    elif not job.get("not_combined"):
         parts.append(Text("\nNo files were changed."))
+    if job.get("not_combined"):
+        add_section(parts, "NOT IN THE RESULT", jobrender.with_commands(jobrender.not_combined_lines(job)))
+    if job.get("ignored_by_git"):
+        _add_words(parts, "IGNORED BY GIT", jobrender.ignored_lines(job))
     for warning in warnings(job, diff):
         parts.append(Text("\nLook closely: " + warning, style="yellow"))
     if job.get("pull_request"):
         parts.append(Text("\nPull request: " + clean(job["pull_request"])))
     return Group(*parts)
+
+
+def _add_words(parts: list, title: str, lines: list[str]) -> None:
+    """Add a part of the agent's report, indented."""
+    body = []
+    for line in lines:
+        body.append(jobrender.indented(line))
+    add_section(parts, title, Group(*body))
 
 
 def print_diff(diff: str) -> None:
@@ -186,14 +227,20 @@ def run_review(args: list[str], as_json: bool) -> int:
         return _waiting(daemon, as_json)
     job = daemon.get(jobcommands._job_path(words[0]))["job"]
     path = jobcommands._job_path(job["id"])
+    if job.get("parent_id"):
+        whole = clean(job["parent_id"])
+        message = f"Job {clean(job['id'])} is part of job {whole}, which has the work of all its agents. Look at that: retep review {whole}"
+        print(message, file=sys.stderr)
+        return 1
     if job["state"] not in ENDED:
-        print(f"Job {clean(job['id'])} is {state_name(job['state'])}. Watch it: retep logs {clean(job['id'])} --follow", file=sys.stderr)
+        print(f"Job {clean(job['id'])} {said_state(job, time.time())}. Watch it: retep watch {clean(job['id'])}", file=sys.stderr)
         return 1
     diff = daemon.get(path + "/diff")["diff"]
     if as_json:
         jobcommands._print_json({"job": job, "diff": diff, "warnings": warnings(job, diff)})
         return 0
-    Console().print(render_review(job, diff, time.time()))
+    last.note_job(job["id"])
+    Console().print(render_review(job, diff, time.time()), crop=False)
     if "--diff" in options:
         print_diff(diff)
     if not jobcommands._has_terminal():
@@ -202,16 +249,30 @@ def run_review(args: list[str], as_json: bool) -> int:
 
 
 def _waiting(daemon: client.Client, as_json: bool) -> int:
-    """List the jobs that ended with changes nobody has sent on or discarded."""
+    """List the jobs that ended with changes nobody has sent on or discarded.
+
+    Those are also the changes of a team's agents that the team did not take.
+    """
     jobs = []
+    left = []
     for job in daemon.get("/jobs")["jobs"]:
-        if job["state"] in ENDED and job["branch"] and job["changed_files"] and not job["pull_request"]:
-            if not jobrender.has_landed(job):
+        if job["state"] not in ENDED or not job["branch"]:
+            continue
+        if job["changed_files"] and not job["pull_request"] and not jobrender.has_landed(job):
+            jobs.append(job)
+        # Only the job by itself says what its agents left. A cleared one has nothing left.
+        elif job.get("is_team") and not jobrender.is_cleared(job):
+            if daemon.get(jobcommands._job_path(job["id"]))["job"].get("not_combined"):
                 jobs.append(job)
+                left.append(clean(job["id"]))
     if as_json:
         jobcommands._print_json({"jobs": jobs})
     elif jobs:
         Console().print(jobrender.render_jobs(jobs, time.time()))
+        if left:
+            print()
+        for job_id in left:
+            print(f"{job_id} has work of its agents that is not in the result.")
         print("\nLook at one: retep review <id>")
     else:
         print("No job has changes that wait for a review. All jobs: retep jobs")
@@ -232,7 +293,7 @@ def _choose(daemon: client.Client, path: str, job: dict, diff: str) -> int:
         elif job["state"] != "cancelled" and not jobrender.is_cleared(job):
             choices.append(("fix <what>", "ask the agent for a change"))
         if job["worktree"]:
-            choices.append(("discard", "remove its branch and copy"))
+            choices.append(("discard", "set its branch and copy aside"))
         if not choices:
             return 0
         print()
@@ -303,8 +364,9 @@ def _test(folder: Path) -> str | None:
         return None
     sys.stdout.flush()
     try:
+        environment = base_environment(folder)
         code = subprocess.run(
-            ["/bin/sh", "-c", command], cwd=folder, env=base_environment(), stdin=subprocess.DEVNULL, check=False
+            ["/bin/sh", "-c", command], cwd=folder, env=environment, stdin=subprocess.DEVNULL, check=False
         ).returncode
     except KeyboardInterrupt:
         print("\nStopped.")
@@ -339,13 +401,20 @@ def _pull(daemon: client.Client, path: str, job: dict, diff: str, tested: str | 
                   "--jq", ".visibility + \" \" + .defaultBranchRef.name"], folder)
     visibility, _, base = about.partition(" ")
     wanted = (job["base_ref"] or "").removeprefix("origin/")
+    number = pull_number(job["base_ref"])
+    if number is not None:
+        try:
+            wanted = github.pull_details(name, number)["branch"]
+        except github.GitHubError as error:
+            raise ReviewError(str(error)) from error
     if wanted and _run(["git", "ls-remote", "--heads", "origin", "refs/heads/" + wanted], folder):
         base = wanted
     if not base:
         # The first branch that arrives there would become its main one.
         raise ReviewError(f"{name} has no branch on GitHub yet. Push your own first.")
     ref = "refs/heads/" + job["branch"]
-    own = int(_run(["git", "rev-list", "--count", job["base_commit"], "--not", "--remotes=origin"], folder))
+    on_github = ["--remotes=origin", f"--glob={PULL_REFS}*"]
+    own = int(_run(["git", "rev-list", "--count", job["base_commit"], "--not", *on_github], folder))
     print(f"\nTo:     {clean(name)}, which is {clean(visibility.lower())}")
     print(f"Branch: {clean(job['branch'])}, into {clean(base)}")
     if own:
@@ -383,7 +452,8 @@ def _pull(daemon: client.Client, path: str, job: dict, diff: str, tested: str | 
         print("Sent. " + clean(existing))
         return _note_pull(daemon, path, job, existing)
     body = job["report"]["summary"] if job["report"] is not None else job["prompt"].removesuffix(jobcommands.AWAY)
-    body = f"{redact(body)}\n\nTests: {tested or 'not run by Retep.'}\n\nMade by {job['agent']} through Retep, job {job['id']}.\n"
+    author = "a team of agents" if job.get("is_team") else job["agent"]
+    body = f"{redact(body)}\n\nTests: {tested or 'not run by Retep.'}\n\nMade by {author} through Retep, job {job['id']}.\n"
     command = [_gh(), "pr", "create", "--repo", name, "--head", job["branch"], "--base", base]
     try:
         url = _run([*command, "--title", title, "--body-file", "-"], folder, body).split("\n")[-1]
@@ -422,16 +492,18 @@ def _unsaved(job: dict) -> list[str] | None:
 
 
 def _discard(daemon: client.Client, path: str, job: dict) -> bool:
-    print(f"This removes the branch {clean(job['branch'])} and the job's copy of the project.")
-    print("The job stays in the list, with a copy of its changes in diff.patch.")
+    print(f"This sets aside the branch {clean(job['branch'])} and the job's copy of the project, and ends the job.")
+    print("Nothing is deleted. The job stays in the list, with a copy of its changes in diff.patch.")
     if job.get("pull_request"):
         print("The pull request on GitHub stays open.")
     if not jobcommands._commands()._ask_yes("Discard this work?", sys.stdout):
-        print("Nothing was removed.")
+        print("Nothing was changed.")
         return False
     daemon.post(path + "/discard", timeout=DISCARD_TIMEOUT)
-    folder = daemon.get(path)["folder"]
-    print(f"Discarded. The changes are kept in {clean(folder)}/diff.patch")
+    told = daemon.get(path)
+    print(f"Discarded. The changes are kept in {clean(told['folder'])}/diff.patch")
+    if told["job"]["note"]:
+        print(clean(told["job"]["note"]))
     return True
 
 

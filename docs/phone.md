@@ -127,7 +127,7 @@ Put a quotation mark in your task, as here, and check that a backslash stands be
 
 Retep needs `version`, `id`, `action`, `project` and `prompt`. Without `profile`, a job may edit. You can also add `agent`, and `from` for the branch or commit to start from. An `id` has 8 to 64 letters, digits, dashes or underscores.
 
-A phone job cannot start from the work of an earlier job while that work is only on a `retep/` branch, if the project has a setup command. The setup command runs outside the agent's limits, so that work could do anything on your Mac. Review it and merge it into a branch of your own first, or start the job on the Mac or over SSH.
+If the project has a setup command, a phone job can start only from a commit in a local branch of your own or in the default branch of `origin`. It cannot start from the work of an earlier job that is only on a `retep/` branch, or from a branch that somebody else pushed. The setup command runs outside the agent's limits, so such code could do anything on your Mac. Review it and merge it into a branch of your own first, or start the job on the Mac or over SSH, where Retep asks you.
 
 **Then send a real one.** Change the folder in step 14 to `Retep/inbox` and run the shortcut again, with a small question about a project.
 

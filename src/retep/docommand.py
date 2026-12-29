@@ -12,6 +12,7 @@ import time
 from collections.abc import Callable
 
 from retep import client, github, googlecommands, jobcommands, paths, review
+from retep.models import PULL_REFS
 from retep.redact import redact
 from retep.render import clean
 
@@ -19,6 +20,13 @@ USAGE = "do <number> [--json]"
 MAX_AGE = 12 * 3600
 MAX_FILES = 8
 COMMENT_LENGTH = 1500
+# Fetches into the named ref and changes no other. Somebody else chose the branch, and origin's
+# refs say what is the person's own. An empty --refmap keeps git from updating those along the
+# way, and followRemoteHEAD from making or moving origin/HEAD.
+FETCH = [
+    "git", "-c", "remote.origin.followRemoteHEAD=never", "fetch", "--no-tags", "--no-prune",
+    "--no-recurse-submodules", "--refmap=",
+]
 
 
 def keep(items: list[dict], now: float) -> None:
@@ -111,7 +119,7 @@ def run_do(args: list[str], as_json: bool) -> int:
         return 0
     if kind == "pull":
         return _pull(about)
-    return _start(about["name"], None, [])
+    return _start(about["name"], None, ["--solo"])
 
 
 def _assignment(assignment: dict) -> int:
@@ -148,10 +156,9 @@ def _pull(pull: dict) -> int:
         if details["from_fork"]:
             print(f"It comes from a fork, so Retep does not start a job on it. See {url}")
             return 1
-        branch = details["branch"]
-        kept = f"refs/remotes/origin/{branch}"
-        # Only this copy of GitHub's branch is updated. The person's own branches stay.
-        review._run(["git", "fetch", "--no-tags", "origin", f"+refs/heads/{branch}:{kept}"], project["path"])
+        kept = f"{PULL_REFS}{int(pull['number'])}"
+        wanted = f"+refs/heads/{details['branch']}:{kept}"
+        review._run([*FETCH, "origin", wanted], project["path"])
     except (github.GitHubError, review.ReviewError) as error:
         print(clean(error), file=sys.stderr)
         return 1
@@ -165,7 +172,7 @@ def _pull(pull: dict) -> int:
     if not details["failing"] and not details["asked"]:
         print(f"Nothing is failing or asked for any more. See {url}")
         return 0
-    return _start(project["name"], redact(task), ["--from", f"origin/{branch}"])
+    return _start(project["name"], redact(task), ["--from", kept, "--solo"])
 
 
 def _start(

@@ -8,6 +8,7 @@ from pathlib import Path
 from retep import schema, todo
 
 STATES = ("open", "done", "deleted")
+KEPT = "todo kept:"  # and the number, in the table meta
 CHANGEABLE = ("title", "category", "due", "is_new", "project", "job_id", "found_due")
 
 
@@ -89,13 +90,19 @@ class TodoStore:
             )
             return self._one(made.lastrowid)
 
-    def change(self, todo_id: int, **values) -> dict:
-        """Change fields of a to-do and return it."""
+    def change(self, todo_id: int, decided_at: float | None = None, **values) -> dict:
+        """Change fields of a to-do and return it.
+
+        decided_at is when the person chose this, which is saved with it. What Retep does by
+        itself has none.
+        """
         with self._writing():
             for name, value in values.items():
                 if name not in CHANGEABLE:
                     raise ValueError(f"{name} cannot be changed.")
                 self._connection.execute(f"UPDATE todos SET {name} = ? WHERE id = ?", (value, todo_id))
+            if decided_at is not None:
+                self._note_decided(todo_id, decided_at)
             return self._one(todo_id)
 
     def move(self, todo_id: int, state: str, now: float, by: str = "you") -> dict:
@@ -109,8 +116,60 @@ class TodoStore:
             )
             return self._one(todo_id)
 
+    def decide(self, todo_id: int, now: float, state: str = "open", due: float | None = None) -> dict:
+        """Save what the person decided about a to-do, all of it or nothing, and return it.
+
+        With due, that is its new day. It is not asked about again for a while.
+        """
+        with self._writing():
+            self._decide(todo_id, now, state, due)
+            return self._one(todo_id)
+
+    def decide_canvas(
+        self, title: str, url: str, course: str, now: float, state: str = "open", due: float | None = None
+    ) -> dict:
+        """The same for Canvas work, which is put on the list first if it is not there."""
+        with self._writing():
+            row = self._connection.execute(
+                "SELECT id FROM todos WHERE source = 'canvas' AND source_key = ? ORDER BY id DESC", (url,)
+            ).fetchone()
+            if row is not None:
+                todo_id = row["id"]
+            else:
+                todo_id = self._connection.execute(
+                    "INSERT INTO todos (title, category, state, source, source_key, about, is_new, can_research, created_at)"
+                    " VALUES (?, 'School', 'open', 'canvas', ?, ?, 0, 0, ?)",
+                    (title, url, course, now),
+                ).lastrowid
+            self._decide(todo_id, now, state, due)
+            return self._one(todo_id)
+
+    def _decide(self, todo_id: int, now: float, state: str, due: float | None) -> None:
+        if state not in STATES:
+            raise ValueError(f"{state} is not a state.")
+        # By the person, so Canvas does not undo it.
+        self._connection.execute(
+            "UPDATE todos SET state = ?, finished_at = ?, moved_by = 'you', is_new = 0 WHERE id = ?",
+            (state, None if state == "open" else now, todo_id),
+        )
+        if due is not None:
+            self._connection.execute("UPDATE todos SET due = ? WHERE id = ?", (due, todo_id))
+        self._note_decided(todo_id, now)
+
+    def _note_decided(self, todo_id: int, now: float) -> None:
+        self._connection.execute("INSERT OR REPLACE INTO meta VALUES (?, ?)", (f"{KEPT}{todo_id}", now))
+
+    def kept(self) -> dict[int, float]:
+        """Return when the person last decided about each to-do, or chose its day, by its number."""
+        with self._lock:
+            rows = self._connection.execute("SELECT key, value FROM meta WHERE key LIKE ?", (KEPT + "%",)).fetchall()
+        found = {}
+        for row in rows:
+            found[int(row["key"].removeprefix(KEPT))] = row["value"]
+        return found
+
     def seen(self) -> None:
-        """Take the mark "new" off every to-do."""
+        """Take the mark "new" off every to-do, once all were shown. This decides nothing about them."""
         with self._writing():
             self._connection.execute("UPDATE todos SET is_new = 0")
 

@@ -24,7 +24,9 @@ from rich.console import Console
 from rich.padding import Padding
 from rich.text import Text
 
-from retep import client, jobrender, render
+from retep import client, jobrender, last, launcher, render, setupcheck
+from retep.agents.output import PIECE_START
+from retep.models import start_name
 
 POLL_SECONDS = 1.0
 # A job in another state gets no more events until it is resumed.
@@ -33,6 +35,7 @@ ACTIVE_STATES = ("queued", "running")
 STATES_FOR = {
     "jobs": None,
     "logs": None,
+    "watch": None,
     "stop": ["queued", "running", "needs_approval", "interrupted"],
     "resume": ["succeeded", "failed", "needs_approval", "interrupted"],
     "approve": ["needs_approval"],
@@ -42,6 +45,8 @@ MAX_CHOICES = 8
 # Longer than the daemon needs to make the largest worktree: gitio.WRITE_SECONDS for each of a
 # few commands.
 SUBMIT_TIMEOUT = 1200
+# A check makes a copy as a job does, runs setup, and then removes the copy again.
+CHECK_TIMEOUT = setupcheck.SECONDS + 2 * SUBMIT_TIMEOUT
 # How long to go on watching while the daemon does not answer, as when it is restarted.
 RESTART_SECONDS = 30
 # How much of an agent's own words the approval shows. More could hide what is asked for.
@@ -76,10 +81,106 @@ def run_allow(args: list[str], as_json: bool) -> int:
         command = setup["setup_command"]
     else:
         command = setup["proposed"]
+    try:
+        agreed = ask_allow(daemon_client, setup, command, out)
+    except ValueError as error:
+        print(error, file=sys.stderr)
+        return 1
+    if agreed is None:
+        print("This needs a terminal to answer in. Nothing was changed.", file=sys.stderr)
+        return 1
+    if not agreed:
+        print("Nothing was changed.", file=out)
+        if as_json:
+            _print_json({"changed": False})
+        return 0
+    body = {"name": words[0], "setup_command": command}
+    answer = daemon_client.post("/projects/allow", body)
+    if as_json:
+        _print_json(answer)
+    else:
+        print(f"Agents may now run in {render.clean(answer['name'])}.")
+        # A folder without a repository gets no copy, so there is nothing to try.
+        if command is not None and setup["kind"] == "git":
+            print(f"Try its setup now: retep projects check {render.clean(shlex.quote(words[0]))}")
+    return 0
+
+
+def run_check(args: list[str], as_json: bool) -> int:
+    """projects check <name>: try the setup command in a fresh copy, without an agent."""
+    if len(args) != 1:
+        raise _usage("projects check <name> [--json]")
+    daemon_client = client.Client()
+    setup = daemon_client.get("/projects/setup?name=" + quote(args[0], safe=""))
+    name = render.clean(setup["name"])
+    nothing = None
+    if setup["kind"] == "folder":
+        nothing = f"{name} has no repository, so it has no setup to check."
+    elif setup["allowed"] and setup["setup_command"] is None:
+        nothing = f"{name} has no setup command."
+    if nothing is not None:
+        if as_json:
+            print(nothing, file=sys.stderr)
+            _print_json({"checked": False})
+        else:
+            print(nothing)
+        return 0
+
+    body = {"name": args[0]}
+    # Where agents are not allowed, the daemon refuses, and says what to do.
+    if setup["allowed"]:
+        start = _get_start(daemon_client, args[0], None)
+        if _takes_a_yes(start):
+            without_terminal = "Setup is not tried. To be asked about it, use a terminal, without --json."
+            question = "Try setup on it? [y/N] "
+            try:
+                agreed = _ask_for_yes(start, args[0], None, as_json, without_terminal, question)
+            except KeyboardInterrupt:
+                print("\nNothing was tried.", file=sys.stderr)
+                return 130
+            if agreed is None:
+                if as_json:
+                    _print_json({"checked": False})
+                    return 1
+                if not _has_terminal():
+                    return 1
+                print("Nothing was tried.")
+                return 0
+            body["setup_commit"] = agreed
+        command = render.clean(setup["setup_command"])
+        print(
+            f"Trying setup in {name}: {command}. This can take a few minutes.",
+            file=sys.stderr if as_json else sys.stdout,
+            flush=True,
+        )
+    try:
+        answer = daemon_client.post("/projects/check", body, CHECK_TIMEOUT)
+    except KeyboardInterrupt:
+        # The daemon works on: a request that nobody waits for any more is not ended.
+        print("\nThe check goes on without you, and removes its copy when it ends, if it can.", file=sys.stderr)
+        print("Until then a second one is refused. To end it now: retep daemon restart", file=sys.stderr)
+        return 130
+    if as_json:
+        _print_json(answer)
+    elif answer["ok"]:
+        print(f"Setup works in {name} ({answer['seconds']:.0f} s).")
+    else:
+        print(f"Setup fails in {name}: {render.clean(answer['cause'])}")
+        print(f"Its output: {render.clean(answer['log'])}")
+    if answer["left"] is not None:
+        print(render.clean(answer["left"]), file=sys.stderr)
+    return 0 if answer["ok"] else 1
+
+
+def ask_allow(daemon, setup: dict, command: str | None, out) -> bool | None:
+    """Show on out what allowing a project means, with this setup command, and ask.
+
+    setup is the answer of GET /projects/setup. Return None if the input has ended. Raises
+    ValueError, before showing anything, for a command that cannot be shown as it is.
+    """
     # What is shown must be exactly what will run.
     if command is not None and render.clean(command) != command:
-        print("The setup command must be one line of plain text.", file=sys.stderr)
-        return 1
+        raise ValueError("The setup command must be one line of plain text.")
 
     print(f"Project: {render.clean(setup['name'])}", file=out)
     print(f"Folder:  {render.clean(setup['path'])}", file=out)
@@ -99,23 +200,7 @@ def run_allow(args: list[str], as_json: bool) -> int:
     proposed = setup["proposed"]
     if proposed is not None and proposed != command:
         print(f"Retep would propose: {render.clean(proposed)}", file=out)
-
-    agreed = _commands()._ask_yes("Let agents run in this project?", out)
-    if agreed is None:
-        print("This needs a terminal to answer in. Nothing was changed.", file=sys.stderr)
-        return 1
-    if not agreed:
-        print("Nothing was changed.", file=out)
-        if as_json:
-            _print_json({"changed": False})
-        return 0
-    body = {"name": words[0], "setup_command": command}
-    answer = daemon_client.post("/projects/allow", body)
-    if as_json:
-        _print_json(answer)
-    else:
-        print(f"Agents may now run in {render.clean(answer['name'])}.")
-    return 0
+    return _commands()._ask_yes("Let agents run in this project?", out)
 
 
 def run_disallow(args: list[str], as_json: bool) -> int:
@@ -131,19 +216,32 @@ def run_disallow(args: list[str], as_json: bool) -> int:
 
 
 def run_run(args: list[str], as_json: bool, started: Callable[[str], None] | None = None) -> int:
-    """run <project> <task> [--profile P] [--from REF] [--agent A] [--model M] [--follow]: start a job.
+    """run <project> <task> [--profile P] [--solo] [--limit N] [--from REF] [--agent A] [--model M] [--follow]: start a job.
 
-    started, if given, is called with the job's ID.
+    A team does a job that may edit, unless --solo asks for one agent.
+    started, if given, is called with the job's ID. In a terminal, a project that is not
+    allowed yet, and a folder without a repository, are settled with the person first, and
+    a job that would start from a commit that is not their own asks whether setup may run
+    on that.
     With --follow, the exit code is 0 only if the job succeeds or Ctrl-C ends the watching.
     """
-    usage = "run <project> <task> [--profile P] [--from REF] [--agent A] [--model M] [--follow | --async] [--json]"
-    words, options = _parse(args, ["--profile", "--from", "--agent", "--model"], ["--follow", "--async"], usage)
+    usage = (
+        "run <project> <task> [--profile P] [--solo] [--limit N] [--from REF] [--agent A] [--model M]"
+        " [--follow | --async] [--json]"
+    )
+    valued = ["--profile", "--limit", "--from", "--agent", "--model"]
+    words, options = _parse(args, valued, ["--solo", "--follow", "--async"], usage)
     if len(words) < 2:
         raise _usage(usage)
     task = " ".join(words[1:])
     away = "--async" in options
     if not task.strip() or (away and "--follow" in options):
         raise _usage(usage)
+    limit = None
+    if "--limit" in options:
+        limit = read_limit(options["--limit"])
+        if limit is None:
+            raise _usage(f"{usage} (--limit takes a number of tokens, such as 300k or 1.5M)")
     if away:
         task += AWAY
     body = {
@@ -156,7 +254,29 @@ def run_run(args: list[str], as_json: bool, started: Callable[[str], None] | Non
         "origin": "cli",
         "submission_id": _new_submission(),
     }
+    if limit is not None:
+        body["token_limit"] = limit
     daemon_client = client.Client()
+    try:
+        if _has_terminal() and not as_json:
+            from retep import runhelp  # It imports this module.
+
+            chosen = runhelp.settle(
+                daemon_client, body["project"], body["profile"], body["agent"], body["from_ref"]
+            )
+            if chosen is None:
+                print("Nothing was started.", file=sys.stderr)
+                return 1
+            body["project"], body["profile"] = chosen
+        agreed = _ask_about_setup(daemon_client, body, as_json)
+    except KeyboardInterrupt:
+        print("\nNothing was started.", file=sys.stderr)
+        return 130
+    if agreed is not None:
+        body["setup_commit"] = agreed
+    # Only now is it known, because the person may have been asked and chosen to have it only read.
+    if body["profile"] != "read" and "--solo" not in options:
+        body["team"] = True
     try:
         answer = _submit(daemon_client, body)
     except client.NoAnswer:
@@ -176,6 +296,7 @@ def run_run(args: list[str], as_json: bool, started: Callable[[str], None] | Non
         else:
             _print_json(answer)
     else:
+        last.note_job(job["id"])
         _print_started(job)
     if started is not None:
         started(job["id"])
@@ -183,10 +304,96 @@ def run_run(args: list[str], as_json: bool, started: Callable[[str], None] | Non
         state = _follow(daemon_client, job["id"], as_json)
         return 0 if state in (None, "succeeded") else 1
     if not as_json:
-        print(f"Watch it: retep logs {render.clean(job['id'])} --follow")
+        print(f"Watch it: retep watch {render.clean(job['id'])}")
         if away:
             _say_away(daemon_client)
     return 0
+
+
+def read_limit(text: str) -> int | None:
+    """Return the number of tokens in a text such as 300k, 1.5M or 250000, or None if it is none."""
+    found = re.fullmatch(r"([0-9]{1,12})(\.[0-9]{1,3})?([kKmM]?)", text)
+    if found is None:
+        return None
+    whole, part, unit = found.groups()
+    if part and not unit:
+        return None
+    factor = {"": 1, "k": 1000, "m": 1_000_000}[unit.lower()]
+    return round(float(whole + (part or "")) * factor) or None
+
+
+def _ask_about_setup(daemon_client, body: dict, as_json: bool) -> str | None:
+    """Return the commit that the person agrees to run setup on, if it takes a yes and they give it.
+
+    This only carries the answer. The daemon looks again at what the job really starts from.
+    """
+    try:
+        start = _get_start(daemon_client, body["project"], body["from_ref"])
+    except client.RequestFailed:
+        # The submission that follows names the reason.
+        return None
+    except client.NoAnswer:
+        # The daemon decides, or refuses the job.
+        print("Retep got no answer on where this starts, so setup will be left out if it cannot be checked.", file=sys.stderr)
+        return None
+    if not _takes_a_yes(start):
+        return None
+    without_terminal = "Setup is left out. To be asked about it, use a terminal, without --json."
+    question = "Run setup on it? Without it, the agent works with what is there. [y/N] "
+    return _ask_for_yes(start, body["project"], body["from_ref"], as_json, without_terminal, question)
+
+
+def _get_start(daemon_client, project: str, from_ref: str | None) -> dict:
+    """Return the daemon's answer on where a job from this ref would start now."""
+    path = "/projects/start?name=" + quote(project, safe="")
+    if from_ref is not None:
+        path += "&from=" + quote(from_ref, safe="")
+    try:
+        return daemon_client.get(path, client.OPEN_TIMEOUT)
+    except client.NoRoute:
+        # commands.dispatch has looked for this, but such a daemon would run setup without a yes.
+        raise launcher.OtherVersion() from None
+
+
+def _takes_a_yes(start: dict) -> bool:
+    return not start["is_own"] and start["commit"] is not None and start["setup_command"] is not None
+
+
+def _ask_for_yes(
+    start: dict,
+    project: str,
+    from_ref: str | None,
+    as_json: bool,
+    without_terminal: str,
+    question: str,
+) -> str | None:
+    """Show what setup would run, and ask the question. Return the commit after a yes.
+
+    Without a terminal to answer in, or with --json, nothing is asked: without_terminal says
+    what follows from that.
+    """
+    can_ask = _has_terminal() and not as_json
+    out = sys.stdout if can_ask else sys.stderr
+    name = f"What is checked out in {render.clean(project)}"
+    if from_ref is not None:
+        name = render.clean(from_ref)
+        if start_name(from_ref) != from_ref:
+            name = start_name(from_ref).capitalize()
+    print(f"{name} is not on a branch of your own (commit {render.clean(start['commit'])[:7]}).", file=out)
+    command = render.clean(start["setup_command"])
+    print(f"Setup would run its code on this Mac, outside the sandbox: {command}", file=out)
+    if not can_ask:
+        print(without_terminal, file=out)
+        return None
+    print(question, end="", flush=True)
+    try:
+        answer = input()
+    except EOFError:
+        print()
+        return None
+    if answer.strip().lower() in ("y", "yes"):
+        return start["commit"]
+    return None
 
 
 def _say_away(daemon_client) -> None:
@@ -229,6 +436,7 @@ def run_jobs(args: list[str], as_json: bool) -> int:
     if as_json:
         _print_json(answer)
     elif "job" in answer:
+        last.note_job(answer["job"]["id"])
         # Without cropping, the terminal wraps long commands, and they can be copied whole.
         Console().print(jobrender.render_job(answer["job"], time.time()), crop=False)
     elif args and not answer["jobs"]:
@@ -298,8 +506,26 @@ def run_logs(args: list[str], as_json: bool) -> int:
         _print_json(answer)
     elif answer["events"]:
         _print_events(answer["events"])
+    elif answer.get("is_team"):
+        return _print_logs_of_team(daemon_client, words[0])
     else:
         print("No events yet.")
+    return 0
+
+
+def _print_logs_of_team(daemon_client, job_id: str) -> int:
+    """Name the command for the log of each agent of a team, whose own job has none."""
+    print("Each agent of this team has a log of its own:")
+    rows = []
+    for agent in daemon_client.get(_job_path(job_id) + "/watch")["agents"]:
+        # One that has not started has no job yet.
+        if agent["has_log"]:
+            about = f"{render.clean(agent['name'])} · {render.clean(agent['word'])}"
+            rows.append((about, f"retep logs {render.clean(agent['id'])}"))
+    if rows:
+        Console().print(render.grid(rows))
+    else:
+        print("None has started yet.")
     return 0
 
 
@@ -316,8 +542,8 @@ def run_stop(args: list[str], as_json: bool) -> int:
     elif job["state"] == "cancelled":
         _print_state(job)
     else:
-        print(f"Job {render.clean(job['id'])} has ended already: {render.state_name(job['state'])}.")
-        print(render.clean(jobrender.step_after(job["id"], job["state"])))
+        print(f"Job {render.clean(job['id'])} has ended already: {render.job_state(job, time.time())}.")
+        print(render.clean(jobrender.step_after(job["id"], job["state"], job.get("ending"))))
     return 0
 
 
@@ -336,6 +562,8 @@ def run_resume(args: list[str], as_json: bool) -> int:
     if "--after-reset" in options:
         body["after_reset"] = True
     answer = client.Client().post(_job_path(words[0]) + "/resume", body)
+    if not as_json:
+        last.note_job(answer["job"]["id"])
     if as_json:
         _print_json(answer)
     elif answer["job"].get("waits_until"):
@@ -355,7 +583,7 @@ def run_approve(args: list[str], as_json: bool) -> int:
     shown = daemon_client.get(_job_path(args[0]))
     job = shown["job"]
     if job["state"] != "needs_approval":
-        message = f"Job {job['id']} is not waiting for approval: it is {render.state_name(job['state'])}."
+        message = f"Job {job['id']} is not waiting for approval: it {render.said_state(job, time.time())}."
         print(render.clean(message), file=sys.stderr)
         return 1
     out = sys.stderr if as_json else sys.stdout
@@ -366,7 +594,10 @@ def run_approve(args: list[str], as_json: bool) -> int:
     if not _has_terminal():
         print("Approval needs a terminal. Nothing was changed.", file=sys.stderr)
         return 1
-    if requested is None:
+    if render.telling_ending(job["state"], job.get("ending")) == "question":
+        print(f'Answer it with: retep resume {render.clean(job["id"])} "<your answer>"', file=out)
+        question = "Type refuse to end the job, or press Enter to leave it: "
+    elif requested is None:
         print("Retep cannot grant this: only you can do it.", file=out)
         print(f"Once done, continue with: retep resume {render.clean(job['id'])}", file=out)
         question = "Type refuse to end the job, or press Enter to leave it: "
@@ -441,11 +672,15 @@ def _print_request(job: dict, report: dict, out) -> None:
 def _print_started(job: dict) -> None:
     job_id = render.clean(job["id"])
     print(f"Job {job_id} is {render.state_name(job['state'])}.")
+    if job.get("is_team"):
+        print("A team of agents works on it: one plans, others do the work, and others test and review it.")
     print(f"Runs: {jobrender.agent_name(job)}, with the profile {render.clean(job['profile'])}")
+    if job.get("token_limit") is not None:
+        print(f"It stops at your limit of {job['token_limit']:,} new tokens.")
     if job["base_commit"] is not None:
         start = render.clean(job["base_commit"])[:12]
         if job["base_ref"] is not None:
-            start = f"{render.clean(job['base_ref'])} at {start}"
+            start = f"{render.clean(start_name(job['base_ref']))} at {start}"
         print(f"Starts from: {start}")
     if job["uncommitted"]:
         print(
@@ -457,14 +692,14 @@ def _print_started(job: dict) -> None:
 
 
 def _print_state(job: dict) -> None:
-    print(render.clean(f"Job {job['id']}: {render.state_name(job['state'])}"))
+    print(render.clean(f"Job {job['id']}: {render.job_state(job, time.time())}"))
 
 
 def _print_queued_again(job: dict) -> None:
     _print_state(job)
     if job.get("note"):
         print(render.clean(job["note"]))
-    print(f"Watch it: retep logs {render.clean(job['id'])} --follow")
+    print(f"Watch it: retep watch {render.clean(job['id'])}")
 
 
 def _print_waits(job: dict) -> None:
@@ -481,7 +716,9 @@ def _print_waits(job: dict) -> None:
 def _print_events(events: list[dict]) -> None:
     console = Console()
     for event in events:
-        console.print(jobrender.render_event(event))
+        # It has only an ID and a number, and is for Retep itself. --json has it.
+        if event["kind"] != "command_end":
+            console.print(jobrender.render_event(event))
 
 
 def _follow(daemon_client, job_id: str, as_json: bool) -> str | None:
@@ -493,9 +730,13 @@ def _follow(daemon_client, job_id: str, as_json: bool) -> str | None:
     after = 0
     answer = None
     queued_looks = 0
+    is_told = False
     try:
         while True:
             answer = _look_again(daemon_client, f"{path}/events?after={after}", answer)
+            if answer.get("is_team") and not is_told and not as_json:
+                print(f"See its agents work: retep watch {job_id}", flush=True)
+                is_told = True
             events = answer["events"]
             if answer["state"] == "queued":
                 queued_looks += 1
@@ -519,8 +760,8 @@ def _follow(daemon_client, job_id: str, as_json: bool) -> str | None:
         return None
     state = answer["state"]
     if not as_json:
-        print(render.clean(f"Job {job_id}: {render.state_name(state)}"))
-        print(render.clean(jobrender.step_after(job_id, state)))
+        print(render.clean(f"Job {job_id}: {render.job_state(answer, time.time())}"))
+        print(render.clean(jobrender.step_after(job_id, state, answer.get("ending"))))
     return state
 
 
@@ -553,6 +794,8 @@ def _raw(daemon_client, job_id: str, follow: bool) -> int:
         while True:
             # Asked before reading, so an ended job's files are complete when read.
             answer = _look_again(daemon_client, path, answer)
+            if answer["job"].get("is_team"):
+                return _print_logs_of_team(daemon_client, job_id)
             active = follow and answer["job"]["state"] in ACTIVE_STATES
             for attempt in answer["attempts"]:
                 folder = Path(answer["folder"]) / "attempts" / str(attempt["number"])
@@ -579,6 +822,8 @@ def _print_new(file: Path, offsets: dict, growing: bool, unreadable: set) -> Non
     for line in _lines_from(file, offset, growing, unreadable):
         offset += len(line)
         text = line.decode("utf-8", errors="replace").rstrip("\r\n")
+        if text.startswith(PIECE_START):
+            continue
         print(render.clean(text))
     offsets[file] = offset
 

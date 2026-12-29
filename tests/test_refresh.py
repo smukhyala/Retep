@@ -80,6 +80,14 @@ def run(store):
     refresh(Config(roots=[], exclude=[]), store, [])
 
 
+def test_a_look_finds_projects_without_collecting(store, tmp_path, monkeypatch, empty_registry):
+    fake_discovery(monkeypatch, [tmp_path / "one"])
+    register(FakeProjectCollector("alpha"))
+    found = retep.refresh.find_projects(Config(roots=[], exclude=[]), store, [])
+    assert [project.name for project in found] == [project.name for project in store.projects()] == ["one"]
+    assert store.facts() == [] and store.refreshed_at() is None
+
+
 def kinds(store):
     result = []
     for fact in store.facts():

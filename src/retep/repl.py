@@ -13,12 +13,14 @@ from retep import commands
 FREE_TEXT = {
     "run": {
         "--profile": True, "--from": True, "--agent": True, "--model": True,
-        "--follow": False, "--async": False, "--json": False,
+        "--limit": True, "--solo": False, "--follow": False, "--async": False, "--json": False,
     },
     "resume": {"--agent": True, "--after-reset": False, "--json": False},
     "remember": {"--everywhere": False, "--json": False},
 }
 WHOLE_TEXT = {"ask": {"--personal": False, "--json": False}, "skydive": {"--later": False, "--json": False}, "work": {"--json": False}}
+# After these, a goal is told in the person's own words, and a pasted list keeps its lines.
+GOAL_WORDS = re.compile(r"(/?goals)\s+(add|edit|step)(?=\s|$)")
 # With this, a note names no project, so all of it is one text.
 EVERYWHERE = re.compile(r"/?remember\s+(?:.*\s)?--everywhere(?:\s|$)", re.DOTALL)
 # An option's value at the end of a text: a plain word, or one quoted as a whole.
@@ -94,15 +96,31 @@ def split_line(line: str) -> list[str]:
     """
     line = re.sub(r"^\s*(uv run )?retep\s+", "", line).strip()
     command = re.match(r"\S*", line).group()
+    goal = GOAL_WORDS.match(line)
+    if goal is not None:
+        words = [goal.group(1), goal.group(2)]
+        options = {"--json": False}
+        rest = _take_options(line[goal.end() :].lstrip(), options, words)
+        text, after = _split_end(rest, options)
+        named = re.fullmatch(r"""(?:\S+\s+)(["']).*\1""", text, re.DOTALL)
+        if goal.group(2) == "add":
+            text = _unquoted(text)
+        elif text.startswith(("'", '"')) or named:
+            # The name of the goal, quoted, or a word of it before quoted words.
+            name, text = _take_word(text)
+            words.append(name)
+            text = _unquoted(text)
+        if text:
+            words.append(text)
+        _take_options(after, options, words)
+        return words
     if command.removeprefix("/") in WHOLE_TEXT or EVERYWHERE.match(line):
         # All that follows is one text, which may hold an apostrophe.
         options = WHOLE_TEXT.get(command.removeprefix("/"), FREE_TEXT["remember"])
         words = [command]
         text, after = _split_end(_take_options(line[len(command) :].lstrip(), options, words), options)
         _take_options(after, options, words)
-        quoted = re.fullmatch(r"""(["'])(.*)\1""", text, re.DOTALL)
-        if quoted and quoted.group(1) not in quoted.group(2):
-            text = quoted.group(2)
+        text = _unquoted(text)
         if text:
             words.append(text)
         return words
@@ -132,6 +150,14 @@ def split_line(line: str) -> list[str]:
     if text:
         words.append(text)
     return words
+
+
+def _unquoted(text: str) -> str:
+    """Drop quotation marks around the whole text."""
+    quoted = re.fullmatch(r"""(["'])(.*)\1""", text, re.DOTALL)
+    if quoted and quoted.group(1) not in quoted.group(2):
+        return quoted.group(2)
+    return text
 
 
 def _as_a_letter(match: re.Match) -> str:

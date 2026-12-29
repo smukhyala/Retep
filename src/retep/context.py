@@ -84,7 +84,7 @@ def gather(name: str | None, folder: Path) -> Known:
             if note["project_id"] is None or (project is not None and note["project_id"] == project.id):
                 known.notes.append(note)
         if project is not None:
-            for job in sorted(jobs.jobs_in(STATES), key=_ended, reverse=True):
+            for job in sorted(jobs.own_jobs_in(STATES), key=_ended, reverse=True):
                 if job.project_id == project.id:
                     known.jobs.append(job)
     finally:
@@ -128,7 +128,7 @@ def _recent(jobs: list[Job], now: float) -> list[dict]:
         if is_told and _ended(job) > now - JOB_DAYS * 86400 and len(found) < MAX_JOBS:
             found.append(
                 {
-                    "id": job.id, "task": first_line(redact(job.prompt), 160), "agent": job.agent,
+                    "id": job.id, "task": first_line(redact(job.prompt), 160), "agent": job.done_by(),
                     "state": job.state, "at": _ended(job), "branch": job.branch if job.changed_files else None,
                     "landed": job.has_landed(),
                     "summary": "" if job.report is None else redact(job.report.summary)[:SUMMARY_LENGTH],

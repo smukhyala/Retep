@@ -10,12 +10,13 @@ import shutil
 import subprocess
 import tempfile
 import time
+from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
 from fake_agent import FakeAgent
 
-from retep import keychain, paths
+from retep import keychain, paths, setupcheck
 from retep.agents import base as agents_base
 from retep.collectors import base as collectors_base
 from retep.collectors.base import Context
@@ -110,6 +111,13 @@ def jobs(retep_home):
     opened.close()
 
 
+@pytest.fixture(autouse=True)
+def fresh_setup_checks(monkeypatch):
+    """A daemon that ended in one test leaves no check refused in the next."""
+    monkeypatch.setattr(setupcheck, "_closing", False, raising=False)
+    monkeypatch.setattr(setupcheck, "_running", {})
+
+
 @pytest.fixture
 def fake_agent(isolated_registries, tmp_path_factory):
     """A registered agent named "fake". Whatever it started is ended after the test."""
@@ -127,6 +135,22 @@ def git(path: Path, *args: str) -> str:
     return result.stdout.strip()
 
 
+@contextmanager
+def open_git(*options: str, cwd: Path | None = None, command: str = "update-ref --stdin", says: str = "start"):
+    """Have a git open that waits for more to do. When this is entered, it has answered once."""
+    words = ["git", *options, *command.split()]
+    working = subprocess.Popen(words, cwd=cwd, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+    try:
+        working.stdin.write(f"{says}\n".encode())
+        working.stdin.flush()
+        assert working.stdout.readline()
+        yield working
+    finally:
+        working.stdin.close()
+        working.wait(10)
+        working.stdout.close()
+
+
 def make_repo(path: Path, commit: bool = True) -> Path:
     """Create a repository on branch main, with one committed README.md unless commit is False."""
     path.mkdir(parents=True, exist_ok=True)
@@ -141,6 +165,13 @@ def make_repo(path: Path, commit: bool = True) -> Path:
         git(path, "add", "README.md")
         git(path, "commit", "--quiet", "-m", "Initial commit")
     return path
+
+
+def someone_elses_branch(repo: Path) -> str:
+    """Make origin/feature, with a commit that is on no branch of the person's, and return the commit."""
+    commit = git(repo, "commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "From somebody else")
+    git(repo, "update-ref", "refs/remotes/origin/feature", commit)
+    return commit
 
 
 def make_project(

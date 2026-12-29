@@ -3,11 +3,13 @@ import json
 import time
 
 import pytest
+from conftest import git, make_project, make_repo
 from rich.text import Text
 from typer.testing import CliRunner
 
-from retep import cli, client, gitio, jobcommands, jobrender, repl, runner
+from retep import cli, client, docommand, github, gitio, isolation, jobcommands, jobrender, launcher, paths, repl, runner, setupcheck
 
+COMMIT = "1a2b3c4d" * 5
 HOSTILE = "[red]Fix\x1b[2J\nseams"
 
 
@@ -50,8 +52,14 @@ class FakeClient:
     def __init__(self):
         self.requests = []
         self.answers = {}
+        self.start = {"commit": COMMIT, "is_own": True, "setup_command": "npm ci"}
+        self.setup = {"name": "app", "path": "/p/app", "kind": "git", "allowed": True, "setup_command": "npm ci", "proposed": None, "agent_problem": None}
 
-    def get(self, path):
+    def get(self, path, timeout=10):
+        if path.startswith("/projects/start?") and path not in self.answers:
+            return self.start
+        if path.startswith("/projects/setup?") and path not in self.answers:
+            return self.setup
         return self._answer("GET", path, None)
 
     def post(self, path, body=None, timeout=120):
@@ -62,6 +70,8 @@ class FakeClient:
         answer = self.answers[path]
         if type(answer) is list:
             answer = answer.pop(0)
+        if callable(answer):
+            answer = answer()
         if issubclass(type(answer), BaseException):
             raise answer
         return answer
@@ -108,6 +118,7 @@ def setup_answer(**fields):
         "allowed": False,
         "setup_command": None,
         "proposed": "uv sync",
+        "agent_problem": None,
     }
     values.update(fields)
     return values
@@ -182,6 +193,238 @@ def test_run_sends_the_request_and_prints_where_it_starts(fake):
         "submission_id": "s1",
     }
     assert fake.posts() == [("/jobs", body)]
+
+
+NOT_OWN = {"commit": COMMIT, "is_own": False, "setup_command": "npm ci"}
+FEATURE = ["run", "app", "fix", "--from", "origin/feature"]
+
+
+@pytest.fixture
+def not_own(fake):
+    fake.answers["/projects/start?name=app&from=origin%2Ffeature"] = dict(NOT_OWN)
+    fake.answers["/jobs"] = {"job": job(), "created": True}
+    return fake
+
+
+def test_run_names_the_command_and_the_commit(not_own, terminal, monkeypatch):
+    result = shell(*FEATURE, typed="y\n")
+    assert result.exit_code == 0
+    assert "origin/feature is not on a branch of your own (commit 1a2b3c4)." in result.output
+    assert "Setup would run its code on this Mac, outside the sandbox: npm ci\n" in result.output
+    assert "Run setup on it? Without it, the agent works with what is there. [y/N]" in result.output
+    assert not_own.posts()[0][1]["setup_commit"] == COMMIT
+
+    for typed in ["\n", "n\n", "maybe\n", ""]:
+        not_own.requests.clear()
+        assert shell(*FEATURE, typed=typed).exit_code == 0
+        assert len(not_own.posts()) == 1
+        assert "setup_commit" not in not_own.posts()[0][1]
+
+    def interrupted(*args):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr("builtins.input", interrupted)
+    not_own.requests.clear()
+    result = shell(*FEATURE)
+    assert result.exit_code == 130
+    assert "Nothing was started." in result.output
+    assert not_own.posts() == []
+
+
+def test_run_names_what_is_checked_out(fake, terminal):
+    fake.answers["/projects/start?name=app"] = dict(NOT_OWN)
+    fake.answers["/jobs"] = {"job": job(), "created": True}
+    output = shell("run", "app", "fix", typed="\n").output
+    assert "What is checked out in app is not on a branch of your own (commit 1a2b3c4)." in output
+
+
+def test_run_does_not_ask_about_own_commits_or_without_setup(not_own, terminal):
+    for changes in [{"is_own": True}, {"setup_command": None}, {"commit": None, "is_own": True}]:
+        not_own.answers["/projects/start?name=app&from=origin%2Ffeature"] = {**NOT_OWN, **changes}
+        not_own.requests.clear()
+        result = shell(*FEATURE)
+        assert result.exit_code == 0
+        assert "Run setup on it?" not in result.output
+        assert "setup_commit" not in not_own.posts()[0][1]
+
+
+@pytest.mark.parametrize("trouble, said", [(client.RequestFailed("no"), False), (client.NoAnswer("slow"), True)])
+def test_run_leaves_the_decision_to_the_daemon_if_the_start_is_not_known(not_own, terminal, trouble, said):
+    not_own.answers["/projects/start?name=app&from=origin%2Ffeature"] = trouble
+    result = shell(*FEATURE)
+    assert result.exit_code == 0
+    assert "setup_commit" not in not_own.posts()[0][1]
+    # A refusal is named by the submission that follows, so only silence is spoken of.
+    assert ("setup will be left out if it cannot be checked" in result.stderr) is said
+
+
+def test_without_a_terminal_or_with_json_setup_is_left_out(not_own, monkeypatch):
+    for has_terminal, options in [(False, []), (False, ["--json"]), (True, ["--json"])]:
+        monkeypatch.setattr(jobcommands, "_has_terminal", lambda answer=has_terminal: answer)
+        not_own.requests.clear()
+        result = shell(*FEATURE, *options, typed="y\n")
+        assert result.exit_code == 0
+        assert "setup_commit" not in not_own.posts()[0][1]
+        assert "origin/feature is not on a branch of your own (commit 1a2b3c4)." in result.stderr
+        assert "Setup is left out" in result.stderr
+        assert "Run setup on it?" not in result.output
+        if options:
+            json.loads(result.stdout)
+
+
+def test_the_question_shows_text_of_the_project_escaped(fake, terminal):
+    fake.start = {**NOT_OWN, "setup_command": "npm ci\x1b[2J"}
+    fake.answers["/jobs"] = {"job": job(), "created": True}
+    assert "\x1b" not in shell("run", "app", "fix", "--from", "x\x1b[2J", typed="\n").output
+
+
+def refs(folder):
+    """Return every ref that can say what is the person's own, with where it leads."""
+    return git(folder, "for-each-ref", "--format=%(refname) %(objectname) %(symref)", "refs/heads", "refs/remotes")
+
+
+@pytest.mark.parametrize("branch, target", [
+    ("feature", "main"),
+    ("HEAD", "main"),
+    ("Main", "main"),
+    ("master", "master"),  # An older clone still has the default branch from before it was renamed.
+    ("Master", None),
+    ("master", None),  # The same after pruning, so origin/HEAD leads to nothing.
+    ("feature", ""),  # No origin/HEAD at all.
+])
+def test_do_on_a_pull_request_changes_no_ref_of_the_person_and_asks(
+    not_own, terminal, monkeypatch, tmp_path, branch, target
+):
+    upstream = make_repo(tmp_path / "upstream")
+    clone = tmp_path / "app"
+    git(tmp_path, "clone", "--quiet", str(upstream), str(clone))
+    main = git(clone, "rev-parse", "main")
+    head = "refs/remotes/origin/HEAD"
+    if target == "master":
+        git(clone, "update-ref", "refs/remotes/origin/master", main)
+    if target == "":
+        git(clone, "symbolic-ref", "--delete", head)
+    else:
+        git(clone, "symbolic-ref", head, f"refs/remotes/origin/{target or 'master'}")
+    commit = git(upstream, "commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "From somebody else")
+    # In this file, a Mac can have both Main and main.
+    git(upstream, "pack-refs", "--all")
+    with (upstream / ".git" / "packed-refs").open("a") as packed:
+        packed.write(f"{commit} refs/heads/{branch}\n")
+    # What the person set for their own fetches changes nothing.
+    git(clone, "config", "fetch.prune", "true")
+    git(clone, "config", "remote.origin.followRemoteHEAD", "always")
+
+    details = {"branch": branch, "from_fork": False, "failing": ["tests"], "asked": []}
+    monkeypatch.setattr(github, "pull_details", lambda repository, number: details)
+    paths.home().mkdir(parents=True, exist_ok=True)
+    about = {"repository": "me/app", "number": 4, "title": "Add it"}
+    docommand.keep([{"text": "Fix #4", "kind": "pull", "about": about}], time.time())
+    known = {"name": "app", "remote": "https://github.com/me/app", "missing": False, "path": str(clone)}
+    not_own.answers["/projects"] = {"projects": [known]}
+    pull = "refs/retep/pulls/4"
+    before = refs(clone)
+    commits = []
+
+    def start():
+        commits.append(isolation.start_commit(make_project(clone), pull))
+        return {"commit": commits[0], "is_own": isolation.is_own(clone, commits[0]), "setup_command": "npm ci"}
+
+    not_own.answers["/projects/start?name=app&from=refs%2Fretep%2Fpulls%2F4"] = start
+    result = shell("do", "1", typed="start\n\n")
+    assert result.exit_code == 0, result.output
+    assert refs(clone) == before
+    assert commits == [commit]
+    assert f"Pull request #4 is not on a branch of your own (commit {commit[:7]})." in result.output
+    assert "Run setup on it?" in result.output
+    body = not_own.posts()[0][1]
+    assert body["from_ref"] == pull and "setup_commit" not in body
+
+
+def test_run_starts_nothing_with_a_daemon_that_does_not_know_the_question(not_own, terminal):
+    not_own.answers["/projects/start?name=app&from=origin%2Ffeature"] = client.NoRoute("Not Found")
+    result = shell(*FEATURE)
+    assert result.exit_code == 3
+    assert "retep daemon restart" in result.output
+    assert not_own.posts() == []
+
+
+def test_a_job_on_a_pull_request_says_so(fake):
+    fake.answers["/jobs"] = {"job": job(base_ref="refs/retep/pulls/4"), "created": True}
+    output = shell("run", "app", "fix", "--from", "refs/retep/pulls/4").output
+    assert "Starts from: pull request #4 at 0123456789ab" in output
+
+
+def test_an_edit_job_is_a_team(fake, terminal):
+    fake.answers["/jobs"] = {"job": job(is_team=True), "created": True}
+    output = shell("run", "app", "fix").output
+    assert fake.posts()[0][1]["team"] is True
+    assert "token_limit" not in fake.posts()[0][1]
+    assert output.startswith("Job 7f3a01 is queued.\nA team of agents works on it: one plans, ")
+    assert "Runs: team, with the profile edit" in output
+    assert output.endswith("\nWatch it: retep watch 7f3a01\n")
+    fake.answers["/jobs"] = {"job": job(), "created": True}
+    for options in (["--solo"], ["--profile", "read"], ["--profile=read", "--solo"]):
+        output = shell("run", "app", "fix", *options).output
+        assert "team" not in fake.posts()[-1][1]
+        assert "team" not in output.lower()
+
+
+def test_a_folder_that_is_only_read_gets_one_agent(fake, terminal, monkeypatch):
+    """The person chose reading when they were asked, not with an option."""
+    from retep import runhelp
+
+    monkeypatch.setattr(runhelp, "settle", lambda *asked: ("notes", "read"))
+    fake.answers["/jobs"] = {"job": job(profile="read"), "created": True}
+    assert shell("run", "notes", "look").exit_code == 0
+    assert "team" not in fake.posts()[0][1]
+
+
+@pytest.mark.parametrize("text, number", [("300k", 300_000), ("1.5M", 1_500_000), ("250000", 250_000), ("2m", 2_000_000)])
+def test_limits_are_read(fake, text, number):
+    fake.answers["/jobs"] = {"job": job(token_limit=number), "created": True}
+    output = shell("run", "app", "fix", "--limit", text).output
+    assert fake.posts()[0][1]["token_limit"] == number
+    assert f"It stops at your limit of {number:,} new tokens." in output
+
+
+@pytest.mark.parametrize("text", ["0", "-5k", "many", "1.5", "0.0001k", "k", "9" * 20, "1,000", "nan", ""])
+def test_what_is_no_limit_starts_nothing(fake, text):
+    result = shell("run", "app", "fix", f"--limit={text}")
+    assert result.exit_code == 2 and "--limit" in result.output and "300k" in result.output
+    assert fake.requests == []
+
+
+def test_a_daemon_that_knows_no_teams_starts_nothing(fake, monkeypatch):
+    """It would run one agent, without a word."""
+    monkeypatch.setattr(launcher, "is_running", lambda: True)
+    fake.answers["/health"] = {"code": "an older one"}
+    result = shell("run", "app", "fix")
+    assert result.exit_code == 3 and "retep daemon restart" in result.output
+    assert fake.posts() == []
+
+
+def test_the_logs_of_a_team_are_those_of_its_agents(fake):
+    fake.answers["/jobs/5c/events?after=0"] = {"events": [], "state": "running", "ending": None, "is_team": True}
+    agents = [
+        {"id": "worker-2", "name": "Worker 2", "state": "waiting", "word": "waiting", "has_log": False},
+        {"id": "aa0001", "name": "Worker 1", "state": "working", "word": "working", "has_log": True},
+    ]
+    fake.answers["/jobs/5c/watch"] = {"id": "5c1e07", "agents": agents}
+    fake.answers["/jobs/5c"] = {"job": job(id="5c1e07", is_team=True), "attempts": [], "folder": "/x"}
+    for words in (["logs", "5c"], ["logs", "5c", "--raw"]):
+        output = shell(*words).output
+        assert "Each agent of this team has a log of its own" in output
+        assert "retep logs aa0001" in output and "worker-2" not in output
+
+
+def test_following_a_team_says_where_its_agents_are_seen(fake):
+    fake.answers["/jobs"] = {"job": job(is_team=True), "created": True}
+    fake.answers["/jobs/7f3a01/events?after=0"] = {"events": [], "state": "failed", "ending": "stuck", "is_team": True}
+    result = shell("run", "app", "fix", "--follow")
+    assert result.exit_code == 1
+    assert "See its agents work: retep watch 7f3a01" in result.output
+    assert "Job 7f3a01: stuck" in result.output
 
 
 def test_run_takes_a_model_and_says_so(fake):
@@ -295,6 +538,13 @@ def test_logs_without_follow_reads_once(fake):
     assert len(fake.requests) == 2
 
 
+def test_logs_show_the_end_of_a_command_only_as_json(fake):
+    end = {**event(2, ""), "kind": "command_end", "data": {"id": "t1", "exit_code": 1}}
+    fake.answers["/jobs/7f/events?after=0"] = {"events": [event(1, "one"), end], "state": "running"}
+    assert shell("logs", "7f").output == "EVENT one\n"
+    assert len(json.loads(shell("logs", "7f", "--json").output)["events"]) == 2
+
+
 def test_interrupting_logs_leaves_the_job_running(fake):
     fake.answers["/jobs/7f/events?after=0"] = [
         {"events": [event(1, "one")], "state": "running"},
@@ -326,6 +576,24 @@ def test_logs_raw_follows_the_files_of_every_attempt(fake, tmp_path, monkeypatch
     ]
     assert jobcommands.run_logs(["7f", "--raw", "--follow"], False) == 0
     assert capsys.readouterr().out == '{"a":1}\n{"b":2}\nplain [2J end\n'
+
+
+def test_logs_raw_leaves_out_the_pieces_of_messages(fake, tmp_path, monkeypatch, capsys):
+    """Claude Code prints each message whole as well, and its pieces would bury all else."""
+    output = tmp_path / "attempts" / "1" / "output.jsonl"
+    output.parent.mkdir(parents=True)
+    piece = '{"type":"stream_event","event":{"type":"content_block_delta"}}\n'
+    output.write_text('{"a":1}\n' + piece + piece[:9])
+
+    def grow(seconds):
+        with output.open("a") as file:
+            file.write(piece[9:] + '{"b":"stream_event"}\n')
+
+    monkeypatch.setattr(time, "sleep", grow)
+    answer = {"job": job(state="running"), "attempts": [{"number": 1}], "folder": str(tmp_path)}
+    fake.answers["/jobs/7f"] = [answer, {**answer, "job": job(state="succeeded")}]
+    assert jobcommands.run_logs(["7f", "--raw", "--follow"], False) == 0
+    assert capsys.readouterr().out == '{"a":1}\n{"b":"stream_event"}\n'
 
 
 def test_logs_raw_reports_an_unreadable_file_once(fake, tmp_path, capsys):
@@ -489,7 +757,7 @@ def test_bad_arguments_exit_2_with_usage(fake, words):
 def test_every_command_works_in_shell_and_prompt(fake, monkeypatch, capsys):
     monkeypatch.setattr(jobcommands, "_has_terminal", lambda: True)
     approving(fake, asking())
-    allowing(fake)
+    allowing(fake, allowed=True, setup_command="uv sync")
     fake.answers["/projects/disallow"] = {"name": "app"}
     fake.answers["/jobs"] = {"job": job(), "jobs": [job()], "created": True}
     fake.answers["/jobs/7f/events?after=0"] = {"events": [event(1, "one")], "state": "failed"}
@@ -589,7 +857,7 @@ def test_run_follow_exits_by_how_the_job_ended(fake, state, code):
 def test_run_and_follow_say_what_to_do_next(fake):
     fake.answers["/jobs"] = {"job": job(note="Warning: look out."), "created": True}
     output = shell("run", "app", "look").output
-    assert "retep logs 7f3a01 --follow" in output and "Warning: look out." in output
+    assert output.endswith("\nWatch it: retep watch 7f3a01\n") and "Warning: look out." in output
     fake.answers["/jobs/7f/events?after=0"] = {"events": [], "state": "needs_approval"}
     assert "retep approve 7f" in shell("logs", "7f", "--follow").output
 
@@ -645,9 +913,9 @@ def test_stop_of_an_ended_job_says_that_it_had_ended(fake):
 def test_resume_and_approve_say_how_to_watch(fake, terminal):
     fake.answers["/jobs/7f/resume"] = {"job": job(note="A new session starts.")}
     output = shell("resume", "7f").output
-    assert "retep logs 7f3a01 --follow" in output and "A new session starts." in output
+    assert "retep watch 7f3a01" in output and "A new session starts." in output
     approving(fake, asking())
-    assert "retep logs 7f3a01 --follow" in shell("approve", "7f", typed="approve\n").output
+    assert "retep watch 7f3a01" in shell("approve", "7f", typed="approve\n").output
 
 
 def test_following_goes_on_after_a_restart_of_the_daemon(fake, tmp_path, monkeypatch):
@@ -675,3 +943,358 @@ def test_following_a_waiting_job_says_once_that_it_waits(fake):
     ended = {"events": [], "state": "succeeded"}
     fake.answers["/jobs/7f/events?after=0"] = [waiting, waiting, waiting, ended]
     assert shell("logs", "7f", "--follow").output.count("waiting for its turn") == 1
+
+
+def not_allowed(fake, **fields):
+    allowing(fake, **fields)
+    fake.answers["/jobs"] = {"job": job(), "created": True}
+
+
+def test_run_allows_a_project_and_goes_on(fake, terminal):
+    not_allowed(fake)
+    result = shell("run", "app", "Fix  the tests", typed="yes\n")
+    assert result.exit_code == 0, result.output
+    assert "Project: app\nFolder:  /p/app\nSetup command: uv sync\n" in result.output
+    assert "Let agents run in this project? [y/N]" in result.output
+    assert "Agents may now run in app." in result.output
+    allow, submitted = fake.posts()
+    assert allow == ("/projects/allow", {"name": "app", "setup_command": "uv sync"})
+    assert submitted[0] == "/jobs" and submitted[1]["prompt"] == "Fix  the tests"
+    assert submitted[1]["project"] == "app" and submitted[1]["profile"] == "edit"
+
+
+def test_run_does_not_ask_about_a_project_that_is_allowed(fake, terminal):
+    fake.answers["/jobs"] = {"job": job(), "created": True}
+    result = shell("run", "app", "fix")
+    assert result.exit_code == 0
+    assert "Let agents run" not in result.output
+    assert len(fake.posts()) == 1
+
+
+def folder_of_two(fake, allowed=True, inside=True):
+    """Backyard is a folder without a repository, which holds gardens and orchard."""
+    repositories = [
+        {"name": "Backyard", "path": "/p/Backyard", "kind": "folder", "missing": False},
+    ]
+    if inside:
+        for name in ["orchard", "gardens"]:
+            repositories.append({"name": name, "path": "/p/Backyard/" + name, "kind": "git", "missing": False})
+    fake.answers["/projects"] = {"projects": repositories}
+    fake.answers["/projects/setup?name=Backyard"] = setup_answer(
+        name="Backyard", path="/p/Backyard", kind="folder", allowed=allowed, proposed=None
+    )
+    for name in ["gardens", "orchard"]:
+        fake.answers["/projects/setup?name=" + name] = setup_answer(
+            name=name, path="/p/Backyard/" + name, allowed=allowed
+        )
+    fake.answers["/projects/allow"] = {"name": "gardens", "path": "/p/Backyard/gardens", "allowed": True}
+    fake.answers["/jobs"] = {"job": job(), "created": True}
+
+
+@pytest.mark.parametrize("typed, project, profile", [("1\n", "gardens", "edit"), ("3\n", "Backyard", "read")])
+def test_run_in_a_folder_offers_the_repositories_inside(fake, terminal, typed, project, profile):
+    folder_of_two(fake)
+    result = shell("run", "Backyard", "fix it", typed=typed)
+    assert result.exit_code == 0, result.output
+    assert (
+        "Backyard has no repository, so agents can only read it.\n"
+        "1  gardens\n"
+        "2  orchard\n"
+        "3  Backyard, only reading\n"
+        "Which one? Enter starts nothing: "
+    ) in result.output
+    [submitted] = fake.posts()
+    assert submitted[1]["project"] == project and submitted[1]["profile"] == profile
+    assert submitted[1]["prompt"] == "fix it"
+
+
+@pytest.mark.parametrize("typed", ["\n", "", "0\n", "4\n", "gardens\n"])
+def test_run_in_a_folder_starts_nothing_without_a_number_of_the_list(fake, terminal, typed):
+    folder_of_two(fake)
+    result = shell("run", "Backyard", "fix it", typed=typed)
+    assert result.exit_code == 1
+    assert "Nothing was started." in result.output
+    assert fake.posts() == []
+
+
+def test_run_in_a_folder_without_repositories_offers_to_read(fake, terminal):
+    folder_of_two(fake, inside=False)
+    result = shell("run", "Backyard", "fix it", typed="1\n")
+    assert result.exit_code == 0, result.output
+    assert "agents can only read it.\n1  Backyard, only reading\nWhich one?" in result.output
+    assert fake.posts()[0][1]["profile"] == "read"
+
+
+def test_a_chosen_repository_that_is_not_allowed_is_asked_about(fake, terminal):
+    folder_of_two(fake, allowed=False)
+    result = shell("run", "Backyard", "fix it", typed="1\ny\n")
+    assert result.exit_code == 0, result.output
+    assert "Folder:  /p/Backyard/gardens" in result.output
+    allow, submitted = fake.posts()
+    assert allow == ("/projects/allow", {"name": "gardens", "setup_command": "uv sync"})
+    assert submitted[1]["project"] == "gardens"
+
+
+def test_setup_is_asked_about_on_the_chosen_repository(fake, terminal):
+    folder_of_two(fake)
+    fake.answers["/projects/start?name=gardens&from=dev"] = dict(NOT_OWN)
+    result = shell("run", "Backyard", "fix it", "--from", "dev", typed="1\ny\n")
+    assert result.exit_code == 0, result.output
+    assert result.output.index("Which one?") < result.output.index("Run setup on it?")
+    assert fake.posts()[0][1]["setup_commit"] == COMMIT
+
+
+def test_a_read_job_in_a_folder_is_not_asked_about(fake, terminal):
+    folder_of_two(fake)
+    result = shell("run", "Backyard", "look", "--profile", "read")
+    assert result.exit_code == 0, result.output
+    assert "no repository" not in result.output
+    assert fake.posts()[0][1]["project"] == "Backyard"
+
+
+NOT_THERE = "claude takes no jobs in Backyard, which has no repository. Use another agent: --agent codex"
+
+
+@pytest.mark.parametrize("options", [["--profile", "read"], []])
+@pytest.mark.parametrize("named", [True, False])
+def test_an_agent_that_cannot_work_in_a_folder_is_refused_before_permission(fake, terminal, options, named):
+    folder_of_two(fake, allowed=False)
+    path = "/projects/setup?name=Backyard"
+    answer = {**fake.answers[path], "agent_problem": NOT_THERE}
+    if named:
+        path += "&agent=claude"
+        options = [*options, "--agent", "claude"]
+    fake.answers[path] = answer
+    result = shell("run", "Backyard", "look", *options, typed="3\ny\n")
+    assert result.exit_code == 1
+    assert NOT_THERE in result.stderr and "Nothing was started." in result.stderr
+    assert "Let agents run" not in result.output
+    assert fake.posts() == []
+
+
+def test_an_agent_that_cannot_work_in_a_folder_may_take_a_repository_inside(fake, terminal):
+    folder_of_two(fake)
+    fake.answers["/projects/setup?name=Backyard&agent=claude"] = {
+        **fake.answers["/projects/setup?name=Backyard"], "agent_problem": NOT_THERE
+    }
+    fake.answers["/projects/setup?name=gardens&agent=claude"] = fake.answers["/projects/setup?name=gardens"]
+    result = shell("run", "Backyard", "fix it", "--agent", "claude", typed="1\n")
+    assert result.exit_code == 0, result.output
+    assert fake.posts()[0][1]["project"] == "gardens"
+
+
+@pytest.mark.parametrize("options, typed", [(["--profile", "read"], "y\n"), ([], "3\ny\n")])
+def test_another_start_in_a_folder_is_refused_before_permission(fake, terminal, options, typed):
+    folder_of_two(fake, allowed=False)
+    result = shell("run", "Backyard", "look", "--from", "dev", *options, typed=typed)
+    assert result.exit_code == 1
+    assert "Backyard has no repository to start another version from. Leave out --from." in result.stderr
+    assert "Let agents run" not in result.output
+    assert fake.posts() == []
+
+
+@pytest.mark.parametrize("typed", ["n\n", "\n", ""])
+def test_a_no_starts_nothing(fake, terminal, typed):
+    not_allowed(fake)
+    result = shell("run", "app", "fix", typed=typed)
+    assert result.exit_code == 1
+    assert "Nothing was started." in result.output
+    assert fake.posts() == []
+
+
+@pytest.mark.parametrize("words", [["run", "app", "fix"], ["run", "Backyard", "fix"]])
+def test_ctrl_c_at_a_question_starts_nothing(fake, terminal, monkeypatch, words):
+    folder_of_two(fake)
+    not_allowed(fake)
+
+    def interrupted(*args):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr("builtins.input", interrupted)
+    result = shell(*words)
+    assert result.exit_code == 1
+    assert "Nothing was started." in result.output
+    assert fake.posts() == []
+
+
+def test_run_starts_nothing_if_the_setup_command_cannot_be_shown(fake, terminal):
+    not_allowed(fake, proposed="uv sync\nrm -rf x")
+    result = shell("run", "app", "fix", typed="y\n")
+    assert result.exit_code == 1
+    assert "The setup command must be one line of plain text." in result.stderr
+    assert "Nothing was started." in result.stderr
+    assert fake.posts() == []
+
+
+def test_the_list_shows_names_escaped(fake, terminal):
+    folder_of_two(fake)
+    fake.answers["/projects"]["projects"][1]["name"] = "pro\x1b[2Jspect"
+    assert "\x1b" not in shell("run", "Backyard", "fix", typed="\n").output
+
+
+@pytest.mark.parametrize("has_terminal, options", [(False, []), (False, ["--json"]), (True, ["--json"])])
+def test_without_a_terminal_it_refuses_as_before(fake, monkeypatch, has_terminal, options):
+    monkeypatch.setattr(jobcommands, "_has_terminal", lambda: has_terminal)
+    not_allowed(fake)
+    refusal = "Agents may not run in app yet. Allow it with: retep projects allow app"
+    fake.answers["/jobs"] = client.RequestFailed(refusal)
+    result = shell("run", "app", "fix", *options, typed="y\n")
+    assert result.exit_code != 0
+    assert "retep projects allow app" in result.output
+    assert "Let agents run" not in result.output
+    assert fake.posts()[0][1]["project"] == "app" and len(fake.posts()) == 1
+    for method, path, body in fake.requests:
+        assert not path.startswith("/projects/setup")
+
+
+def test_a_chosen_repository_that_cannot_be_looked_up_is_the_one_submitted(fake, terminal):
+    folder_of_two(fake)
+    fake.answers["/projects/setup?name=gardens"] = client.RequestFailed("gardens is missing from /p.")
+    result = shell("run", "Backyard", "fix it", typed="1\n")
+    assert result.exit_code == 0, result.output
+    # So the daemon's refusal is about what the person chose.
+    assert fake.posts()[0][1]["project"] == "gardens"
+
+
+CHECKED = {
+    "name": "app",
+    "setup_command": "npm ci",
+    "ok": True,
+    "exit_code": 0,
+    "cause": None,
+    "log": "/r/setup.log",
+    "seconds": 12.3,
+    "left": None,
+}
+TRYING = "Trying setup in app: npm ci. This can take a few minutes."
+
+
+@pytest.fixture
+def checking(fake):
+    fake.answers["/projects/check"] = dict(CHECKED)
+    return fake
+
+
+def test_check_says_that_setup_works(checking):
+    result = shell("projects", "check", "app")
+    assert result.exit_code == 0
+    assert result.output == f"{TRYING}\nSetup works in app (12 s).\n"
+    assert checking.posts() == [("/projects/check", {"name": "app"})]
+
+
+def test_check_names_why_setup_fails_and_where_the_log_is(checking):
+    checking.answers["/projects/check"] = {**CHECKED, "ok": False, "exit_code": 2, "cause": "error: \x1b[2Jbroken"}
+    result = shell("projects", "check", "app")
+    assert result.exit_code == 1
+    assert "Setup fails in app: error: [2Jbroken\nIts output: /r/setup.log\n" in result.output
+
+
+def test_check_names_what_it_could_not_remove(checking):
+    checking.answers["/projects/check"] = {**CHECKED, "left": "The copy at /r/w could not be removed: no"}
+    assert "The copy at /r/w could not be removed: no\n" in shell("projects", "check", "app").output
+
+
+def test_check_with_json_prints_only_the_answer_there(checking):
+    result = shell("projects", "check", "app", "--json")
+    assert result.exit_code == 0
+    assert json.loads(result.stdout) == CHECKED
+    assert TRYING in result.stderr
+
+
+@pytest.mark.parametrize(
+    "changes, said",
+    [
+        ({"setup_command": None}, "app has no setup command.\n"),
+        ({"kind": "folder"}, "app has no repository, so it has no setup to check.\n"),
+    ],
+)
+def test_check_with_nothing_to_try_says_so(checking, changes, said):
+    checking.setup = {**checking.setup, **changes}
+    result = shell("projects", "check", "app")
+    assert result.exit_code == 0
+    assert result.output == said
+    assert checking.posts() == []
+
+
+def test_check_leaves_the_refusal_to_the_daemon_where_agents_are_not_allowed(checking):
+    checking.setup = {**checking.setup, "allowed": False, "setup_command": None}
+    said = "Agents are not allowed in app yet. Run: retep projects allow app"
+    checking.answers["/projects/check"] = client.RequestFailed(said)
+    result = shell("projects", "check", "app")
+    assert result.exit_code == 1
+    assert result.output == said + "\n"
+
+
+def test_check_asks_before_it_runs_somebody_elses_code(checking, terminal):
+    checking.start = dict(NOT_OWN)
+    result = shell("projects", "check", "app", typed="y\n")
+    assert result.exit_code == 0
+    assert "What is checked out in app is not on a branch of your own (commit 1a2b3c4)." in result.output
+    assert "Setup would run its code on this Mac, outside the sandbox: npm ci\n" in result.output
+    assert "Try setup on it? [y/N]" in result.output
+    assert "agent works" not in result.output
+    assert checking.posts() == [("/projects/check", {"name": "app", "setup_commit": COMMIT})]
+    for typed in ["\n", "n\n", ""]:
+        checking.requests.clear()
+        result = shell("projects", "check", "app", typed=typed)
+        assert result.exit_code == 0
+        assert "Nothing was tried." in result.output
+        assert checking.posts() == []
+
+
+def test_check_without_a_terminal_does_not_run_somebody_elses_code(checking, monkeypatch):
+    checking.start = dict(NOT_OWN)
+    for has_terminal, options in [(False, []), (True, ["--json"])]:
+        monkeypatch.setattr(jobcommands, "_has_terminal", lambda answer=has_terminal: answer)
+        result = shell("projects", "check", "app", *options, typed="y\n")
+        assert result.exit_code == 1
+        assert "Setup is not tried. To be asked about it, use a terminal, without --json." in result.stderr
+        assert result.stdout == ('{\n  "checked": false\n}\n' if options else "")
+        assert checking.posts() == []
+
+
+def test_check_waits_longer_than_the_daemon_takes(checking, monkeypatch):
+    waited = []
+    post = checking.post
+
+    def noted(path, body=None, timeout=120):
+        waited.append(timeout)
+        return post(path, body, timeout)
+
+    monkeypatch.setattr(checking, "post", noted)
+    shell("projects", "check", "app")
+    # Making the copy and removing it can each take as long as making the one of a job.
+    assert waited == [setupcheck.SECONDS + 2 * jobcommands.SUBMIT_TIMEOUT]
+
+
+def test_ctrl_c_ends_only_the_waiting_for_a_check(checking):
+    def interrupted():
+        raise KeyboardInterrupt
+
+    checking.answers["/projects/check"] = interrupted
+    result = shell("projects", "check", "app")
+    assert result.exit_code == 130
+    assert "The check goes on without you, and removes its copy when it ends, if it can." in result.stderr
+
+
+@pytest.mark.parametrize(
+    "command, kind, hinted",
+    [("uv sync", "git", True), (None, "git", False), ("uv sync", "folder", False)],
+)
+def test_allow_ends_with_how_to_try_the_setup(fake, command, kind, hinted):
+    allowing(fake, proposed=command, kind=kind)
+    result = shell("projects", "allow", "app", typed="y\n")
+    assert result.exit_code == 0
+    assert result.output.endswith("Try its setup now: retep projects check app\n") is hinted
+
+
+def test_ctrl_c_at_the_question_tries_nothing(checking, terminal, monkeypatch):
+    def interrupted(*args):
+        raise KeyboardInterrupt
+
+    checking.start = dict(NOT_OWN)
+    monkeypatch.setattr("builtins.input", interrupted)
+    result = shell("projects", "check", "app")
+    assert result.exit_code == 130
+    assert "Nothing was tried." in result.output
+    assert checking.posts() == []

@@ -2,7 +2,9 @@
 
 import json
 import os
+import threading
 import time
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -24,14 +26,20 @@ THREADS = 8
 # Collectors that walk files keep the interpreter busy. More at once would make the
 # daemon slow to answer while it refreshes.
 HEAVY_THREADS = 2
+# One look for projects at a time, or an older one could hide what a newer one has found.
+_finding = threading.Lock()
 
 
-def refresh(config: Config, store: Store, session_dirs: list[Path]) -> None:
-    """Bring the store up to date. One failing collector does not stop the others."""
-    found = discover(config, session_dirs)
-    unreadable = _unreadable_folders(config, store, found)
-    projects = store.sync_projects(found, unreadable)
-    _record_unreadable(store, unreadable)
+def refresh(
+    config: Config, store: Store, session_dirs: list[Path], when_found: Callable[[], None] | None = None
+) -> None:
+    """Bring the store up to date. One failing collector does not stop the others.
+
+    when_found is called once the projects are stored, before anything is collected.
+    """
+    projects = find_projects(config, store, session_dirs)
+    if when_found is not None:
+        when_found()
     context = Context(config=config, projects=projects, now=time.time())
     with (
         ThreadPoolExecutor(max_workers=THREADS) as pool,
@@ -55,6 +63,16 @@ def refresh(config: Config, store: Store, session_dirs: list[Path]) -> None:
                 run.cancel()
             raise
     store.set_refreshed(time.time())
+
+
+def find_projects(config: Config, store: Store, session_dirs: list[Path]) -> list[Project]:
+    """Look for projects, store which there are, and return them. Nothing is collected."""
+    with _finding:
+        found = discover(config, session_dirs)
+        unreadable = _unreadable_folders(config, store, found)
+        projects = store.sync_projects(found, unreadable)
+        _record_unreadable(store, unreadable)
+    return projects
 
 
 def run_machine_collector(config: Config, store: Store, collector: MachineCollector) -> None:

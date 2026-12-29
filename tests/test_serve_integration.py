@@ -24,7 +24,7 @@ class Collected:
         self.release = threading.Event()
         self.release.set()
 
-    def refresh(self, config, store, session_dirs):
+    def refresh(self, config, store, session_dirs, when_found):
         self.entered.set()
         assert self.release.wait(10)
         now = time.time()
