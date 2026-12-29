@@ -8,6 +8,7 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
+from conftest import make_script
 from fastapi.testclient import TestClient
 from phone_stand_ins import install
 
@@ -181,6 +182,18 @@ def test_health_and_status(store):
     answer = client.get("/status").json()
     assert answer["refreshed_at"] is None
     assert answer["refreshing"] is False
+
+
+def test_health_says_which_agents_the_daemon_finds(store, tmp_path, monkeypatch):
+    ran = tmp_path / "ran"
+    make_script(tmp_path / "claude", f"touch {ran}")
+    monkeypatch.setenv("PATH", str(tmp_path))
+    client = make_client(store)
+    assert client.get("/health").json()["agents"] == {"codex": False, "claude": True}
+    # One that is installed later is found without a restart.
+    make_script(tmp_path / "codex", f"touch {ran}")
+    assert client.get("/health").json()["agents"] == {"codex": True, "claude": True}
+    assert not ran.exists()
 
 
 def test_status_returns_during_refresh(store, fakes):

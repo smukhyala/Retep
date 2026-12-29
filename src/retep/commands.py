@@ -462,6 +462,8 @@ def run_doctor(args: list[str], as_json: bool) -> int:
         raise UsageError("doctor [--json]")
     checks = []
     phone_checks = []
+    # Which agents the daemon finds. One from before does not say.
+    found = {}
 
     try:
         loaded = config.load()
@@ -491,6 +493,7 @@ def run_doctor(args: list[str], as_json: bool) -> int:
         if health.get("code") != launcher.code_version():
             detail += f"; {OTHER_CODE}"
         checks.append(_check("daemon", True, detail))
+        found = health.get("agents", {})
         phone_checks = phonecommands.checks()
 
     # Only the file is looked at: the database belongs to the daemon.
@@ -522,6 +525,14 @@ def run_doctor(args: list[str], as_json: bool) -> int:
         check = _check(standing.name, standing.state == "ready", detail)
         check["state"] = standing.state
         checks.append(check)
+    for standing in standings:
+        if standing.state != "missing" and found.get(standing.name) is False:
+            # The service has the PATH of its definition, any other daemon that of its shell.
+            action = "restart" if launchd.installed_label() is None else "install"
+            detail = (
+                f"Retep's background service does not find {standing.name}. Run: retep daemon {action}"
+            )
+            checks.append(_check("service", False, detail))
 
     for name, ok, detail in phone_checks:
         checks.append(_check(name, ok, detail))

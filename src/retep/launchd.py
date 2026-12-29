@@ -5,6 +5,8 @@ The LaunchAgents folder and the launchctl runner can both be passed in.
 
 import os
 import plistlib
+import shutil
+import stat
 import subprocess
 import sys
 import time
@@ -14,7 +16,14 @@ from xml.parsers.expat import ExpatError
 
 from retep import paths
 
-LABEL = "com.sanjay.retep"
+LABEL = "io.github.smukhyala.retep"
+# What the service was called before. One that a person has under this name goes on working until
+# they install or uninstall, so it is looked for too.
+OLD_LABEL = "com.sanjay.retep"
+# The first one that is there and serves this home counts.
+LABELS = (LABEL, OLD_LABEL)
+# What jobs and the daemon run. The person may keep them where only their shell looks.
+PROGRAMS = ("codex", "claude", "node", "npm", "uv")
 # launchd gives a service 20 seconds to stop before killing it.
 STOP_ATTEMPTS = 50
 START_ATTEMPTS = 5
@@ -37,16 +46,52 @@ def run_launchctl(args: list[str]) -> subprocess.CompletedProcess:
         raise LaunchdError(f"launchctl {args[0]} did not finish.") from error
 
 
-def plist() -> bytes:
-    """Return the service definition."""
-    search = [
+def search_path() -> list[str]:
+    """Return the folders in which the service looks for programs.
+
+    First those where this process finds PROGRAMS, as they are named on its PATH: a link to
+    the version in use stays a link. Then the usual ones.
+    """
+    usual = [
         str(Path.home() / ".local" / "bin"),
         "/opt/homebrew/bin",
         "/usr/local/bin",
         "/usr/bin",
         "/bin",
     ]
-    environment = {"PATH": ":".join(search)}
+    folders = []
+    for name in PROGRAMS:
+        found = shutil.which(name)
+        if found is None:
+            continue
+        folder = str(Path(found).parent)
+        if folder not in folders and (folder in usual or _is_safe(folder)):
+            folders.append(folder)
+    for folder in usual:
+        if folder not in folders:
+            folders.append(folder)
+    return folders
+
+
+def _is_safe(folder: str) -> bool:
+    """Say whether a folder is there wherever the service starts, and only this person changes it.
+
+    The service runs programs from it, so no other user of the Mac may put one there.
+    """
+    if not os.path.isabs(folder):
+        return False
+    try:
+        found = os.stat(folder)
+    except OSError:
+        return False
+    if not stat.S_ISDIR(found.st_mode) or found.st_mode & (stat.S_IWGRP | stat.S_IWOTH):
+        return False
+    return found.st_uid in (0, os.getuid())
+
+
+def plist() -> bytes:
+    """Return the service definition."""
+    environment = {"PATH": ":".join(search_path())}
     home = paths.location()
     if os.environ.get("RETEP_HOME"):
         # launchd starts in another folder, so a relative override must not stay relative.
@@ -74,8 +119,9 @@ def install(
 ) -> bool:
     """Write the service definition and start the service.
 
-    confirm receives the definition as text, and nothing changes unless it
-    returns True. Returns whether the service was installed.
+    It takes the place of an earlier one, also of one with the old name. confirm receives
+    the definition as text, and nothing changes unless it returns True. Returns whether the
+    service was installed.
     """
     if not program().is_file():
         raise LaunchdError(f"{program()} does not exist, so the service could not start.")
@@ -86,58 +132,77 @@ def install(
         run = run_launchctl
     # launchd opens the log inside this folder before the daemon could create it.
     paths.home()
-    _stop_earlier(run)
+    # Read before anything is stopped, because one that cannot be read could not be put back.
+    earlier = {}
+    for label in LABELS:
+        path = _plist_path(folder, label)
+        if path.is_file():
+            earlier[path] = path.read_bytes()
+    for label in LABELS:
+        _stop(run, label)
 
-    path = _plist_path(folder)
-    previous = None
-    if path.is_file():
-        previous = path.read_bytes()
-    _write(path, content)
+    path = _plist_path(folder, LABEL)
     try:
+        _write(path, content)
+        # Before the start: with both files there, the next login would start two services.
+        _plist_path(folder, OLD_LABEL).unlink(missing_ok=True)
         _start(run, path)
-    except LaunchdError as error:
-        if previous is None:
-            path.unlink()
+    except (OSError, LaunchdError) as error:
+        _put_back(run, path, earlier)
+        if not earlier:
             raise
-        _write(path, previous)
         raise LaunchdError(f"{error} The earlier definition was kept, but is stopped.") from error
     return True
 
 
 def uninstall(*, folder: Path | None = None, run: Runner | None = None) -> None:
-    """Stop the service and remove its definition."""
+    """Stop the service and remove its definition, under either name."""
     if run is None:
         run = run_launchctl
-    result = run(["bootout", _target()])
-    if result.returncode != 0:
-        # A failed bootout is fine only if the service is not loaded.
-        if run(["print", _target()]).returncode == 0:
-            raise LaunchdError("launchctl could not stop the service: " + result.stderr.strip())
-    _plist_path(folder).unlink(missing_ok=True)
+    for label in LABELS:
+        result = run(["bootout", _target(label)])
+        if result.returncode != 0:
+            # A failed bootout is fine only if the service is not loaded.
+            if run(["print", _target(label)]).returncode == 0:
+                raise LaunchdError("launchctl could not stop the service: " + result.stderr.strip())
+        _plist_path(folder, label).unlink(missing_ok=True)
+
+
+def installed_label(folder: Path | None = None) -> str | None:
+    """Return the name of the service that is installed for this RETEP_HOME, or None."""
+    for label in LABELS:
+        if _serves_this_home(folder, label):
+            return label
+    return None
 
 
 def is_loaded(*, folder: Path | None = None, run: Runner | None = None) -> bool:
     """Say whether the service is installed and launchd starts it again whenever it ends."""
-    if not _serves_this_home(folder):
-        return False
-    if run is None:
-        run = run_launchctl
-    return run(["print", _target()]).returncode == 0
+    return _ask_installed("print", folder, run)
 
 
 def kick(*, folder: Path | None = None, run: Runner | None = None) -> bool:
     """Start the installed service now. Return False if it is not installed or not loaded."""
-    if not _serves_this_home(folder):
-        return False
+    return _ask_installed("kickstart", folder, run)
+
+
+def _ask_installed(verb: str, folder: Path | None, run: Runner | None) -> bool:
+    """Try this on the services of this home until launchctl accepts one. Say whether it did.
+
+    With both names there, launchd may hold only the old one, which then is the one that runs.
+    """
     if run is None:
         run = run_launchctl
-    return run(["kickstart", _target()]).returncode == 0
+    for label in LABELS:
+        if _serves_this_home(folder, label) and run([verb, _target(label)]).returncode == 0:
+            return True
+    return False
 
 
-def _serves_this_home(folder: Path | None) -> bool:
+def _serves_this_home(folder: Path | None, label: str) -> bool:
     """Say whether a service is installed, and for the same RETEP_HOME as this process."""
     try:
-        definition = plistlib.loads(_plist_path(folder).read_bytes())
+        definition = plistlib.loads(_plist_path(folder, label).read_bytes())
         served = definition.get("EnvironmentVariables", {}).get("RETEP_HOME")
     except (OSError, plistlib.InvalidFileException, ExpatError, ValueError, AttributeError):
         return False
@@ -146,17 +211,32 @@ def _serves_this_home(folder: Path | None) -> bool:
     return Path(str(served)).resolve() == paths.location().resolve()
 
 
-def _stop_earlier(run: Runner) -> None:
-    """Unload an earlier copy and wait until it has gone. None being loaded is fine."""
-    result = run(["bootout", _target()])
+def _stop(run: Runner, label: str) -> None:
+    """Unload a service and wait until it has gone. None being loaded is fine."""
+    result = run(["bootout", _target(label)])
     for attempt in range(STOP_ATTEMPTS):
-        if run(["print", _target()]).returncode != 0:
+        if run(["print", _target(label)]).returncode != 0:
             return
         time.sleep(RETRY_SECONDS)
     raise LaunchdError(
         "The service that is already running did not stop, so nothing was installed. "
         + result.stderr.strip()
     )
+
+
+def _put_back(run: Runner, path: Path, earlier: dict[Path, bytes]) -> None:
+    """Undo a failed install: the new service at path goes, and the earlier definitions return."""
+    try:
+        # A start that did not finish in time may have loaded it all the same.
+        _stop(run, LABEL)
+    except LaunchdError:
+        # The reason to show is why it did not start.
+        pass
+    if path not in earlier:
+        path.unlink(missing_ok=True)
+    for file, content in earlier.items():
+        if not file.is_file() or file.read_bytes() != content:
+            _write(file, content)
 
 
 def _start(run: Runner, path: Path) -> None:
@@ -180,15 +260,15 @@ def program() -> Path:
     return Path(sys.executable).parent / "retep"
 
 
-def _plist_path(folder: Path | None) -> Path:
+def _plist_path(folder: Path | None, label: str) -> Path:
     if folder is None:
         folder = Path.home() / "Library" / "LaunchAgents"
-    return folder / (LABEL + ".plist")
+    return folder / (label + ".plist")
 
 
 def _domain() -> str:
     return "gui/" + str(os.getuid())
 
 
-def _target() -> str:
-    return _domain() + "/" + LABEL
+def _target(label: str) -> str:
+    return _domain() + "/" + label

@@ -394,7 +394,7 @@ def launchctl(monkeypatch):
 
 
 def service_file():
-    return paths.Path.home() / "Library" / "LaunchAgents" / "com.sanjay.retep.plist"
+    return paths.Path.home() / "Library" / "LaunchAgents" / "io.github.smukhyala.retep.plist"
 
 
 def test_install_refuses_without_usable_settings(launchctl):
@@ -605,6 +605,35 @@ def test_doctor_says_nothing_of_a_uv_that_is_not_there(agents, monkeypatch):
     for check in json.loads(shell("doctor", "--json").output)["checks"]:
         names.append(check["name"])
     assert "git" in names and "uv" not in names
+
+
+@pytest.mark.parametrize("label", [None, launchd.LABEL, "com.sanjay.retep"])
+def test_doctor_names_an_agent_that_only_the_shell_finds(fake, agents, label):
+    config.save(config.suggested())
+    agents("exit 0", CLAUDE_OUT)
+    if label is not None:
+        file = service_file().with_name(label + ".plist")
+        file.parent.mkdir(parents=True)
+        file.write_bytes(launchd.plist())
+    fake.answers["/health"] = {"ok": True, "pid": 42, "agents": {"codex": True, "claude": False}}
+    todo = "restart" if label is None else "install"
+    told = f"Retep's background service does not find claude. Run: retep daemon {todo}"
+    result = shell("doctor")
+    assert result.exit_code == 0
+    assert f"--  service   {told}" in result.output.splitlines()
+    assert "does not find codex" not in result.output
+    assert doctor_checks()[1]["service"] == {"name": "service", "ok": False, "detail": told}
+
+
+@pytest.mark.parametrize(
+    "found", [None, {"codex": True, "claude": True}, {"codex": True, "claude": False}]
+)
+def test_doctor_says_nothing_of_agents_that_the_service_need_not_find(fake, agents, found):
+    """One from before does not say what it finds, and here the shell finds no Claude Code either."""
+    agents("exit 0", None)
+    if found is not None:
+        fake.answers["/health"] = {"ok": True, "pid": 42, "agents": found}
+    assert "does not find" not in shell("doctor").output
 
 
 def test_doctor_creates_nothing_and_survives_a_broken_config(agents):

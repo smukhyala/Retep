@@ -2,8 +2,10 @@
 
 Routes, all JSON. This is the contract between daemon, client and commands:
 
-    GET  /health            {"ok": true, "pid": int, "code": str}
-                            where code is the launcher.code_version() it was started with
+    GET  /health            {"ok": true, "pid": int, "code": str,
+                            "agents": {"codex": bool, "claude": bool}}
+                            where code is the launcher.code_version() it was started with,
+                            and agents says which programs the daemon finds, without running any
     GET  /status            status.to_dict(StatusView)
     POST /refresh           waits, joining a run in progress; returns the same as GET /status
     GET  /projects          {"projects": [{"id", "name", "kind", "path", "missing", "checkouts"}],
@@ -48,7 +50,7 @@ from pydantic import BaseModel, Field
 
 from retep import collectors  # noqa: F401  (registers the built-in collectors)
 from retep import config as settings
-from retep import folders, launcher, liveconfig, paths, processes, setupcheck, status, todo
+from retep import claude_cli, codex_cli, folders, launcher, liveconfig, paths, processes, setupcheck, status, todo
 from retep.awake import KeepAwake, is_on_power, start_caffeinate
 from retep.canvasroutes import add_canvas_routes
 from retep.channel.folder import FolderChannel
@@ -173,7 +175,11 @@ def create_app(
 
     @app.get("/health")
     def health() -> dict:
-        return {"ok": True, "pid": os.getpid(), "code": code}
+        agents = {
+            "codex": codex_cli.find_codex() is not None,
+            "claude": claude_cli.find_claude() is not None,
+        }
+        return {"ok": True, "pid": os.getpid(), "code": code, "agents": agents}
 
     def status_now() -> dict:
         answer = status.to_dict(current_view())
