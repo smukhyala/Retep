@@ -1,0 +1,51 @@
+README.md
+  s_cf231f9faca03d::t_bfdfe63e261b4a 67
+docs/superpowers/specs/2026-12-28-goals-design.md
+  s_cf231f9faca03d::t_73291a70c8bfa3 45,55
+src/retep/goalcommands.py
+  s_cf231f9faca03d::t_aa202906c66ede 73-79,156-159,206-208,210,242,352-353,534,749,755,1005-1010,1021-1044,1077,1079,1088,1090-1097
+src/retep/goalroutes.py
+  s_cf231f9faca03d::t_3aeafae8e87d22 3-4,21-22,29,39,43,110,113-115,120-122,138,140-148,168-169,196-201,209,212,216,222,228,236,238,245-258
+src/retep/goals.py
+  s_cf231f9faca03d::t_e334807c7e2daa 9-10,54-59,184,797,815-816,828,839-840,844-868,871,885,894-895,937,963-964,977-984,1040-1047
+src/retep/goalstore.py
+  s_cf231f9faca03d::t_29df3c451c6c7e 17-24,29-30,32-33,45-48,50,58-62,65-79,112,115,122-123,144-145,185-186,199,206-210,213-219,221,223-234,247,255-257,263-264,266-267,274,276-278,280,282,284-285,298-308,312-330,335-337,361-364
+src/retep/goalwords.py
+  s_cf231f9faca03d::t_23773ca258697c 180-188,198,201-205,216-230
+src/retep/guide.py
+  s_cf231f9faca03d::t_b3fbf4ff655653 89
+src/retep/schema.py
+  s_cf231f9faca03d::t_28de3ac192986d 258-274
+src/retep/today.py
+  s_cf231f9faca03d::t_ad1fcb2a40cf67 68,119,236-237,259-260
+tests/test_goalcommands.py
+  s_cf231f9faca03d::t_22d0a8eb047e2c 8,379,434,460,462,806,823,825-924
+tests/test_goalroutes.py
+  s_cf231f9faca03d::t_7e86d03aa7784a 111-130
+tests/test_goals.py
+  s_cf231f9faca03d::t_2b0542539d9ccc 181,242,562,572-578,824-877
+tests/test_goals_fortnight.py
+  s_cf231f9faca03d::t_2d289a18eb506c 1-139
+tests/test_goalstore.py
+  s_cf231f9faca03d::t_fc5bfaf9a93c87 9,127-128,133,135,142,152,155,162,170,200,203,224,234,245,252-255,291-336
+tests/test_schema.py
+  s_cf231f9faca03d::t_b0938fa6c7e64f 126,139
+tests/test_today.py
+  s_cf231f9faca03d::t_101746142e0e6c 165-169,173,175,177,181-183,669,675-682
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "a1150c9900a6f090d9c9fdc4258f182b91547bf4",
+  "prompts": {},
+  "sessions": {
+    "s_cf231f9faca03d": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "c142e07a-27ee-46de-bbef-672b9981d095",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "smukhyala <smukhyala@gmail.com>"
+    }
+  }
+}
