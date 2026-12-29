@@ -1,0 +1,55 @@
+docs/evaluation/2026-12-feature-evaluation.md
+  s_cf231f9faca03d::t_1a57f06a925867 160
+docs/superpowers/plans/2026-12-28-retep-5-start.md
+  s_cf231f9faca03d::t_2bcde49e13c566 122-123,127-128,133-134,197-201,246
+docs/superpowers/plans/2026-12-28-retep-7-team.md
+  s_cf231f9faca03d::t_7ee51b1061b43f 322,338
+docs/superpowers/specs/2026-12-28-agent-team-design.md
+  s_cf231f9faca03d::t_c6366cc1f35d1c 42-44,69,100,245,256
+src/retep/goalreading.py
+  s_cf231f9faca03d::t_cea9c0d1849f17 533,588
+src/retep/limit.py
+  s_cf231f9faca03d::t_b71b5045839a8a 11
+src/retep/runner.py
+  s_cf231f9faca03d::t_bf2821afd10455 392
+tests/test_copies.py
+  s_cf231f9faca03d::t_1f8e389863b6ba 838,840
+tests/test_goalreading.py
+  s_cf231f9faca03d::t_0166ceb2ad6823 103,506
+tests/test_job_pieces.py
+  s_cf231f9faca03d::t_8134bac2274f26 194-195,199-200,206-207,266,272,313,320,344
+tests/test_jobcommands.py
+  s_cf231f9faca03d::t_b7940a93e7a0c5 975,977,980-981,983-984,986,988,990,994,997,1000-1003,1011,1014,1022,1024,1030,1032,1034-1035,1040-1041,1049,1052,1055,1062,1068,1077-1078,1080-1081,1083,1089,1091,1105,1132,1152-1153,1156
+tests/test_runhelp.py
+  s_cf231f9faca03d::t_bb44d7a622f6d4 20-24,26,28
+tests/test_team_engine.py
+  s_cf231f9faca03d::t_d2a64e896dc87e 1233
+tests/test_team_limits.py
+  s_cf231f9faca03d::t_dca56f265278b0 182
+tests/test_team_resume.py
+  s_cf231f9faca03d::t_697a4584ad35bd 174
+tests/test_team_roles.py
+  s_cf231f9faca03d::t_a5eebf1b11cfc5 523,525
+tests/test_watchcommand.py
+  s_cf231f9faca03d::t_b07fc166957926 29,112,232,243,252,443
+tests/test_watchview.py
+  s_cf231f9faca03d::t_c6ad0b2f0a17c5 56,65,89,327
+tests/watch_snapshots.py
+  s_cf231f9faca03d::t_77b335902bb8ec 40,42
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "48de125563f0b7840d1c9a5c479d09097141629c",
+  "prompts": {},
+  "sessions": {
+    "s_cf231f9faca03d": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "c142e07a-27ee-46de-bbef-672b9981d095",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "smukhyala <smukhyala@gmail.com>"
+    }
+  }
+}
