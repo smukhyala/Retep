@@ -1,0 +1,33 @@
+tests/test_team_decide.py
+  s_cf231f9faca03d::t_77f4e807ea95ed 522,524-528
+tests/test_team_engine.py
+  s_cf231f9faca03d::t_01f57d3a345bd2 910-924
+src/retep/runner.py
+  s_16e1debe9a2325::t_6ab9da35b3f2b4 755-757
+src/retep/team/decide.py
+  s_16e1debe9a2325::t_11f9ba91bedcff 30-32
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "375b62e4f67d65d6d336f67e02e218f0138d9f0f",
+  "prompts": {},
+  "sessions": {
+    "s_16e1debe9a2325": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "agent-a621448d0fcfe30e0",
+        "model": "unknown"
+      },
+      "human_author": "smukhyala <smukhyala@gmail.com>"
+    },
+    "s_cf231f9faca03d": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "c142e07a-27ee-46de-bbef-672b9981d095",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "smukhyala <smukhyala@gmail.com>"
+    }
+  }
+}
