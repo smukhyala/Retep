@@ -153,6 +153,31 @@ def test_usual_home_folder_is_short_enough():
     assert len("/Users/person/.retep/tmp/1aff2a") <= adapter.LONGEST_TEMPORARY
 
 
+@pytest.mark.parametrize("profile", ["read", "edit", "edit+network"])
+def test_only_the_jobs_own_short_folder_is_open(program, agent, request_for, profile):
+    request = request_for(profile)
+    # The true place, so that the rules are those for the real path. Nothing is made there.
+    request.temporary = Path("/private/tmp/r4294967295/1aff2a")
+    files = settings(agent.launch(request).command)["sandbox"]["filesystem"]
+    assert files["denyRead"] == ["/"]
+    assert files["allowWrite"] == [str(request.temporary)]
+    opened = []
+    for text in files["allowRead"]:
+        path = Path(text)
+        assert not Path("/private/tmp").is_relative_to(path), "it would open all of the shared folder"
+        assert not Path("/tmp").is_relative_to(path)
+        if path.is_relative_to("/private/tmp") or path.is_relative_to("/tmp"):
+            opened.append(path)
+    assert opened == [request.temporary]
+    for text in files["denyWrite"]:
+        assert not request.temporary.is_relative_to(text)
+
+
+def test_only_claude_needs_a_short_folder():
+    assert base.get_agent("claude").longest_temporary == 33
+    assert base.get_agent("codex").longest_temporary is None
+
+
 def test_resume_names_the_session(program, agent, request_for):
     assert value(agent.launch(request_for(session_id="0199-abc")).command, "--resume") == "0199-abc"
     assert "--resume" not in agent.launch(request_for()).command

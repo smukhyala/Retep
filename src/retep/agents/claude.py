@@ -50,6 +50,7 @@ class ClaudeAgent(Agent):
     confined = False
     # It leaves a folder where it works, which would be the person's own.
     needs_repository = True
+    longest_temporary = LONGEST_TEMPORARY
 
     def __init__(self):
         self._runs: dict[Path, _RunTotal] = {}  # by the output of the running attempt

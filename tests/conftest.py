@@ -51,8 +51,10 @@ def pytest_unconfigure():
 
 @pytest.fixture(autouse=True)
 def isolated_machine(tmp_path_factory, monkeypatch):
-    """Point HOME and RETEP_HOME at temporary folders, outside the test's own tmp_path."""
+    """Point HOME, RETEP_HOME and /private/tmp at temporary folders, outside the test's own tmp_path."""
     base = tmp_path_factory.mktemp("machine")
+    (base / "short").mkdir()
+    monkeypatch.setattr(paths, "SHORT_TEMPORARY", base / "short")
     user_home = base / "user"
     user_home.mkdir()
     monkeypatch.setenv("HOME", str(user_home))

@@ -1,6 +1,8 @@
 """Tests of the runner, with real worktrees, supervisors and processes. Only the agent is fake."""
 
 import json
+import os
+import secrets
 import shutil
 import threading
 import time
@@ -985,3 +987,99 @@ def test_the_agent_forgets_an_attempt_that_is_over(running, monkeypatch, how):
     assert running.wait(job.id).state == state
     running.runner.close()
     assert forgotten == [running.folder(job.id) / "output.jsonl"]
+
+
+@pytest.mark.parametrize(
+    ("name", "length", "is_short"),
+    [("claude", 33, False), ("claude", 34, True), ("codex", 33, False), ("codex", 34, False)],
+)
+def test_a_long_home_gives_claude_a_short_folder(running, monkeypatch, name, length, is_short):
+    # Below the real one, because no other folder has a path this short.
+    ending = length - len("/private/tmp/") - len("/tmp/1aff2a")
+    home = Path("/private/tmp") / ("R" + secrets.token_hex(8))[:ending]
+    agent = agents_base.get_agent(name)
+    asked = []
+
+    def launch(request):
+        asked.append((request.temporary, request.temporary.is_dir()))
+        raise ValueError("not in a test")
+
+    monkeypatch.setattr(agent, "available", lambda: None)
+    monkeypatch.setattr(agent, "launch", launch)
+    home.mkdir(mode=0o700)
+    try:
+        monkeypatch.setenv("RETEP_HOME", str(home))
+        job = running.submit("x", agent=name)
+        assert running.wait(job.id).state == "failed"
+        running.runner.close()
+        usual = home / "tmp" / job.id
+        assert len(str(usual)) == length
+        short = paths.SHORT_TEMPORARY / f"r{os.getuid()}" / job.id
+        assert asked == [(short if is_short else usual, True)]
+        assert usual.exists() is not is_short
+        assert not short.exists()
+    finally:
+        running.runner.close()
+        shutil.rmtree(home)
+
+
+# One of them ends the runner's thread on purpose.
+@pytest.mark.filterwarnings("ignore::pytest.PytestUnhandledThreadExceptionWarning")
+@pytest.mark.parametrize("how", ["ended", "stopped", "restarted", "cut off", "given up"])
+def test_a_short_folder_goes_with_its_attempt(running, monkeypatch, tmp_path, how):
+    precious = tmp_path / "outside" / "precious"
+    precious.parent.mkdir()
+    precious.touch()
+    running.agent.longest_temporary = 33
+    job = running.submit("fake:wait")
+    running.agent.wait_for_launches(1)
+    folder = running.agent.requests[0].temporary
+    assert folder == paths.SHORT_TEMPORARY / f"r{os.getuid()}" / job.id
+    (folder / "link").symlink_to(precious.parent)
+    state = "succeeded"
+    if how == "ended":
+        running.agent.release()
+    if how == "stopped":
+        running.runner.stop(job.id)
+        state = "cancelled"
+    if how == "restarted":
+        running.runner.close()
+        running.agent.release()
+        wait_for_file(running.folder(job.id) / "result.json")
+        assert folder.exists()
+        running.restart()
+    if how == "cut off":
+        # Retep ends just before it would remove the folder.
+        remove = paths.remove_short_temporary_folder
+
+        def killed(job_id):
+            raise SystemExit
+
+        monkeypatch.setattr(paths, "remove_short_temporary_folder", killed)
+        running.agent.release()
+        running.runner._thread.join(15)
+        assert folder.exists() and running.jobs.job(job.id).state == "running"
+        monkeypatch.setattr(paths, "remove_short_temporary_folder", remove)
+        running.restart()
+    if how == "given up":
+
+        def fail(*args):
+            raise RuntimeError("no")
+
+        monkeypatch.setattr(runner, "MAX_FAILURES", 2)
+        monkeypatch.setattr(running.runner, "_finish", fail)
+        running.agent.release()
+        state = "failed"
+    assert running.wait(job.id).state == state
+    assert not folder.exists()
+    assert precious.exists()
+
+
+def test_a_short_folder_that_cannot_be_removed_costs_no_result(running, monkeypatch, caplog):
+    running.agent.longest_temporary = 33
+    job = running.submit("fake:wait")
+    running.agent.wait_for_launches(1)
+    paths.short_temporary_folder(job.id).parent.chmod(0o755)
+    running.agent.release()
+    assert running.wait(job.id).state == "succeeded"
+    assert "temporary folder" in caplog.text

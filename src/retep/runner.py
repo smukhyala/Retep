@@ -615,6 +615,7 @@ class Runner:
                 except Exception as problem:
                     log.error("the processes of job %s could not be stopped: %s", job_id, attemptfiles.where(problem))
                     note = "Its processes may not all be stopped, so its changes are not saved."
+                _remove_short_folder(attempts[-1])
                 try:
                     self._note_finish(self._following_of(job), "failed", error)
                 except Exception:
@@ -1246,7 +1247,7 @@ class Runner:
             launch = agent.launch(
                 base.LaunchRequest(
                     workspace=folder,
-                    temporary=paths.temporary_folder(job_id),
+                    temporary=_temporary_folder(agent, job_id),
                     common_dir=job.common_dir,
                     profile=profile,
                     schema=schema,
@@ -1603,6 +1604,8 @@ class Runner:
         error_by = None
         if error is not None:
             error_by = RETEP if is_own else following.attempt.agent
+        # While the job still counts as running, so that this is done again if Retep ends here.
+        _remove_short_folder(following.attempt)
         now = time.time()
         self._jobs.update_attempt(
             job.id, following.attempt.number, state="finished", finished_at=now
@@ -1637,6 +1640,30 @@ class Runner:
         event = _event("finished", error or FINISHED[state], {"state": state})
         self._add_events(following, [(event, following.position)])
         following.finish_noted = True
+
+
+def _needs_short_folder(agent: base.Agent, job_id: str) -> bool:
+    """Say whether the usual temporary folder of a job has too long a path for an agent."""
+    longest = agent.longest_temporary
+    return longest is not None and paths.temporary_length(job_id) > longest
+
+
+def _temporary_folder(agent: base.Agent, job_id: str) -> Path:
+    """Return the temporary folder for the next attempt of a job, creating it."""
+    if _needs_short_folder(agent, job_id):
+        return paths.short_temporary_folder(job_id)
+    return paths.temporary_folder(job_id)
+
+
+def _remove_short_folder(attempt: Attempt) -> None:
+    """Remove the short temporary folder of an attempt that is over, if it had one."""
+    try:
+        if _needs_short_folder(base.get_agent(attempt.agent), attempt.job_id):
+            paths.remove_short_temporary_folder(attempt.job_id)
+    except (OSError, RuntimeError, ValueError) as error:
+        # The result matters more, and macOS clears old files there.
+        where = attemptfiles.where(error)
+        log.error("the temporary folder of job %s could not be removed: %s", attempt.job_id, where)
 
 
 def _heal(job: Job) -> None:
