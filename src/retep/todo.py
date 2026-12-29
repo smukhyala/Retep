@@ -71,6 +71,16 @@ def categories(lists: list[str]) -> list[str]:
     return [SCHOOL, *lists, OTHER, WAITING, SKYDIVE]
 
 
+def list_name(text: str) -> str:
+    """Return a list's name without what nobody sees, so that none only looks like a built-in one."""
+    kept = []
+    for character in clean(unicodedata.normalize("NFKC", text)):
+        # clean leaves those that join letters.
+        if unicodedata.category(character) != "Cf":
+            kept.append(character)
+    return " ".join("".join(kept).split())
+
+
 def own_lists(names: list[str]) -> list[str]:
     """Return the names without those of built-in lists, in any letters, and without repeats."""
     taken = set()

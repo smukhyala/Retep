@@ -702,17 +702,38 @@ def test_a_home_from_before_gets_its_lists_once(short_home, monkeypatch):
         todos.close()
 
 
-def test_lists_that_cannot_be_saved_count_until_the_next_start(short_home, monkeypatch):
+def block_somebody(sender):
+    """Change a setting that has nothing to do with lists."""
+    transport = httpx.HTTPTransport(uds=str(paths.socket_path()))
+    with httpx.Client(transport=transport, base_url="http://retep") as client:
+        assert client.post("/todos/settings", json={"block": sender}).status_code == 200
+
+
+def test_lists_that_could_not_be_saved_are_saved_with_the_next_change(short_home, monkeypatch, fake_runner):
     settings.save(Config(roots=[], exclude=[]))
+    todos = TodoStore(paths.db_path())
+    todos.add("Water the plants", "Garden", 1.0)
+    todos.close()
+    wanted = ["Research", "Garden", "Projects"]
 
     def full(config):
         raise OSError("disk full")
 
-    monkeypatch.setattr(settings, "save", full)
-    server, thread = start_serving(monkeypatch)
+    with monkeypatch.context() as patch:
+        patch.setattr(settings, "save", full)
+        server, thread = start_serving(monkeypatch)
+    running = fake_runner.made[0].config
     try:
-        assert ask("/todos")["lists"][1:-3] == ["Research", "Projects"]
+        assert settings.load().lists is None and ask("/todos")["lists"][1:-3] == wanted
+        block_somebody("one@example.com")
+        assert running.lists == settings.load().lists == ask("/todos")["lists"][1:-3] == wanted
+        # The same when the person takes the line out of the file meanwhile.
+        settings.save(Config(roots=[], exclude=[]))
+        block_somebody("two@example.com")
+        assert running.lists == settings.load().lists == ask("/todos")["lists"][1:-3] == wanted
+        settings.save(Config(roots=[], exclude=[], lists=[]))
+        block_somebody("three@example.com")
+        assert running.lists == settings.load().lists == ask("/todos")["lists"][1:-3] == [], "emptied is not missing"
     finally:
         server.should_exit = True
         thread.join(10)
-    assert settings.load().lists is None

@@ -444,7 +444,7 @@ def _settle_lists(config: Config, todos: TodoStore) -> None:
         liveconfig.change(config, lambda latest: todo.settle_lists(latest, used))
     except (ValueError, TypeError, OSError):
         log.exception("the to-do lists could not be saved")
-        # They count for now, and the next start tries again.
+        # They count for now, and the next change of a setting saves them, or the next start.
         todo.settle_lists(config, used)
 
 

@@ -172,7 +172,22 @@ def test_a_list_that_is_there_already_is_left_out(retep_home):
     assert config.load().lists == ["x" * 40]
 
 
-@pytest.mark.parametrize("text", ['""', '"  "', f'"{"x" * 41}"', "5", '["Garden"]'])
+@pytest.mark.parametrize(
+    "name", ["School\u200b", "Sch\u200dool", "\uff33\uff43\uff48\uff4f\uff4f\uff4c", "\u202eschool", "Scho\x07ol", "Waiting\u00a0on"]
+)
+def test_a_name_that_only_looks_different_is_the_built_in_list(retep_home, name):
+    """No agent may do coursework because of a letter that nobody sees."""
+    config.save(Config(roots=[], exclude=[], lists=[name, "Garden"]))
+    assert config.load().lists == ["Garden"]
+
+
+def test_an_ordinary_name_stays_as_typed(retep_home):
+    names = ["Caf\u00e9 & M\u00fcsli", "\u82b1\u56ed", "R&D (2027)"]
+    config.save(Config(roots=[], exclude=[], lists=names))
+    assert config.load().lists == names
+
+
+@pytest.mark.parametrize("text", ['""', '"  "', '"\\u0007\\u001b"', '"\\u200b"', f'"{"x" * 41}"', "5", '["Garden"]'])
 def test_an_unusable_list_is_named(retep_home, text):
     for line in (f"lists = [{text}]", "lists = 5", 'lists = "Garden"'):
         config.file().write_text(line)

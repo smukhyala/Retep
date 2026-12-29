@@ -20,8 +20,9 @@
 
     Todos  {"items": [Todo], "left": [Todo], "off_list": [str], "error": str | null,
            "lists": [str]}, and Todo is a row of todostore. lists has every list, built-in ones too,
-           in the order to show them. An item can be in one that the person removed since. left is what was finished in the last day because Canvas no
-           longer lists it. off_list has the addresses of Canvas work that is done or deleted here
+           in the order to show them. An item can be in one that the person removed since. left is
+           what was finished in the last day because Canvas no longer lists it. off_list has the
+           addresses of Canvas work that is done or deleted here
     Added  {"added": [Todo]}
 """
 

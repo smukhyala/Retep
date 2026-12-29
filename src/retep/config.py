@@ -211,7 +211,7 @@ def _to_lists(data: dict) -> list[str] | None:
         return None
     names = []
     for value in _to_names(data, "lists"):
-        name = " ".join(value.split())
+        name = todo.list_name(value)
         if not name or len(name) > todo.MAX_LIST:
             raise ValueError(f"lists must have names of 1 to {todo.MAX_LIST} characters")
         names.append(name)
