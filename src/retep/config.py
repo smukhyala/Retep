@@ -21,6 +21,12 @@ TEAM = {
     "checker": "claude",
 }
 
+# In the home folder. Not Documents or Desktop, for which macOS would ask as well.
+FOLDERS = [
+    "projects", "Projects", "code", "Code", "dev", "Developer", "src", "repos", "git",
+    "workspace", "GitHub", "Claude/Projects",
+]  # fmt: skip
+
 
 class ConfigError(ValueError):
     """config.toml cannot be used. The message is one line naming the file."""
@@ -57,11 +63,22 @@ class Config:
     lists: list[str] | None = None
 
 
+def usual_folders() -> list[Path]:
+    """Return those of FOLDERS that are there, each place once. None of them is opened."""
+    found = []
+    for name in FOLDERS:
+        folder = Path.home() / name
+        if folder.is_dir():
+            # As the disk spells it: a Mac's disk opens Code as code too.
+            place = paths.true_path(folder)
+            if place not in found:
+                found.append(place)
+    return found
+
+
 def suggested() -> Config:
     """Return the settings offered on first use, with those usual folders that are there."""
-    from retep import firstsetup  # It imports this module.
-
-    config = Config(roots=firstsetup.usual_folders(), exclude=[], lists=list(todo.NEW_LISTS))
+    config = Config(roots=usual_folders(), exclude=[], lists=list(todo.NEW_LISTS))
     old = Path.home() / "projects" / "old"
     if old.is_dir():
         config.exclude.append(paths.true_path(old))

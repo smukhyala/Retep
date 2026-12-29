@@ -258,10 +258,10 @@ def test_a_sign_in_that_cannot_start_is_said(here, person, agents, capsys, monke
 
 SIGN_IN_THERE = """
 import sys, termios
-from retep import agentcheck, firstsetup
+from retep import agentcheck, agentsetup
 agentcheck.sign_in_command = lambda name: [sys.argv[1]]
 before = termios.tcgetattr(0)
-firstsetup._sign_in("claude")
+agentsetup._sign_in("claude")
 print("SAME" if termios.tcgetattr(0) == before else "CHANGED", flush=True)
 try:
     input("next? ")
@@ -353,7 +353,7 @@ def test_an_agent_that_could_not_be_checked(here, person, agents, capsys, codex,
 
 
 def test_the_usual_folders_are_offered_in_order_and_once(monkeypatch):
-    assert firstsetup.FOLDERS == [
+    assert config.FOLDERS == [
         "projects", "Projects", "code", "Code", "dev", "Developer", "src", "repos", "git",
         "workspace", "GitHub", "Claude/Projects",
     ]  # fmt: skip
@@ -362,7 +362,7 @@ def test_the_usual_folders_are_offered_in_order_and_once(monkeypatch):
     (user() / "src").symlink_to(user() / "Developer")
     (user() / "git").write_text("A file.")
     names = []
-    for folder in firstsetup.usual_folders():
+    for folder in config.usual_folders():
         names.append(str(folder.relative_to(user())))
     # This Mac's disk opens Code as code too.
     assert names == ["Code", "Developer", "Claude/Projects"]
