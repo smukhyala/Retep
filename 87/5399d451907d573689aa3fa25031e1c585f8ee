@@ -1,0 +1,39 @@
+src/retep/agentsetup.py
+  s_cf231f9faca03d::t_f21dd87449daad 90,93-94
+src/retep/config.py
+  s_cf231f9faca03d::t_4d58ad8998d835 71,83
+src/retep/daemon.py
+  s_cf231f9faca03d::t_34dcfa40805aa3 11-18,227-230
+src/retep/discovery.py
+  s_cf231f9faca03d::t_5a05e11a4f9884 16
+src/retep/firstsetup.py
+  s_cf231f9faca03d::t_f2dc2b3b642146 40-51,57-65,103,124,130-132,140,142,180-183,190-192,197-200,211-213,215-218,333,365,367-376,404,442-449
+src/retep/folders.py
+  s_cf231f9faca03d::t_35e0e0ea07b75c 52,72-90,105
+src/retep/jobroutes.py
+  s_cf231f9faca03d::t_8ef7a22ae8544f 18,20-21,164,239-240
+src/retep/paths.py
+  s_cf231f9faca03d::t_15b34dcefd89fc 61-68
+tests/test_firstsetup.py
+  s_cf231f9faca03d::t_451fd38b14e73b 19,397-398,403-408,416-489,603-604,606-610,612,615-630,766-782
+tests/test_folders.py
+  s_cf231f9faca03d::t_575865851bf919 94-105
+tests/test_jobroutes.py
+  s_cf231f9faca03d::t_7b2bb5d8638f99 184-192
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "875399d451907d573689aa3fa25031e1c585f8ee",
+  "prompts": {},
+  "sessions": {
+    "s_cf231f9faca03d": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "c142e07a-27ee-46de-bbef-672b9981d095",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "smukhyala <smukhyala@gmail.com>"
+    }
+  }
+}
