@@ -1,0 +1,21 @@
+src/retep/team/decide.py
+  s_cf231f9faca03d::t_03df5cf071b471 1-500
+tests/test_team_decide.py
+  s_cf231f9faca03d::t_537fc5c27d6b8a 1-967
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "194b693731a6fa2dbb28334147dc2d6682f1af19",
+  "prompts": {},
+  "sessions": {
+    "s_cf231f9faca03d": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "c142e07a-27ee-46de-bbef-672b9981d095",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "smukhyala <smukhyala@gmail.com>"
+    }
+  }
+}
