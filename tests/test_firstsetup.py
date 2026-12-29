@@ -8,7 +8,6 @@ import os
 import pty
 import select
 import sys
-import termios
 import time
 from pathlib import Path
 from types import SimpleNamespace
@@ -17,9 +16,8 @@ import pytest
 from conftest import git, make_repo, make_script
 from fastapi.testclient import TestClient
 
-from retep import agentcheck, client, commands, config, daemon, firstsetup, interface, launcher, paths, refresher
+from retep import agentcheck, client, commands, config, daemon, firstsetup, interface, launcher, paths, refresh, refresher
 from retep.agentcheck import Standing
-from retep.config import Config
 from retep.jobstore import JobStore
 from retep.store import Store
 
@@ -396,16 +394,97 @@ def test_a_folder_is_read_as_meant(here, person, agents, typed):
         ("~/code, ~/code/website", "already looks there"),
         ("~/code, ~/nowhere", "is not a folder"),
         ("~/no\x1b[2Jwhere", "is not a folder"),
+        ("~/locked/inside", "cannot be read: Permission denied"),
+        ("~/" + "x" * 300, "cannot be read: File name too long"),
     ],
 )
 def test_a_folder_that_cannot_be_is_refused_in_one_line(two, here, person, agents, capsys, typed, reason):
     (user() / "Library").mkdir()
-    assert person(typed, "n") == 0
+    (user() / "locked" / "inside").mkdir(parents=True)
+    (user() / "locked").chmod(0)
+    try:
+        assert person(typed, "n") == 0
+    finally:
+        (user() / "locked").chmod(0o700)
     assert len(person.asked) == 2 and person.asked[1].endswith(FOLDERS_END)
     refusal = capsys.readouterr().out.split(FOLDERS_END)[1].partition("\n")[2].split("\n  May")[0]
     assert reason in refusal and refusal.count("\n") == 0
     assert "\x1b" not in refusal
     assert config.load().roots == []
+
+
+def test_folders_that_cannot_be_looked_at_end_nothing(here, person, agents, capsys):
+    (user() / "Claude" / "Projects").mkdir(parents=True)
+    (user() / "projects" / "old").mkdir(parents=True)
+    add_repo("code/shop")
+    for name in ("Claude", "projects"):
+        (user() / name).chmod(0)
+    try:
+        assert person("", "") == 0
+        output = capsys.readouterr().out
+        assert "on this Mac:  ~/projects  ~/code\n" in output
+        assert "do not let Retep read it" in output and "Found 1 project." in output
+        settings = config.load()
+        assert settings.roots == [user() / "code"]
+        settings.roots.append(user() / "Claude" / "Projects")
+        config.save(settings)
+        assert person("") == 0
+        assert "Retep looks in ~/Claude/Projects  (it cannot be read: Permission denied)" in capsys.readouterr().out
+    finally:
+        for name in ("Claude", "projects"):
+            (user() / name).chmod(0o700)
+
+
+def test_settings_that_cannot_be_saved_are_one_line(here, person, agents, capsys, monkeypatch):
+    def fail(settings):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(config, "save", fail)
+    assert person("n") == 1
+    last = capsys.readouterr().err.splitlines()[-1]
+    assert "No space left on device" in last and last.endswith("Then: retep init")
+
+
+def test_a_typed_repository_is_a_project_itself(here, person, agents, capsys):
+    shop = add_repo("work/shop", lock="uv.lock")
+    assert person("~/work/shop", "1") == 0
+    assert config.load().roots == [] and config.load().extra == [shop]
+    assert here.allowed() == {"shop": "uv sync"}
+    output = capsys.readouterr().out
+    assert "Found 1 project." in output and "agents may work in 1." in output
+    here.sent.clear()
+    assert person() == 0
+    assert here.sent == []
+    assert "Ready: 2 agents, 1 project, agents may work in 1.\n" in capsys.readouterr().out
+
+
+def test_a_repository_and_a_folder_typed_together(two, here, person, agents, capsys):
+    shop = add_repo("work/shop", days=9)
+    assert person("~/work/shop, ~/code", "3") == 0
+    assert config.load().roots == [user() / "code"] and config.load().extra == [shop]
+    assert "Found 3 projects." in capsys.readouterr().out
+    assert here.allowed() == {"shop": None}
+
+
+def test_a_repository_typed_twice_is_one_project(here, person, agents):
+    shop = add_repo("work/shop")
+    assert person("~/work/shop, ~/work/shop", "") == 0
+    assert config.load().extra == [shop]
+
+
+def test_a_repository_goes_to_a_home_without_folders(here, person, agents):
+    shop = add_repo("work/shop")
+    settled(here, roots=[], max_jobs=7)
+    assert person("~/work/shop", "") == 0
+    assert here.sent[0] == ("/projects", {"path": str(shop)})
+    assert config.load().extra == [shop] and config.load().max_jobs == 7
+
+
+def test_a_usual_folder_that_is_a_repository_counts_with_what_is_in_it(two, here, person, agents, capsys):
+    make_repo(user() / "code")
+    assert person("", "") == 0
+    assert config.load().roots == config.load().extra == [user() / "code"]
+    assert "Found 3 projects." in capsys.readouterr().out
 
 
 def test_without_usual_folders_it_asks_for_one(here, person, agents, capsys):
@@ -521,22 +600,34 @@ def test_what_was_shown_is_what_is_allowed(two, here, person, agents, capsys):
     assert here.allowed() == {"website": "npm ci"}
 
 
-def test_another_folder_of_that_name_is_not_allowed(two, here, person, agents, capsys):
-    answers = []
-    get = here.get
+def test_a_project_that_moved_meanwhile_is_not_allowed(two, here, person, agents, capsys):
+    moved = user() / "code" / "elsewhere" / "website"
 
-    def moved(path, timeout=10):
-        answer = get(path)
-        if path.startswith("/projects/setup?name=website"):
-            answers.append(path)
-            if len(answers) > 1:
-                answer["path"] = "/another/website"
-        return answer
+    def move(method, path):
+        if path == "/projects/allow" and not moved.exists():
+            moved.parent.mkdir()
+            (user() / "code" / "website").rename(moved)
+            refresh.find_projects(here.config, here.stores[0], [])
 
-    here.get = moved
+    here.before = move
     assert person("", "1") == 0
     assert here.allowed() == {}
-    assert "website is no longer the folder shown" in capsys.readouterr().out
+    output = capsys.readouterr().out
+    assert "website is now in" in output and "agents may work in none." in output
+
+
+def test_a_project_without_a_repository_is_not_one_to_try(two, here, person, agents, capsys):
+    (user() / "code" / "notes").mkdir()
+    (user() / "code" / "notes" / "README.md").write_text("Notes")
+    person("", "")
+    here.post("/projects/allow", {"name": "notes", "setup_command": None})
+    capsys.readouterr()
+    assert person() == 0
+    output = capsys.readouterr().out
+    assert "agents may work in 1.\n" in output and "Try it" not in output
+    here.post("/projects/allow", {"name": "api", "setup_command": None})
+    person()
+    assert "Try it:  retep run api " in capsys.readouterr().out
 
 
 # Again, and stopping
@@ -670,6 +761,23 @@ def test_a_daemon_that_does_not_start(two, here, person, agents, capsys, monkeyp
     assert last.startswith("The daemon did not start: no") and last.endswith("Then: retep init")
     assert "\x1b" not in output
     assert config.load().roots == [user() / "code"]
+
+
+@pytest.mark.parametrize("is_old_window", [False, True])
+def test_a_daemon_of_another_version(two, here, person, agents, capsys, monkeypatch, is_old_window):
+    def refuse():
+        raise launcher.OtherVersion()
+
+    settled(here)
+    monkeypatch.setattr(launcher, "check_version", refuse)
+    monkeypatch.setattr(launcher, "own_version", lambda: "old" if is_old_window else launcher.code_version())
+    assert person() == 3
+    last = capsys.readouterr().out.splitlines()[-1]
+    assert "Nothing was done" not in last and "doctor" not in last
+    if is_old_window:
+        assert last.endswith("Leave it with /quit, open retep again, then: retep init")
+    else:
+        assert last.endswith("another version of Retep. Run: retep daemon restart, then: retep init")
 
 
 def test_a_daemon_from_before_the_settings_were_deleted_begins_anew(two, here, person, agents, monkeypatch):

@@ -58,6 +58,14 @@ def _spelling_on_disk(path: Path) -> Path | None:
     return Path(os.fsdecode(text))
 
 
+def is_dir(path: Path) -> bool:
+    """Like Path.is_dir, but a path that may not be looked at is not a folder."""
+    try:
+        return path.is_dir()
+    except (OSError, ValueError):
+        return False
+
+
 def location() -> Path:
     """Return where Retep's private folder is or would be, without creating it."""
     override = os.environ.get("RETEP_HOME")

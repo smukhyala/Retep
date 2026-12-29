@@ -181,6 +181,15 @@ def test_setup_allow_and_disallow(client, jobs, store, app_folder):
     assert jobs.permission(project.id) == (False, None)
 
 
+def test_allow_only_where_the_project_was_shown(client, jobs, store, app_folder):
+    project = store.projects()[0]
+    body = {"name": "app", "setup_command": "make deps", "path": "/another/app"}
+    assert "is now in" in refused(client.post("/projects/allow", json=body))
+    assert jobs.permission(project.id) == (False, None)
+    body["path"] = str(project.path)
+    assert client.post("/projects/allow", json=body).json()["allowed"] is True
+
+
 @pytest.mark.parametrize("command", [None, "", "  \n"])
 def test_allow_without_a_setup_command(client, jobs, store, app_folder, command):
     answer = client.post("/projects/allow", json={"name": "app", "setup_command": command})

@@ -13,6 +13,7 @@ from pathlib import Path
 from retep import gitio, paths
 from retep.config import Config
 from retep.models import Checkout, FoundProject, Project
+from retep.paths import is_dir
 from retep.redact import redact
 
 SKIP_DIRS = frozenset(
@@ -501,14 +502,6 @@ def _resolve(path: Path) -> Path | None:
         return paths.true_path(path)
     except (OSError, ValueError):
         return None
-
-
-def is_dir(path: Path) -> bool:
-    """Like Path.is_dir, but a path that may not be looked at is not a folder."""
-    try:
-        return path.is_dir()
-    except (OSError, ValueError):
-        return False
 
 
 def _entries(folder: Path) -> list[os.DirEntry] | None:

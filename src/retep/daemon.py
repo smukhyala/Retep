@@ -8,13 +8,14 @@ Routes, all JSON. This is the contract between daemon, client and commands:
                             and agents says which programs the daemon finds, without running any
     GET  /status            status.to_dict(StatusView)
     POST /refresh           waits, joining a run in progress; returns the same as GET /status
-    GET  /projects          {"projects": [{"id", "name", "kind", "path", "missing", "checkouts"}],
-                            "looking": bool}, where checkouts is a count. Without any project,
-                            it waits for the first look since the start. looking says that
-                            this takes longer. Each project also has "allowed": bool, whether
-                            agents may run there
-    POST /projects          body {"path"}; saves it to Config.extra, refreshes, returns GET /projects
-    POST /projects/relink   body {"name", "path"}; refreshes, returns GET /projects
+    GET  /projects          {"projects": [{"id", "name", "kind", "path", "missing",
+                            "remote": str | null, "checkouts", "allowed": bool}],
+                            "looking": bool}, where checkouts is a count, and allowed says
+                            whether agents may run there. Without any project, it waits for the
+                            first look since the start. looking says that this takes longer
+    POST /projects          body {"path"}; saves it to Config.extra, refreshes, and returns the
+                            projects as GET /projects does, without "allowed" and "looking"
+    POST /projects/relink   body {"name", "path"}; refreshes, returns the same as POST /projects
     POST /roles             body {"default_agent": str, "team": {role: agent}}; saves which agent
                             does what, and returns the same. A role left out stays as it is
     POST /explain           {"statements": [{"text", "fact_ids"}], "facts": [Fact], "error": str | null}
@@ -223,8 +224,10 @@ def create_app(
         given = Path(body.path).expanduser()
         if not given.is_absolute():
             return _refusal(f"{body.path} is not a full path.")
-        if not given.is_dir():
-            return _refusal(f"{body.path} is not a folder.")
+        try:
+            folders.check_is_folder(given)
+        except ValueError as error:
+            return _refusal(_one_line(error))
         try:
             _add_extra(config, given.resolve())
         except (ValueError, TypeError, OSError) as error:

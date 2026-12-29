@@ -37,14 +37,32 @@ MOST_LISTED = 10
 def run(as_json: bool) -> int:
     """Set Retep up with the person. Without a terminal, or with as_json, only save the usual folders."""
     settings = config.load()
-    if as_json or not _has_terminal():
-        return _run_plain(settings, as_json)
+    try:
+        if as_json or not _has_terminal():
+            return _run_plain(settings, as_json)
+        return _run_guided(settings)
+    except OSError as error:
+        # Such as a full disk, when the settings are saved.
+        print(f"Setup cannot go on: {clean(error)}. Solve that. Then: retep init", file=sys.stderr)
+        return 1
+
+
+def _run_guided(settings: Config | None) -> int:
+    """Go through the screen, and say how to go on if it ends early."""
     try:
         return _guide(settings)
     except (Stopped, KeyboardInterrupt):
         print("\nStopped. What you agreed to is kept. Go on with: retep init")
         return 130
-    except (launcher.LaunchFailed, launcher.OtherVersion, client.DaemonUnavailable) as error:
+    except launcher.OtherVersion:
+        if launcher.own_version() == launcher.code_version():
+            what = "The background service runs another version of Retep. Run: retep daemon restart"
+        else:
+            # The interface has been open since before an update, and a restart does not change it.
+            what = "This window runs an older version of Retep. Leave it with /quit, open retep again"
+        print(f"{what}, then: retep init")
+        return 3
+    except (launcher.LaunchFailed, client.DaemonUnavailable) as error:
         print(f"{clean(error).rstrip('.')}. Your settings are kept. To see what is wrong: retep doctor. Then: retep init")
         return 3
 
@@ -82,8 +100,7 @@ def _show_projects(settings: Config | None, standings: list[Standing]) -> list[d
     heading("PROJECTS")
     if settings is not None and (settings.roots or settings.extra):
         for folder in [*settings.roots, *settings.extra]:
-            gone = "" if folder.is_dir() else "  (it is not there)"
-            print(f"  Retep looks in {_short(folder)}{gone}")
+            print(f"  Retep looks in {_short(folder)}{_trouble(folder)}")
     elif not _choose_folders(settings, standings):
         # There is nothing to look for, so nothing is started.
         return []
@@ -104,13 +121,15 @@ def _choose_folders(settings: Config | None, standings: list[Standing]) -> bool:
     """Ask for folders and save them, in a new home with all other settings. Return whether there are any."""
     if settings is not None:
         chosen = _ask_folders(settings, False)
-        if chosen.roots:
+        if chosen.roots or chosen.extra:
             print("  Looking through them...", flush=True)
             start_daemon()
         for folder in chosen.roots:
             body = {"action": "add", "path": str(folder)}
             client.Client().post("/folders", body, timeout=_commands().REFRESH_TIMEOUT)
-        return bool(chosen.roots)
+        for folder in chosen.extra:
+            client.Client().post("/projects", {"path": str(folder)}, timeout=_commands().REFRESH_TIMEOUT)
+        return bool(chosen.roots or chosen.extra)
     settings = config.suggested()
     settings.default_agent, settings.team = roles(standings)
     chosen = _ask_folders(replace(settings, roots=[]), True)
@@ -118,9 +137,9 @@ def _choose_folders(settings: Config | None, standings: list[Standing]) -> bool:
     if launcher.is_running():
         # It has the settings of a file that was deleted since.
         launcher.stop()
-    if chosen.roots:
+    if chosen.roots or chosen.extra:
         print("  Looking through them...", flush=True)
-    return bool(chosen.roots)
+    return bool(chosen.roots or chosen.extra)
 
 
 def _ask_folders(settings: Config, is_new: bool) -> Config:
@@ -158,18 +177,27 @@ def _ask_folders(settings: Config, is_new: bool) -> Config:
 
 
 def _with_offered(settings: Config, offered: list[Path]) -> Config:
-    """Add the usual folders. One that cannot be looked into is named and left out."""
+    """Add the usual folders. One that cannot be looked into is named and left out.
+
+    One that is a repository itself is a project too, beside those found in it.
+    """
     chosen = replace(settings)
     for folder in offered:
         try:
             folders.add(chosen, folder)
         except ValueError as error:
             print(f"  {clean(error)}")
+            continue
+        if folders.is_repository(folder):
+            chosen.extra = [*chosen.extra, folder]
     return chosen
 
 
 def _with_typed(settings: Config, typed: str) -> Config:
-    """Add folders separated by commas. ValueError says in one line which one cannot be."""
+    """Add folders separated by commas. ValueError says in one line which one cannot be.
+
+    One that is a repository itself is added as a project, as `retep projects add` does.
+    """
     chosen = replace(settings)
     for quoted, plain in re.findall(r"""\s*(?:("[^"]*"|'[^']*')\s*(?=,|$)|([^,]+))""", typed):
         # Dragged into the terminal, a folder has a backslash before each space.
@@ -180,8 +208,14 @@ def _with_typed(settings: Config, typed: str) -> Config:
             folder = paths.true_path(Path(text).expanduser().absolute())
         except (RuntimeError, ValueError, OSError):
             raise ValueError(f"{text} is not a folder.") from None
+        if folder in chosen.extra:
+            continue
+        roots = chosen.roots
         folders.add(chosen, folder)
-    if not chosen.roots:
+        if folders.is_repository(folder):
+            chosen.roots = roots
+            chosen.extra = [*chosen.extra, folder]
+    if not chosen.roots and not chosen.extra:
         raise ValueError("Type a folder, such as ~/work.")
     return chosen
 
@@ -296,10 +330,7 @@ def _allow(shown: dict) -> bool:
     """Let agents work in a project as it was shown, with that very command."""
     name = clean(shown["name"])
     try:
-        if client.Client().get(_setup_path(shown["name"]))["path"] != shown["path"]:
-            print(f"  {name} is no longer the folder shown, so no agent may work there.")
-            return False
-        body = {"name": shown["name"], "setup_command": shown["proposed"]}
+        body = {"name": shown["name"], "setup_command": shown["proposed"], "path": shown["path"]}
         client.Client().post("/projects/allow", body)
     except client.RequestFailed as error:
         print(f"  {name}: {clean(error)}")
@@ -331,11 +362,18 @@ def _show_end(standings: list[Standing], projects: list[dict] | None, allowed: l
     else:
         print("No agent is ready yet.")
         print("Install Codex or Claude and sign in, as said above. Then: retep init")
-    has_repository = False
+    repositories = set()
     for project in projects or []:
-        has_repository = has_repository or project["kind"] == "git"
-    if allowed and usable:
-        print(f'Try it:  retep run {shlex.quote(clean(allowed[0]))} "Fix a typo in the README"')
+        if project["kind"] == "git":
+            repositories.add(project["name"])
+    # Without a repository, a project can only be read.
+    to_try = []
+    for name in allowed:
+        if name in repositories:
+            to_try.append(name)
+    has_repository = bool(repositories)
+    if to_try and usable:
+        print(f'Try it:  retep run {shlex.quote(clean(to_try[0]))} "Fix a typo in the README"')
     elif has_repository and not allowed:
         print("Let agents work in a project:  retep projects allow <name>")
     elif projects is not None and not has_repository:
@@ -363,7 +401,7 @@ def _run_plain(settings: Config | None, as_json: bool) -> int:
     roots = []
     for root in settings.roots:
         roots.append(str(root))
-        print(f"  {clean(root)}{'' if root.is_dir() else '  (it is not there)'}", file=out)
+        print(f"  {clean(root)}{_trouble(root)}", file=out)
     exclude = []
     if settings.exclude:
         print("and will skip:", file=out)
@@ -399,6 +437,14 @@ def _short(path: Path | str) -> str:
         if Path(path).is_relative_to(home):
             return clean(Path("~") / Path(path).relative_to(home))
     return clean(path)
+
+
+def _trouble(folder: Path) -> str:
+    """Return what to add to a folder on the screen if it is not there or cannot be looked at."""
+    try:
+        return "" if folder.is_dir() else "  (it is not there)"
+    except OSError as error:
+        return f"  (it cannot be read: {error.strerror})"
 
 
 def _count(number: int, word: str) -> str:

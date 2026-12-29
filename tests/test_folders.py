@@ -91,6 +91,18 @@ def test_what_makes_no_sense_is_refused(server, places, action, path, reason):
     assert settings.file().read_text() == before
 
 
+@pytest.mark.parametrize("path", ["/folders", "/projects"])
+def test_what_cannot_be_looked_at_is_refused(server, places, path):
+    (places / "locked" / "inside").mkdir(parents=True)
+    (places / "locked").chmod(0)
+    try:
+        for folder in (places / "locked" / "inside", places / ("x" * 300)):
+            answer = server.post(path, json={"action": "add", "path": str(folder)})
+            assert answer.status_code == 400 and "cannot be read" in answer.json()["detail"]
+    finally:
+        (places / "locked").chmod(0o700)
+
+
 def test_the_whole_device_is_never_added(server):
     user = Path.home()
     (user / "Library" / "Mail").mkdir(parents=True)

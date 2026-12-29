@@ -68,7 +68,7 @@ def usual_folders() -> list[Path]:
     found = []
     for name in FOLDERS:
         folder = Path.home() / name
-        if folder.is_dir():
+        if paths.is_dir(folder):
             # As the disk spells it: a Mac's disk opens Code as code too.
             place = paths.true_path(folder)
             if place not in found:
@@ -80,7 +80,7 @@ def suggested() -> Config:
     """Return the settings offered on first use, with those usual folders that are there."""
     config = Config(roots=usual_folders(), exclude=[], lists=list(todo.NEW_LISTS))
     old = Path.home() / "projects" / "old"
-    if old.is_dir():
+    if paths.is_dir(old):
         config.exclude.append(paths.true_path(old))
     return config
 

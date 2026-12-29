@@ -15,8 +15,10 @@ Routes, all JSON. This is the contract between daemon and commands:
                                   where a job from this ref, or without one, would start now.
                                   is_own as isolation.is_own says. For a folder without a
                                   repository, commit is null and is_own true
-    POST /projects/allow          body {"name", "setup_command": str | null}
+    POST /projects/allow          body {"name", "setup_command": str | null, "path" = null}
                                   {"name", "path", "allowed": true, "setup_command"}
+                                  path is where the person was shown the project. If it is
+                                  not there any more, this is refused
     POST /projects/disallow       body {"name"}
                                   {"name", "path", "allowed": false, "setup_command": null}
     POST /projects/check          body {"name", "setup_commit" = null}
@@ -159,6 +161,7 @@ MAX_ACTIVITY = 200  # characters of what an agent did last
 class AllowRequest(BaseModel):
     name: str
     setup_command: str | None = None
+    path: str | None = None
 
 
 class DisallowRequest(BaseModel):
@@ -233,6 +236,8 @@ def add_routes(
     def allow(body: AllowRequest):
         def work() -> dict:
             project = _present_project(store, body.name, look)
+            if body.path is not None and body.path != str(project.path):
+                raise ValueError(f"{project.name} is now in {project.path}, not where it was shown. Nothing was allowed.")
             command = body.setup_command
             if command is not None and not command.strip():
                 command = None

@@ -87,10 +87,11 @@ def _sign_in(name: str) -> None:
             environment[variable] = os.environ[variable]
     # Where the check finds a program that is not on the PATH.
     environment["PATH"] = f"{environment.get('PATH', os.defpath)}:{Path.home() / '.local' / 'bin'}"
-    with _kept_terminal(), tempfile.TemporaryDirectory(prefix="retep-sign-in-") as folder:
+    with _kept_terminal():
         try:
             # An empty folder, because a project can have settings that run programs.
-            subprocess.run(agentcheck.sign_in_command(name), env=environment, cwd=folder)
+            with tempfile.TemporaryDirectory(prefix="retep-sign-in-", ignore_cleanup_errors=True) as folder:
+                subprocess.run(agentcheck.sign_in_command(name), env=environment, cwd=folder)
         except OSError as error:
             print(f"    It could not be started: {clean(error.strerror)}")
 
