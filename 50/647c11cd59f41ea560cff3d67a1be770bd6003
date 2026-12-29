@@ -1,0 +1,29 @@
+src/retep/attemptfiles.py
+  s_cf231f9faca03d::t_57575b5a99a3d6 317-319,321
+src/retep/runner.py
+  s_cf231f9faca03d::t_542d610d391069 311,521,527,900-903,908-910,1715-1719
+tests/crash_at.py
+  s_cf231f9faca03d::t_982ecd04040af2 100
+tests/test_team_crashes.py
+  s_cf231f9faca03d::t_9eda828c3a3f17 532-542
+tests/test_team_limits.py
+  s_cf231f9faca03d::t_91a4bb8e9a8d3c 660-665
+tests/test_waiting.py
+  s_cf231f9faca03d::t_9e7959a2f5b548 332-350
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "50647c11cd59f41ea560cff3d67a1be770bd6003",
+  "prompts": {},
+  "sessions": {
+    "s_cf231f9faca03d": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "c142e07a-27ee-46de-bbef-672b9981d095",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "smukhyala <smukhyala@gmail.com>"
+    }
+  }
+}
