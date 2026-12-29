@@ -1,0 +1,71 @@
+src/retep/jobinput.py
+  s_cf231f9faca03d::t_ef547e0d772435 72-74,80-82,87
+src/retep/jobroutes.py
+  s_cf231f9faca03d::t_9796f7b0ac283d 71-72,82-83,94-96
+src/retep/jobstore.py
+  s_cf231f9faca03d::t_1c75a0e705cab4 15,24-25,134,149,155,194,198,299-300,302,361-396,407-411,428-431,435-438,522-575
+src/retep/models.py
+  s_cf231f9faca03d::t_1140484a88b472 209-217
+src/retep/notifier.py
+  s_cf231f9faca03d::t_7d786a538d043a 33-41,147-148
+src/retep/runner.py
+  s_cf231f9faca03d::t_a40d775fb2b7bf 11,59,69-71,108-112,124-125,133-137,155-156,162-163,201-220,391-401,404-405,409,411-423,425-426,441-445,457-458,503-603,648-649,653-655,680-697,702,708-712,866-867,896-897,912-913,1222-1225,1279-1295
+src/retep/schema.py
+  s_cf231f9faca03d::t_b5baad5a81847f 280-288
+src/retep/snapshot.py
+  s_cf231f9faca03d::t_bc53a78f6ba0bb 305,317,319-324
+src/retep/team/briefs.py
+  s_cf231f9faca03d::t_d6dde54eca07fc 1-133
+src/retep/team/decide.py
+  s_cf231f9faca03d::t_146eedf848e11a 4,38-47,53-55,58-59,125-130,289-291,305-307,310,315-316,318
+src/retep/team/engine.py
+  s_cf231f9faca03d::t_26f9533f99bb8e 1-321
+src/retep/team/evidence.py
+  s_cf231f9faca03d::t_f545596533c04d 69-82
+src/retep/team/recap.py
+  s_cf231f9faca03d::t_a0fdc4b1beeb82 1-338
+tests/crash_at.py
+  s_cf231f9faca03d::t_555392fa413af3 5-6,8-9,36-44,55,72,75,79
+tests/fake_agent.py
+  s_cf231f9faca03d::t_ec3d63234c11a4 21-24,37,39,67-73,88-92,94-98,117-121,124,138-139,145-146,181-195,211-249,260-262,309-310
+tests/job_world.py
+  s_cf231f9faca03d::t_b563de0a8e6802 8,80-169
+tests/test_copies.py
+  s_cf231f9faca03d::t_41de0a77e96dbc 14,670,673,677
+tests/test_finish_work.py
+  s_cf231f9faca03d::t_396dfa5a2b63a2 423
+tests/test_jobstore.py
+  s_cf231f9faca03d::t_a24e9c925d2f1b 728,731-732,821-908
+tests/test_runner.py
+  s_cf231f9faca03d::t_19be553388549b 14,155-156
+tests/test_snapshot.py
+  s_cf231f9faca03d::t_41d91ae2805bef 299-305
+tests/test_team_crashes.py
+  s_cf231f9faca03d::t_639e6d8674f073 1-196
+tests/test_team_decide.py
+  s_cf231f9faca03d::t_00f3057bc5e3c6 336-342
+tests/test_team_engine.py
+  s_cf231f9faca03d::t_d091da0c5d3c1c 1-708
+tests/test_team_recap.py
+  s_cf231f9faca03d::t_caf293de6802df 1-193
+tests/test_team_setup.py
+  s_cf231f9faca03d::t_63ae758e08147a 9,20-21,52,239
+tests/test_upgrade.py
+  s_cf231f9faca03d::t_0fd3961dbd4ca0 102,105,212,286,364,394
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "0a455f713694dc521da8b213e53b9d56c04df899",
+  "prompts": {},
+  "sessions": {
+    "s_cf231f9faca03d": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "c142e07a-27ee-46de-bbef-672b9981d095",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "smukhyala <smukhyala@gmail.com>"
+    }
+  }
+}
