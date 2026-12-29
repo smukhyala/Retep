@@ -1,0 +1,57 @@
+README.md
+  s_cf231f9faca03d::t_6d153babcbddf2 53,128-129
+src/retep/canvas.py
+  s_cf231f9faca03d::t_ccdf763e73ee03 30,35
+src/retep/canvascommands.py
+  s_cf231f9faca03d::t_e8332cfcfe659d 18-19,53-55,57,88-107,111
+src/retep/config.py
+  s_cf231f9faca03d::t_337f39e4c3c5cd 11,55-57,63,105,144-145,209-220
+src/retep/daemon.py
+  s_cf231f9faca03d::t_3317d47c123f7a 51,409,438-450
+src/retep/guide.py
+  s_cf231f9faca03d::t_a8e73e66970bc7 56,229,252
+src/retep/harvester.py
+  s_cf231f9faca03d::t_3378eace1eee61 136,265-267,270,274,278,329
+src/retep/skydive.py
+  s_cf231f9faca03d::t_b3acf8be0a0b3a 72
+src/retep/todo.py
+  s_cf231f9faca03d::t_9d494c984b5ed3 1,9,14-23,60,69-125,136-137,143,154,291
+src/retep/todocommands.py
+  s_cf231f9faca03d::t_9c5e86decd45c0 72-83,113-118,124,224,318-319,343-357,365,367
+src/retep/todoroutes.py
+  s_cf231f9faca03d::t_71d67b15c9ba35 21-23,107,175,221-223
+src/retep/todostore.py
+  s_cf231f9faca03d::t_67e6c69b55ad3a 46-54
+src/retep/triage.py
+  s_cf231f9faca03d::t_7bbe0692c4e3b3 54
+tests/test_canvas.py
+  s_cf231f9faca03d::t_23e591c2cb9778 23,237,279,290-347
+tests/test_config.py
+  s_cf231f9faca03d::t_b0915c667913f8 78,157-180
+tests/test_daemon.py
+  s_cf231f9faca03d::t_87cef186dc7f6d 20,672-718
+tests/test_guide.py
+  s_cf231f9faca03d::t_cad10e4f9c1791 1,4-5,83-96
+tests/test_interface.py
+  s_cf231f9faca03d::t_a0712f19d22e6c 473-474
+tests/test_todo.py
+  s_cf231f9faca03d::t_8d4598d87d785c 4,15,33,41,77,115,124,367,432,754-837
+tests/test_triage.py
+  s_cf231f9faca03d::t_7a8e3c73b6c529 30
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "d94734dd9a5979e8446621e1b16eb6a70da9cf02",
+  "prompts": {},
+  "sessions": {
+    "s_cf231f9faca03d": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "c142e07a-27ee-46de-bbef-672b9981d095",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "smukhyala <smukhyala@gmail.com>"
+    }
+  }
+}
