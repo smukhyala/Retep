@@ -1,0 +1,29 @@
+src/retep/jobrender.py
+  s_cf231f9faca03d::t_e5660c02f06bbf 10,111-114,155,158,220,249-255,316-323
+src/retep/jobroutes.py
+  s_cf231f9faca03d::t_b1e17657bbadf6 64-65
+src/retep/livestate.py
+  s_cf231f9faca03d::t_579f57fc2935c7 128-132
+src/retep/review.py
+  s_cf231f9faca03d::t_6d9036fde543e5 128-139,141-142,145-146,149,169-171,173-174
+tests/test_jobrender.py
+  s_cf231f9faca03d::t_e2f8ca73e40fef 356,381-450
+tests/test_jobs_interface.py
+  s_cf231f9faca03d::t_489671014fec4f 176-187
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "b16f7af3a32c9452993a5ca7325bbf3ad46b3f47",
+  "prompts": {},
+  "sessions": {
+    "s_cf231f9faca03d": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "c142e07a-27ee-46de-bbef-672b9981d095",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "smukhyala <smukhyala@gmail.com>"
+    }
+  }
+}
