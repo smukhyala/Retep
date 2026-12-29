@@ -1,0 +1,37 @@
+src/retep/attemptfiles.py
+  s_cf231f9faca03d::t_2f8cc25f296f10 327,330,337,341-344
+src/retep/limit.py
+  s_cf231f9faca03d::t_db1ff63e1d73e8 9-12
+src/retep/runner.py
+  s_cf231f9faca03d::t_1e8a6ae06aae0e 305-306,361-362
+src/retep/team/engine.py
+  s_cf231f9faca03d::t_6a5401c2c26c53 50,404-405
+src/retep/team/plans.py
+  s_cf231f9faca03d::t_f28523771e7258 8,11,75,78,80,86,108-124,129
+src/retep/team/recap.py
+  s_cf231f9faca03d::t_317e89b4ca8085 45
+src/retep/team/resume.py
+  s_cf231f9faca03d::t_34df80804d57cc 5-6,20,25,86,109-118,121,124,126-128,133-134,136-137,158,160,163,165-180
+src/retep/waiting.py
+  s_cf231f9faca03d::t_13613f36ec00b8 66,69-70,72,74-79,122-124,127,134-136,192-194
+tests/test_team_crashes.py
+  s_cf231f9faca03d::t_8f016703f17034 14,435-436,441,458,470,506-531
+tests/test_team_limits.py
+  s_cf231f9faca03d::t_9ba811ee2a26eb 16,20,174,178-192,195,525-598
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "e0fbb565d3f020885805d491457155c1befc4434",
+  "prompts": {},
+  "sessions": {
+    "s_cf231f9faca03d": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "c142e07a-27ee-46de-bbef-672b9981d095",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "smukhyala <smukhyala@gmail.com>"
+    }
+  }
+}
