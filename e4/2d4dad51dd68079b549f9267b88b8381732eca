@@ -1,0 +1,31 @@
+src/retep/config.py
+  s_cf231f9faca03d::t_de6358fa8c6884 214
+src/retep/daemon.py
+  s_cf231f9faca03d::t_c034afd39aa12e 447
+src/retep/liveconfig.py
+  s_cf231f9faca03d::t_4e6e58fe889d61 76-79
+src/retep/todo.py
+  s_cf231f9faca03d::t_09a96827e81785 74-83
+src/retep/todoroutes.py
+  s_cf231f9faca03d::t_ac11a52fa0e370 23-25
+tests/test_config.py
+  s_cf231f9faca03d::t_f46e9ade8e4425 175-190
+tests/test_daemon.py
+  s_cf231f9faca03d::t_e0f732bb7152fc 705-712,714-717,722-725,727-736
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "e42d4dad51dd68079b549f9267b88b8381732eca",
+  "prompts": {},
+  "sessions": {
+    "s_cf231f9faca03d": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "c142e07a-27ee-46de-bbef-672b9981d095",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "smukhyala <smukhyala@gmail.com>"
+    }
+  }
+}
