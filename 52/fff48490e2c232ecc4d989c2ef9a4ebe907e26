@@ -1,0 +1,49 @@
+src/retep/agents/base.py
+  s_cf231f9faca03d::t_b14c69436e7cd9 20,32,35-36
+src/retep/jobcommands.py
+  s_cf231f9faca03d::t_af55f654705fc4 663-665
+src/retep/models.py
+  s_cf231f9faca03d::t_8be3469082ec72 247-248
+src/retep/team/__init__.py
+  s_cf231f9faca03d::t_b3e1626aff5246 1-3
+src/retep/team/base.py
+  s_cf231f9faca03d::t_e9e573c69caf22 1-261
+src/retep/team/checker.py
+  s_cf231f9faca03d::t_4e2e1b29675f2e 1-65
+src/retep/team/evidence.py
+  s_cf231f9faca03d::t_de0d11c2ffa93f 1-252
+src/retep/team/orchestrator.py
+  s_cf231f9faca03d::t_72bb166c2049c7 1-165
+src/retep/team/reviewer.py
+  s_cf231f9faca03d::t_7b9c01428dcd22 1-92
+src/retep/team/tester.py
+  s_cf231f9faca03d::t_c3c8ecbcd80e0d 1-95
+src/retep/team/worker.py
+  s_cf231f9faca03d::t_ea6c33f7d160b3 1-54
+tests/test_claude_agent.py
+  s_cf231f9faca03d::t_8faed651ec44c7 273-275,607-673
+tests/test_jobcommands.py
+  s_cf231f9faca03d::t_6d744580459fd9 469-475
+tests/test_team_evidence.py
+  s_cf231f9faca03d::t_b3478d5446adf2 1-208
+tests/test_team_roles.py
+  s_cf231f9faca03d::t_435edd56df20e4 1-538
+src/retep/agents/claude.py
+  s_cf231f9faca03d::t_d9467854c037f8 4,36-39,134,370,380-381,386-435
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "52fff48490e2c232ecc4d989c2ef9a4ebe907e26",
+  "prompts": {},
+  "sessions": {
+    "s_cf231f9faca03d": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "c142e07a-27ee-46de-bbef-672b9981d095",
+        "model": "unknown"
+      },
+      "human_author": "smukhyala <smukhyala@gmail.com>"
+    }
+  }
+}
