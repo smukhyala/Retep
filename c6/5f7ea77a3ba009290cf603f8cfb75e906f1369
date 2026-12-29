@@ -1,0 +1,53 @@
+docs/decisions.md
+  s_cf231f9faca03d::t_55c3f25052dbc8 354-359
+src/retep/client.py
+  s_cf231f9faca03d::t_7f28a098022c52 23-26,57-58,64-65
+src/retep/docommand.py
+  s_cf231f9faca03d::t_f8467801f329ce 15,23-29,159-162,175
+src/retep/gitio.py
+  s_cf231f9faca03d::t_501e852aaaa2d6 15,48-53,58-59,67-69,74,89-92
+src/retep/isolation.py
+  s_cf231f9faca03d::t_efa0867b7fac24 27,83,86,125,340,345,582,588,592
+src/retep/jobcommands.py
+  s_cf231f9faca03d::t_be9629f6434dd0 27-28,211-213,215-217,225-226,500
+src/retep/jobrender.py
+  s_cf231f9faca03d::t_7e55669825ad92 13,197
+src/retep/launcher.py
+  s_cf231f9faca03d::t_659c7b32f35ac0 45-50,210
+src/retep/models.py
+  s_cf231f9faca03d::t_de52e7d006794b 10-27
+src/retep/resultfile.py
+  s_cf231f9faca03d::t_55323c49980a1d 10,79
+src/retep/review.py
+  s_cf231f9faca03d::t_0dcfad2c531bf2 18,344-349,356-357
+tests/test_client.py
+  s_cf231f9faca03d::t_5305c88b3fd2f9 12,80-90
+tests/test_finish_work.py
+  s_cf231f9faca03d::t_da486616f8c1f2 245-273,669,671
+tests/test_isolation.py
+  s_cf231f9faca03d::t_2095e0b7af74aa 1064-1091
+tests/test_jobcommands.py
+  s_cf231f9faca03d::t_634b2cf7f7ccfc 6,10,70-71,253,276-292,296-303,305-312,320-328,330-333,336,339-350
+tests/test_jobrender.py
+  s_cf231f9faca03d::t_92e7cc9cd082d6 226-230
+tests/test_resultfile.py
+  s_cf231f9faca03d::t_360ee6336235d4 40-41
+tests/test_runner_trouble.py
+  s_cf231f9faca03d::t_6cba9af76922d6 221
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "c65f7ea77a3ba009290cf603f8cfb75e906f1369",
+  "prompts": {},
+  "sessions": {
+    "s_cf231f9faca03d": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "c142e07a-27ee-46de-bbef-672b9981d095",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "smukhyala <smukhyala@gmail.com>"
+    }
+  }
+}
