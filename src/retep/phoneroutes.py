@@ -1,4 +1,4 @@
-"""The daemon's routes for the phone inbox and for staying awake.
+"""The daemon's routes for the phone inbox, for staying awake and for how results are shown.
 
 Routes, all JSON. This is the contract between daemon and commands:
 
@@ -11,6 +11,8 @@ Routes, all JSON. This is the contract between daemon and commands:
     POST /awake    body {"on": bool}; Awake
                    Saved to config.toml and applied at once, but holding may follow a
                    moment later
+    GET  /eli5     {"on": bool}: whether results are shown in simple words first
+    POST /eli5     body {"on": bool}; the same. Saved to config.toml and applied at once
 
     Inbox    {"on": bool, "folder": str | null, "error": str | null}
              folder is null when it is off. error is why the folder cannot be reached now
@@ -46,6 +48,10 @@ class InboxRequest(BaseModel):
 
 
 class AwakeRequest(BaseModel):
+    on: StrictBool
+
+
+class Eli5Request(BaseModel):
     on: StrictBool
 
 
@@ -87,6 +93,21 @@ def add_phone_routes(app: FastAPI, inbox: Inbox, awake: KeepAwake, config: Confi
             _save(config, switch)
             awake.wake()
             return awake.state()
+
+        return _answer(work)
+
+    @app.get("/eli5")
+    def get_eli5() -> dict:
+        return {"on": config.eli5}
+
+    @app.post("/eli5")
+    def post_eli5(body: Eli5Request):
+        def switch(latest: Config) -> None:
+            latest.eli5 = body.on
+
+        def work() -> dict:
+            _save(config, switch)
+            return {"on": config.eli5}
 
         return _answer(work)
 

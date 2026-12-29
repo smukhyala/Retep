@@ -97,7 +97,7 @@ class Landing:
         ask_github = now >= self._next_pulls
         if ask_github:
             self._next_pulls = now + PULLS_SECONDS
-        for job in self._jobs.jobs_in(STATES):
+        for job in self._jobs.own_jobs_in(STATES):
             if not job.changed_files or job.branch is None or job.has_landed():
                 continue
             if (job.finished_at or 0) < now - DAYS * 86400:

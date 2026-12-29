@@ -408,7 +408,7 @@ class Inbox:
     def _check_room(self) -> None:
         """Raise EntryError, which leaves the file for a later look, if too many jobs wait."""
         unfinished = 0
-        for job in self._jobs.jobs_in(["queued", "running"]):
+        for job in self._jobs.own_jobs_in(["queued", "running"]):
             if job.origin == ORIGIN:
                 unfinished += 1
         if unfinished >= MOST_WAITING:

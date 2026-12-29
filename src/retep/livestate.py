@@ -1,11 +1,12 @@
 """Follows jobs and projects in the background while the interface is open."""
 
 import threading
+import time
 from collections.abc import Callable
 
 from retep import client, launcher
-from retep.jobrender import NEXT
-from retep.render import clean, first_line, state_name
+from retep.jobrender import NEXT, next_command
+from retep.render import clean, first_line, job_state
 
 JOBS_SECONDS = 2.0
 # Projects change seldom: every so many looks at the jobs.
@@ -123,13 +124,19 @@ def news(earlier: list[dict], jobs: list[dict]) -> list[str]:
         if job["id"] not in known and oldest is not None and job["created_at"] < oldest:
             continue
         job_id = clean(job["id"])
-        parts = [f"Job {job_id} {_ending(job['state'])}", clean(job["project_name"])]
-        parts.append(first_line(job["prompt"], 50))
-        lines.append(" · ".join(parts) + f"   /{NEXT[job["state"]][1]} {job_id}")
+        parts = [f"Job {job_id} {_ending(job)}", clean(job["project_name"])]
+        # What the agent says it did, or else the task, as for jobs from before it said.
+        # Only of work that succeeded: beside "failed", "Fixed the export" would mislead.
+        did = ""
+        if job["state"] == "succeeded":
+            report = job.get("report") or {}
+            did = first_line(report.get("did") or "", 50)
+        parts.append(did or first_line(job["prompt"], 50))
+        lines.append(" · ".join(parts) + f"   /{next_command(job["state"], job.get("ending"))[1]} {job_id}")
     return lines
 
 
-def _ending(state: str) -> str:
-    if state == "interrupted":
+def _ending(job: dict) -> str:
+    if job["state"] == "interrupted":
         return "was interrupted"
-    return state_name(state)
+    return job_state(job, time.time())

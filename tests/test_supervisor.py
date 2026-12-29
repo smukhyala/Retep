@@ -9,8 +9,9 @@ import time
 
 import psutil
 import pytest
+from conftest import git, make_project, make_repo
 
-from retep import processes
+from retep import attemptfiles, isolation, processes
 from retep.agents.base import LaunchRequest
 from retep.attemptfiles import STOP_SECONDS
 from retep.processes import (
@@ -125,13 +126,177 @@ def test_setup_then_agent_then_result(attempt):
     assert process["agent"].pid == launch["pid"]
 
 
-def test_failed_setup_never_starts_the_agent(attempt):
+def test_a_failed_setup_is_told_to_the_agent_which_goes_on(attempt):
     attempt.prepare(setup="import sys; print('no network', file=sys.stderr); sys.exit(4)")
     attempt.start()
     result = attempt.result()
-    assert (result["stage"], result["exit_code"]) == ("setup", 4)
+    assert (result["stage"], result["exit_code"]) == ("agent", 0)
     assert (result["stopped"], result["error"]) == (False, None)
     assert (attempt.folder / "setup.log").read_text() == "no network\n"
+    ended = json.loads((attempt.folder / "setup.json").read_text())
+    assert ended == {"exit_code": 4, "error": None}
+    assert attempt.agent.launches()[0]["prompt"] == (
+        "The prompt. fake:edit\n\n"
+        "The setup command failed, so installed packages may be missing: no network\n"
+        "You have no way to repair that from here. Do what can be done without it.\n"
+        "Do not say that something was tested if it could not be. Name in your report what could"
+        " not be checked."
+    )
+
+
+def test_a_setup_that_cannot_start_is_told_too(attempt):
+    attempt.prepare(setup="pass")
+    file = attempt.folder / "launch.json"
+    launch = json.loads(file.read_text())
+    launch["setup"]["command"] = ["/nowhere/setup"]
+    file.write_text(json.dumps(launch))
+    attempt.start()
+    assert attempt.result()["stage"] == "agent"
+    ended = json.loads((attempt.folder / "setup.json").read_text())
+    assert ended["exit_code"] is None
+    assert "/nowhere/setup" in ended["error"]
+    assert "missing: The setup command could not start" in attempt.agent.launches()[0]["prompt"]
+
+
+def test_a_setup_that_succeeds_adds_nothing_to_the_prompt(attempt):
+    attempt.prepare(setup="pass")
+    attempt.start()
+    attempt.result()
+    ended = json.loads((attempt.folder / "setup.json").read_text())
+    assert ended == {"exit_code": 0, "error": None}
+    assert attempt.agent.launches()[0]["prompt"] == "The prompt. fake:edit"
+
+
+@pytest.mark.parametrize("moment", ["_run_program", "setup_failure"])
+def test_a_stop_just_as_setup_fails_starts_no_agent(attempt, moment):
+    """The stop arrives right as setup ends, or once its failure has been written down."""
+    attempt.prepare(setup="import sys; sys.exit(4)")
+    code = f"""
+import os, signal, sys
+from pathlib import Path
+from retep import attemptfiles, supervisor
+
+module = supervisor if {moment!r} == "_run_program" else attemptfiles
+original = getattr(module, {moment!r})
+
+def then_stop(*arguments):
+    value = original(*arguments)
+    os.kill(os.getpid(), signal.SIGTERM)
+    return value
+
+setattr(module, {moment!r}, then_stop)
+supervisor.run(Path(sys.argv[1]))
+"""
+    command = [sys.executable, "-c", code, str(attempt.folder)]
+    subprocess.run(command, timeout=SECONDS, check=True)
+    result = attempt.result()
+    assert (result["stage"], result["stopped"]) == ("setup", True)
+    assert attempt.agent.launches() == []
+
+
+def test_a_stop_during_setup_does_not_wait_for_its_log_to_be_read(attempt):
+    attempt.prepare(setup="import sys; print('a large log'); sys.exit(4)")
+    code = """
+import os, signal, sys
+from pathlib import Path
+from retep import attemptfiles, supervisor
+
+original = supervisor._run_program
+
+def then_stop(*arguments):
+    value = original(*arguments)
+    os.kill(os.getpid(), signal.SIGTERM)
+    return value
+
+def read(output):
+    (output.parent / "log-was-read").touch()
+
+supervisor._run_program = then_stop
+attemptfiles.cause = read
+supervisor.run(Path(sys.argv[1]))
+"""
+    subprocess.run([sys.executable, "-c", code, str(attempt.folder)], timeout=SECONDS, check=True)
+    result = attempt.result()
+    assert (result["stage"], result["stopped"]) == ("setup", True)
+    assert not (attempt.folder / "log-was-read").exists()
+
+
+def start_at(attempt, tmp_path):
+    """Let the attempt be one of a team, whose work removes README.md. Return its workspace and the commit."""
+    repo = make_repo(tmp_path / "app")
+    workspace = isolation.create(make_project(repo), "7f3a01", None)
+    commit = git(repo, "commit-tree", git(repo, "hash-object", "-w", "-t", "tree", "/dev/null"), "-p", "HEAD", "-m", "Team")
+    attempt.workspace = workspace.path
+    return workspace, commit
+
+
+def prepare_child(attempt, workspace, commit, **more):
+    attempt.prepare(**more)
+    file = attempt.folder / "launch.json"
+    launch = json.loads(file.read_text())
+    launch["start_at"] = {"workspace": isolation.as_text(workspace), "commit": commit}
+    file.write_text(json.dumps(launch))
+
+
+@pytest.mark.parametrize("trouble", ["another commit", "a changed file"])
+def test_setup_runs_only_where_it_is_allowed(attempt, tmp_path, trouble):
+    workspace, commit = start_at(attempt, tmp_path)
+    if trouble == "another commit":
+        isolation.bring_to(workspace, commit)
+    else:
+        (workspace.path / "README.md").write_text("changed\n")
+    prepare_child(attempt, workspace, commit, setup="open('made', 'w').close()")
+    attempt.start()
+    result = attempt.result()
+    assert (result["stage"], result["exit_code"], result["stopped"]) == ("setup", None, False)
+    assert result["error"].startswith("No agent was started: ")
+    assert str(workspace.path) in result["error"]
+    assert not (workspace.path / "made").exists()
+    assert not (attempt.folder / "setup.log").exists()
+    assert attempt.agent.launches() == []
+
+
+@pytest.mark.parametrize("setup", ["pass", None])
+def test_a_stop_before_the_teams_work_is_there_is_setups(attempt, tmp_path, setup):
+    """With or without a setup command, no agent has worked, and the copy stays where it was."""
+    workspace, commit = start_at(attempt, tmp_path)
+    prepare_child(attempt, workspace, commit, setup=setup)
+    supervisor = supervise_with(
+        attempt,
+        """
+bring = supervisor._bring
+def after_a_stop(*args):
+    os.kill(os.getpid(), 15)
+    return bring(*args)
+supervisor._bring = after_a_stop
+""",
+    )
+    assert supervisor.wait(SECONDS) == 0
+    result = attempt.result()
+    assert (result["stage"], result["stopped"], result["error"]) == ("setup", True, None)
+    assert isolation.tip(workspace) == workspace.base_commit
+    assert attempt.agent.launches() == []
+
+
+@pytest.mark.parametrize("setup", ["pass", None])
+def test_a_stop_once_the_teams_work_is_there_is_setups_too(attempt, tmp_path, setup):
+    workspace, commit = start_at(attempt, tmp_path)
+    prepare_child(attempt, workspace, commit, setup=setup)
+    supervisor = supervise_with(
+        attempt,
+        """
+bring = supervisor._bring
+def then_stop(*args):
+    value = bring(*args)
+    os.kill(os.getpid(), 15)
+    return value
+supervisor._bring = then_stop
+""",
+    )
+    assert supervisor.wait(SECONDS) == 0
+    result = attempt.result()
+    assert (result["stage"], result["stopped"]) == ("setup", True)
+    assert isolation.tip(workspace) == commit
     assert attempt.agent.launches() == []
 
 
@@ -575,8 +740,10 @@ def test_leftovers_are_found_by_their_marker_without_any_record(attempt):
 
 
 # Loops at the same time, each starting programs that become daemons and drop their environment.
+# Each says itself who it is, with its start time, which stays the same when it becomes sleep.
 MANY_DAEMONS = """
 import os, sys
+from retep.processes import identify
 loops, starts = int(sys.argv[1]), int(sys.argv[2])
 for loop in range(loops):
     if os.fork() != 0:
@@ -585,7 +752,8 @@ for loop in range(loops):
         if os.fork() == 0:
             os.setsid()
             if os.fork() == 0:
-                os.write(1, f"{os.getpid()}\\n".encode())
+                me = identify(os.getpid())
+                os.write(1, f"{me.pid} {me.started_at!r}\\n".encode())
                 os.execve("/bin/sleep", ["sleep", "60"], {})
             os._exit(0)
         os.wait()
@@ -606,18 +774,42 @@ def sandboxed(attempt, *command):
 
 
 def survivors(attempt):
-    """End the daemons that still run, and return how many there were and how many had begun."""
+    """End the daemons that still run, and return how many there were and how many had begun.
+
+    Only the very processes that wrote down who they are. Their numbers may belong to others now.
+    """
     left = 0
     lines = (attempt.folder / "output.jsonl").read_text().splitlines()
     for line in lines:
+        pid, started_at = line.split()
+        record = processes.ProcessRecord(int(pid), float(started_at))
         try:
-            process = psutil.Process(int(line))
-            if process.cmdline() == ["sleep", "60"]:
+            # Made before the question, so that kill refuses if the number changes hands after it.
+            process = psutil.Process(record.pid)
+            if is_alive(record):
                 left += 1
                 process.kill()
         except psutil.Error:
             pass
     return left, len(lines)
+
+
+def test_only_the_very_process_that_was_noted_is_ended(attempt):
+    """Two programs that look the same, both started later than the attempt's folder."""
+    command = ["/bin/sleep", "60"]
+    noted, bystander = subprocess.Popen(command), subprocess.Popen(command)
+    try:
+        own, other = processes.identify(noted.pid), processes.identify(bystander.pid)
+        # The second line is a daemon that is gone, and whose number the bystander was given.
+        lines = f"{own.pid} {own.started_at!r}\n{other.pid} {other.started_at - 0.01!r}\n"
+        (attempt.folder / "output.jsonl").write_text(lines)
+        assert survivors(attempt) == (1, 2)
+        assert noted.wait(10) == -signal.SIGKILL
+        assert bystander.poll() is None and processes.identify(bystander.pid) == other
+    finally:
+        for process in (noted, bystander):
+            process.kill()
+            process.wait()
 
 
 def test_sandboxed_daemons_without_an_environment_are_ended_under_load(attempt):
@@ -642,3 +834,73 @@ def test_sandboxed_daemon_is_a_leftover_without_any_record(attempt):
         survivors(attempt)
         bystander.kill()
         bystander.wait()
+
+
+# Adding to the prompt fails as on a full disk.
+FULL_PROMPT = """
+opened = Path.open
+def full(self, mode="r", *args, **kwargs):
+    if self.name == "prompt.txt" and mode == "a":
+        raise OSError(errno.ENOSPC, "No space left on device")
+    return opened(self, mode, *args, **kwargs)
+Path.open = full
+"""
+
+
+def test_an_agent_that_cannot_be_told_of_a_failed_setup_is_not_started(attempt):
+    attempt.prepare(setup="import sys; sys.exit(4)")
+    supervisor = supervise_with(attempt, FULL_PROMPT)
+    try:
+        result = attempt.result()
+        assert supervisor.wait(SECONDS) == 0
+    finally:
+        supervisor.kill()
+        supervisor.wait()
+    assert attempt.agent.launches() == []
+    state, error, _ = attemptfiles.outcome(attempt.folder, result, None)
+    assert state == "failed"
+    assert error.startswith("The setup command failed (exit code 4): ")
+    assert "No space left on device" in error
+
+
+@pytest.mark.parametrize(
+    "setup, code",
+    [
+        ("import os, signal; os.kill(os.getpid(), signal.SIGTERM)", -signal.SIGTERM),
+        ("import os, signal; os.kill(os.getpid(), signal.SIGHUP)", -signal.SIGHUP),
+        ("import os, signal; signal.signal(signal.SIGINT, signal.SIG_DFL); os.kill(os.getpid(), signal.SIGINT)", -signal.SIGINT),
+        # As a shell reports a program of its own that was ended so.
+        ("raise SystemExit(143)", 143),
+        ("raise SystemExit(130)", 130),
+        ("raise SystemExit(129)", 129),
+    ],
+)
+def test_a_setup_that_is_ended_from_outside_starts_no_agent(attempt, setup, code):
+    attempt.prepare(setup=setup)
+    attempt.start()
+    result = attempt.result()
+    assert (result["stage"], result["exit_code"], result["stopped"]) == ("setup", code, True)
+    assert attempt.agent.launches() == []
+    assert not (attempt.folder / "setup.json").exists()
+
+
+@pytest.mark.parametrize("setup", ["pass", "raise SystemExit(4)"])
+def test_a_stop_after_setup_and_before_the_agent_is_not_the_agents(attempt, setup):
+    """Recorded as the agent's, it would keep setup from ever running again."""
+    attempt.prepare(setup=setup)
+    patch = """
+set_up = supervisor._set_up
+def then_stop(*args):
+    value = set_up(*args)
+    os.kill(os.getpid(), 15)
+    return value
+supervisor._set_up = then_stop
+"""
+    supervisor = supervise_with(attempt, patch)
+    try:
+        result = attempt.result()
+    finally:
+        supervisor.wait(SECONDS)
+    assert (result["stage"], result["stopped"]) == ("setup", True)
+    assert attempt.process()["stage"] == "setup"
+    assert attempt.agent.launches() == []

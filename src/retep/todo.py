@@ -176,6 +176,14 @@ def is_blocked(sender: str, blocked: list[str]) -> bool:
     return False
 
 
+def was_undated(item: dict) -> bool:
+    """Say whether Retep took Canvas work off the list only because it has no due date.
+
+    Nobody handed it in or ticked it off, so it does not count as done.
+    """
+    return item["state"] == "done" and item["moved_by"] == "canvas" and item["due"] is None
+
+
 def end_of(day: date) -> float:
     """Return the last minute of a day on the person's clock."""
     return datetime(day.year, day.month, day.day, 23, 59).timestamp()

@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 from conftest import git, make_job, make_repo
 
-from retep import commands, paths, waiting, yesterday
+from retep import client, commands, paths, waiting, yesterday
 from retep.collectors.base import Context
 from retep.collectors.docs import DocsCollector
 from retep.collectors.git import GitCollector
@@ -189,6 +189,33 @@ def test_a_name_nobody_knows_is_one_line_with_a_guess(desk, capsys):
     assert commands.dispatch("projects", ["--bogus"]) == 2
 
 
+def test_a_new_project_is_looked_for_before_it_is_refused(desk, monkeypatch, capsys):
+    folder = desk.folder / "fresh"
+    folder.mkdir()
+
+    class Daemon:
+        def get(self, path):
+            assert path == "/projects/setup?name=fresh"
+            found = [FoundProject(str(folder), "folder", folder, None, [Checkout(folder, True, desk.now)])]
+            desk.store.sync_projects(found)
+            return {}
+
+    monkeypatch.setattr(client, "Client", Daemon)
+    assert "fresh" in page(capsys, "fresh")
+
+
+def test_while_retep_still_looks_the_page_says_so(desk, monkeypatch, capsys):
+    said = "Retep is still looking for your projects, and knows none named engin yet."
+
+    class Daemon:
+        def get(self, path):
+            raise client.RequestFailed(said)
+
+    monkeypatch.setattr(client, "Client", Daemon)
+    assert commands.dispatch("projects", ["engin"]) == 1
+    assert capsys.readouterr().err == said + "\n"
+
+
 def test_a_project_that_is_gone_says_how_to_reconnect_it(desk, capsys):
     os.rename(desk.other, desk.folder / "moved")
     desk.store.sync_projects([])
@@ -233,11 +260,15 @@ def test_what_happened_since_yesterday_by_project(desk, capsys):
         desk.todos.move(item["id"], "done", at)
     deleted = desk.todos.add("Dropped", "Projects", start, project="engine")
     desk.todos.move(deleted["id"], "deleted", start + 5)
+    for title, due in (("Handed in", start), ("Undated practice", None)):
+        item = desk.todos.add(title, "School", start - 99, due, "canvas", f"https://c.example/{title}")
+        desk.todos.move(item["id"], "done", start + 5, "canvas")
     assert commands.dispatch("status", ["yesterday"]) == 0
     said = capsys.readouterr().out
+    assert "no longer open on Canvas: Handed in" in said
     for there in ("engine", "5 commits", "#14 Faster parser", "job done: Speed it up (aaaa01)", "retep jobs <id>", "Sent on and 1 more", "Email Sam", "Buy milk"):
         assert there in said, there
-    for hidden in ("Long ago", "other", "Old", "Still going", "Too old", "Dropped", "Of a job", "Before midnight", "retep/", "#15"):
+    for hidden in ("Long ago", "other", "Old", "Still going", "Too old", "Dropped", "Of a job", "Before midnight", "retep/", "#15", "Undated practice"):
         assert hidden not in said, hidden
     assert commands.dispatch("status", ["yesterday", "--json"]) == 0
     answer = json.loads(capsys.readouterr().out)

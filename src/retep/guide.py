@@ -25,7 +25,7 @@ TOPICS: dict[str, Topic] = {
         "START HERE",
         "Your day on one screen, and answers about your own work.",
         [
-            ("/today", "Calendar, what is due, important mail, pull requests, issues, and what to do first. Uses no AI."),
+            ("/today", "Calendar, what is due, goals that need you, mail, pull requests, issues, and what to do first. Uses no AI."),
             ("/week", "The next seven days: events, what is due, and the free time between events. Uses no AI."),
             ("/ask What did I leave unfinished last week?", "Codex answers from facts about your projects and jobs, and says which."),
             (
@@ -45,6 +45,11 @@ TOPICS: dict[str, Topic] = {
             ("/work email Sam the plots by Friday, finish hw5, fix the login page", "Codex splits, sorts and dates it."),
             ("/todo", "What is due this week, and what is new."),
             ("/todo all", "Everything, by category."),
+            (
+                "/triage",
+                "Tidy up: late, new and forgotten items, and Canvas work without a date, one by one. Answer d for done,"
+                " x to drop it, k to keep it, or a day such as friday. Uses no AI.",
+            ),
             ("/todo 4", "One item: where it came from, its day and its project."),
             ("/todo complete hw5", "Done. A part of the name will do, or numbers: /todo complete 3 5."),
             ("/todo assign date login page Jan 3", "Also: today, friday, in 2 weeks, 2027-01-03, or none."),
@@ -59,8 +64,33 @@ TOPICS: dict[str, Topic] = {
             ("/todo auto jobs on", "Let read-only jobs start by themselves for items you typed. At most 3 a day."),
         ],
         [
+            "Canvas work without a due date is not added by itself. /triage asks about it.",
             "With auto mail on, the text of Primary mail goes to Codex (OpenAI). Newsletters and sign-in codes do not.",
             "What came from a mail or note never starts an agent by itself, because somebody else wrote it.",
+        ],
+    ),
+    "goals": Topic(
+        "HABITS, GOALS AND RESOLUTIONS",
+        "Say a goal in your own words, log what you did, and see what is on pace. No AI reads them.",
+        [
+            ("/goals add Swim 3x a week", "A habit. Shows how it was understood, and Enter saves it."),
+            ("/goals add Read 20 books by end of year", "A number to add up to, against an even pace."),
+            ("/goals add Get to 70 kg by March 1", "A value to reach. It starts at the first one you log."),
+            ("/goals add Learn piano (scales, one sonata)", "A resolution with steps. Without them, it is open or done."),
+            ("/goals add", "Asks for them, one per line. A whole list can be pasted, here or after /goals add."),
+            ("/goals", "How all of them stand this week, with their numbers."),
+            ("/goals done swim", "Done today. Also: /goals done swim yesterday, monday, 4th, 4 Jan, 1/4 (month first) or 2 days ago."),
+            ("/goals log books 1", "One more. With -1, one less. For a value, the new one: /goals log 4 74 kg."),
+            ("/goals done piano scales", "Finish a step. Add one: /goals step piano a duet"),
+            ("/goals swim", "One goal and its history. A number from the list will do too."),
+            ("/goals edit books Read 30 books by June", "Say it anew. What you logged stays."),
+            ("/goals drop 3", "Off the list. Its history stays in /goals all."),
+            ("/goals open 3", "Take a dropped or finished one up again."),
+            ("/goals undo", "Take back what you logged, finished, dropped or opened last. A new or edited goal it leaves, and says what to do."),
+        ],
+        [
+            "An entry can be for today or the last 31 days.",
+            "To finish a goal for good and take it off the list: /goals done 3 all",
         ],
     ),
     "status": Topic(
@@ -102,12 +132,13 @@ TOPICS: dict[str, Topic] = {
     ),
     "jobs": Topic(
         "GIVE AN AGENT A JOB",
-        "A job runs in the background, also after you close the terminal.",
+        "A team of agents plans, does, tests and reviews it in the background, also after you close the terminal.",
         [
             ("/projects allow PuzzleEngine", "Let agents work in a project. Once per project."),
+            ("/projects check PuzzleEngine", "Try its setup command alone, in a fresh copy. No agent, no tokens."),
             (
                 "/run PuzzleEngine What should I work on next? --profile read",
-                "Look, but do not edit.",
+                "Look, but do not edit. One agent does this.",
             ),
             (
                 "/run PuzzleEngine Add a test for the grading endpoint",
@@ -115,12 +146,18 @@ TOPICS: dict[str, Topic] = {
             ),
             (
                 "/run PuzzleEngine Fix the slow page --agent claude",
-                "Use Claude Code. Without this, jobs use Codex.",
+                "Use only Claude Code. Without this, Codex works and tests, and Claude plans and reviews.",
             ),
+            ("/run PuzzleEngine Fix the typo in the title --solo", "One agent instead of a team. Faster, but nobody else tests or reviews it."),
+            ("/run PuzzleEngine Rewrite the import --limit 300k", "Stop at 300,000 new tokens. Without this, at 1,000,000."),
             ("/run PuzzleEngine Rename the helpers --agent claude --model haiku", "Choose the model too, by the name its agent uses."),
             (
                 "/run PuzzleEngine Write tests for the parser --async",
                 "You are leaving: the agent decides small things itself and lists them. Keep the lid open.",
+            ),
+            (
+                "/run PuzzleEngine Fix the failing check --from origin/parser",
+                "Start from another branch. If it is not yours, Retep asks before setup runs its code.",
             ),
             ("/remember PuzzleEngine We chose SQLite, so add no other database", "Tell every agent from now on."),
             ("/remember --everywhere Use explicit loops", "The same for all projects."),
@@ -129,20 +166,32 @@ TOPICS: dict[str, Topic] = {
             ("/context PuzzleEngine", "What such a session gets: notes, recent jobs and to-dos you typed."),
             ("/forget 3", "Remove a note."),
         ],
-        ["Notes from /remember go to every new job, whichever agent does it.", "A task needs no quotation marks. Options go before or after it."],
+        [
+            "Where a project is not allowed yet, /run asks and then goes on with your task.",
+            "In a folder without a repository, /run lists the repositories inside, or only reads it.",
+            "Notes from /remember go to every new job, whichever agent does it.",
+            "A task needs no quotation marks. Options go before or after it.",
+        ],
     ),
     "track": Topic(
         "FOLLOW YOUR JOBS",
         "Every job has a short ID, such as e8a40d. Tab completes it.",
         [
+            (
+                "/watch",
+                "The newest job, live: how it stands, who works on it, and the tokens used. Arrow keys choose"
+                " an agent, Enter shows its details, q leaves. The job goes on.",
+            ),
+            ("/watch e8a40d", "One job. Once it has ended, this is its recap, with the next command."),
             ("/jobs", "All jobs, newest first."),
             ("/jobs PuzzleEngine", "Only those of one project."),
-            ("/jobs copies", "What finished jobs left on your disk, with sizes. Clears what is merged, and asks first."),
+            ("/jobs copies", "What finished jobs left on your disk, with sizes. Sets aside what is not needed, and asks first. It deletes nothing."),
             ("/jobs e8a40d", "One job's report, branch and next step."),
             ("/review e8a40d", "See what changed, run the tests, then open a pull request, ask for a fix or drop it."),
+            ("/eli5 off", "Results start with the technical version. /eli5 on puts simple words first, as at the start."),
             ("/notify on", "A notification when a job ends or an agent needs you. Off until you turn it on."),
-            ("/notify evening 21", "Then also hear, from 21:00, what is due by tomorrow night. Usually from 19:00."),
-            ("/logs e8a40d --follow", "Watch it live. Ctrl-C ends only the watching."),
+            ("/notify evening 21", "Then also hear, from 21:00, what is due by tomorrow and habits still open. Usually from 19:00."),
+            ("/logs e8a40d --follow", "Every step as it happens. Ctrl-C ends only the watching."),
             ("/resume e8a40d Show me the smallest fix", "Ask a follow-up, or continue a stopped job."),
             ("/resume e8a40d --agent claude", "Hand it over to Claude."),
             (
@@ -236,6 +285,7 @@ START = "today"  # the topic to begin with
 # The others, as /guide lists them.
 MORE = {
     "todo": "Keep a to-do list that sorts itself",
+    "goals": "Follow habits, yearly goals and resolutions",
     "status": "See your projects, pull requests, agents and plans",
     "jobs": "Give an agent a job, and leave notes for agents",
     "track": "Follow jobs, review what they did, answer them",
@@ -247,13 +297,13 @@ MORE = {
 
 # Every command, by what it is for, as /help lists them.
 GROUPS: dict[str, list[str]] = {
-    "YOUR DAY": ["today", "week", "do", "ask", "work", "todo", "harvest", "calendar", "mail", "assignments", "school", "notes"],
+    "YOUR DAY": ["today", "week", "do", "ask", "work", "todo", "triage", "goals", "harvest", "calendar", "mail", "assignments", "school", "notes"],
     "YOUR PROJECTS": ["status", "projects", "github", "folders"],
     "AGENTS AND JOBS": [
-        "run", "jobs", "review", "logs", "resume", "approve", "stop", "remember", "forget", "context",
-        "agents", "sessions", "handoff", "usage", "skydive",
+        "run", "jobs", "watch", "review", "logs", "resume", "approve", "stop", "remember", "forget",
+        "context", "agents", "sessions", "handoff", "usage", "skydive",
     ],
-    "SETTINGS": ["init", "connect", "notify", "inbox", "awake", "banner", "doctor", "daemon"],
+    "SETTINGS": ["init", "connect", "eli5", "notify", "inbox", "awake", "banner", "doctor", "daemon"],
     "GETTING AROUND": ["guide", "help"],
 }  # fmt: skip
 

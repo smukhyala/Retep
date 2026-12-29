@@ -9,7 +9,7 @@ from concurrent.futures import ThreadPoolExecutor
 from rich.console import Console, Group
 from rich.text import Text
 
-from retep import canvascommands, client, commands, docommand, github, googlecommands, todocommands
+from retep import canvascommands, client, commands, docommand, github, goalcommands, googlecommands, todocommands
 from retep.collectors.google import confirmation
 from retep.render import (
     DAY, add_due, add_ended_jobs, add_section, add_waiting_jobs, ago, clean, due_items, due_words, event_rows, first_line, grid,
@@ -28,7 +28,7 @@ MAX_FIRST = 3
 def read(only: tuple[str, ...] | None = None) -> tuple[dict, dict]:
     """Return the answer of each source by name, and what went wrong by name.
 
-    With only, no other source is asked. Jobs and to-dos always are.
+    With only, no other source is asked, and no goals. Jobs and to-dos always are.
     """
     daemon = client.Client()
     # This one also starts nothing else when the daemon is away: its error is the answer.
@@ -61,6 +61,11 @@ def read(only: tuple[str, ...] | None = None) -> tuple[dict, dict]:
         found["off_list"] = todos.get("off_list", [])
     except (client.DaemonUnavailable, client.RequestFailed) as error:
         problems["todos"] = str(error)
+    if only is None:
+        try:
+            found["goals"] = daemon.get("/goals")["goals"]
+        except (client.DaemonUnavailable, client.RequestFailed):
+            found["goals_unread"] = True  # `goals` says what is wrong.
     if found.get("canvas", {}).get("error"):
         problems["canvas"] = found["canvas"]["error"]
     for account in found.get("google", {}).get("accounts", []):
@@ -110,6 +115,8 @@ def pick(found: dict, now: float) -> dict:
         "todos": pressing(todos, now),
         "due": due,
         "due_this_week": due_items(todos, assignments, now),
+        "goals": goalcommands.pressing(found.get("goals", []), now),
+        "goals_unread": found.get("goals_unread", False),
         "mail": mail,
         "jobs": jobs,
         "ended": found.get("projects", {}).get("ended", []),
@@ -215,8 +222,8 @@ def first_things(chosen: dict, now: float) -> list[str]:
     return texts
 
 
-def render_today(chosen: dict, problems: dict, now: float) -> Group:
-    """Lay out the day."""
+def render_today(chosen: dict, problems: dict, now: float, width: int | None = None) -> Group:
+    """Lay out the day for a window of so many columns, or for this one."""
     day = time.localtime(now)
     parts = [Text(f"\n{time.strftime('%A', day)}, {day.tm_mday} {time.strftime('%B', day)}", style="bold")]
     things = first_things(chosen, now)
@@ -226,7 +233,8 @@ def render_today(chosen: dict, problems: dict, now: float) -> Group:
             rows.append((f"{number}.", thing))
         add_section(parts, "DO FIRST", grid(rows))
         parts.append(Text("  Act on one: retep do 1", style="dim"))
-    else:
+    elif not chosen["goals"]:
+        # Below, GOALS says what is needed.
         parts.append(Text("\nNothing presses, as far as Retep can see."))
     pulls = []
     for pull in chosen["pulls"]:
@@ -245,6 +253,11 @@ def render_today(chosen: dict, problems: dict, now: float) -> Group:
     )
     _add_sections(parts, before)
     add_due(parts, chosen["due_this_week"])
+    if chosen["goals"]:
+        heading, lines = goalcommands.today_lines(chosen["goals"], now, width or Console().width)
+        add_section(parts, "GOALS" + heading, Group(*lines))
+    if chosen["goals_unread"]:
+        parts.append(Text("\nYour goals could not be read. What is wrong: goals", style="dim"))
     add_waiting_jobs(parts, chosen["jobs"], {}, now)
     add_ended_jobs(parts, chosen["ended"], {}, now)
     _add_sections(parts, after)

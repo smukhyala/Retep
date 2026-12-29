@@ -11,12 +11,13 @@ import psutil
 import pytest
 from conftest import git
 from fake_agent import FakeAgent
-from job_world import World, kill_supervisor, wait_for_file
+from job_world import World, kill_supervisor, wait_for_file, without_engine
 
 from retep import attemptfiles, isolation, jobinput, paths, processes, runner
 from retep.agents import base as agents_base
 from retep.models import JobRequest
 from retep.runner import JobError
+from retep.tokens import Tokens
 
 @pytest.fixture
 def world(tmp_path, store, jobs, fake_agent):
@@ -149,6 +150,23 @@ def test_third_job_waits_for_a_slot(running):
     for job in (first, second, third):
         assert running.wait(job.id).state == "succeeded"
     assert len(running.agent.launches()) == 3
+
+
+def test_an_agent_of_a_team_takes_a_slot(world, monkeypatch):
+    without_engine(monkeypatch)
+    world.config.max_jobs = 1
+    project = world.store.projects()[0]
+    parent, _ = world.jobs.submit(JobRequest("app", "Fix it", team=True), project, "fake", 1.0)
+    parent = world.jobs.update_job(parent.id, base_commit=git(world.repo, "rev-parse", "HEAD"))
+    child, _ = world.jobs.add_child(parent, "worker", 1, "fake", "edit", "fake:wait", 2.0)
+    waiting = world.submit("fake:edit")
+    world.runner.start()
+    world.agent.wait_for_launches(1)
+    time.sleep(0.5)
+    assert world.jobs.job(child.id).state == "running" and world.jobs.job(waiting.id).state == "queued"
+    world.agent.release()
+    for job in (child, waiting):
+        assert world.wait(job.id).state == "succeeded"
 
 
 def test_each_outcome_maps_to_its_state(running):
@@ -299,7 +317,9 @@ def test_attempt_ended_from_outside_is_interrupted(running):
     job = running.submit("fake:hang")
     running.agent.wait_for_launches(1)
     state = json.loads((running.folder(job.id) / "process.json").read_text())
-    psutil.Process(state["supervisor"]["pid"]).terminate()
+    supervisor = psutil.Process(state["supervisor"]["pid"])
+    assert processes.identify(supervisor.pid) == processes.ProcessRecord(**state["supervisor"])
+    supervisor.terminate()
     assert running.wait(job.id).state == "interrupted"
 
 
@@ -394,10 +414,20 @@ def test_refusing_ends_the_job_with_its_work_kept(running):
     running.wait(job.id)
     refused = running.runner.refuse(job.id)
     assert refused.state == "failed"
-    assert refused.note == "approval refused"
+    assert refused.note == "Approval refused."
     assert refused.worktree.is_dir()
     with pytest.raises(JobError):
         running.runner.refuse(job.id)
+
+
+def test_refusing_keeps_what_the_note_says_of_setup(running):
+    running.jobs.allow(running.ids["app"], "echo broken; exit 7")
+    job = running.submit("fake:network")
+    before = running.wait(job.id).note
+    assert before.startswith("Setup failed: broken.")
+    # The way to try a repaired setup is in it.
+    assert before.endswith("Once setup is repaired, a new job runs it again. (To try it: retep projects check app)")
+    assert running.runner.refuse(job.id).note == f"{before} Approval refused."
 
 
 def test_resume_uses_session_or_says_it_started_fresh(running, tmp_path):
@@ -452,14 +482,16 @@ def test_setup_runs_once(running):
     assert running.kinds(job.id).count("setup") == 1
 
 
-def test_failed_setup_fails_the_job_before_the_agent(running):
+def test_a_failed_setup_does_not_keep_the_agent_from_the_job(running):
     running.jobs.allow(running.ids["app"], "echo no such package; exit 7")
     job = running.submit("fake:edit")
-    failed = running.wait(job.id)
-    assert failed.state == "failed"
-    assert failed.error == "The setup command failed (exit code 7): no such package"
-    assert running.kinds(job.id) == ["started", "setup_started", "setup", "finished"]
-    assert running.agent.launches() == []
+    done = running.wait(job.id)
+    assert (done.state, done.error) == ("succeeded", None)
+    assert done.changed_files == ["fake.txt"]
+    kinds = running.kinds(job.id)
+    assert kinds[:3] == ["started", "setup_started", "setup"]
+    assert kinds[-1] == "finished"
+    assert len(running.agent.launches()) == 1
 
 
 def test_folder_project_denies_secret_files(running, monkeypatch):
@@ -494,6 +526,32 @@ def test_folder_project_denies_secret_files(running, monkeypatch):
     with pytest.raises(JobError, match="too many files"):
         running.submit("x", project="notes", profile="read")
     assert len(running.jobs.jobs()) == 1
+
+
+def test_an_agent_that_needs_a_repository_takes_no_job_in_a_folder(running):
+    class Leaving(FakeAgent):
+        name = "leaving"
+        needs_repository = True
+
+    agents_base.register(Leaving(running.agent.control))
+    refusal = "leaving takes no jobs in notes, which has no repository. Use another agent: --agent codex"
+    with pytest.raises(JobError) as refused:
+        running.submit("x", project="notes", profile="read", agent="leaving")
+    assert str(refused.value) == refusal
+    assert running.jobs.jobs() == []
+    projects = {}
+    for project in running.store.projects():
+        projects[project.name] = project
+    assert running.runner.agent_problem(projects["notes"], "leaving") == refusal
+    assert running.runner.agent_problem(projects["notes"], None) is None
+    assert running.runner.agent_problem(projects["app"], "leaving") is None
+    assert running.runner.agent_problem(projects["app"], "nobody") == "There is no agent named nobody."
+
+    job = running.submit("fake:nothing", project="notes", profile="read")
+    running.wait(job.id)
+    with pytest.raises(JobError, match="leaving takes no jobs in notes"):
+        running.runner.resume(job.id, "go on", agent="leaving")
+    assert running.jobs.job(job.id).state == "succeeded"
 
 
 def test_one_broken_job_does_not_stop_the_others(running, monkeypatch):
@@ -560,13 +618,14 @@ def test_work_of_a_job_that_is_given_up_is_kept(running, monkeypatch):
 
 
 def test_work_that_cannot_be_committed_is_said(running, monkeypatch):
-    def broken_commit(workspace, message):
+    def broken_commit(workspace, message, made):
         raise isolation.IsolationError("The branch is locked.")
 
     monkeypatch.setattr(isolation, "commit", broken_commit)
+    monkeypatch.setattr("retep.runner.SAVE_SECONDS", 0.01)
     job = running.submit("fake:edit")
     done = running.wait(job.id)
-    assert done.state == "succeeded"
+    assert done.state == "failed"
     assert "The branch is locked." in done.note
 
 
@@ -665,3 +724,264 @@ def test_what_cannot_be_a_model_is_refused_before_there_is_a_job(running, model)
     with pytest.raises(ValueError, match="not the name of a model"):
         running.submit("fake:edit", model=model)
     assert running.jobs.jobs() == []
+
+
+def wait_for_tokens(world, job_id: str, new: int, number: int = 1):
+    """Wait until an attempt has this count of new tokens, and return the attempt."""
+    end = time.monotonic() + 10
+    while time.monotonic() < end:
+        attempts = world.jobs.attempts(job_id)
+        if len(attempts) >= number and attempts[number - 1].new_tokens == new:
+            return attempts[number - 1]
+        time.sleep(0.02)
+    raise AssertionError(f"the attempts are {attempts}")
+
+
+class Vendor:
+    """Stands in for what a vendor says of an agent's tokens. A test sets the answers."""
+
+    def __init__(self, agent, monkeypatch, whole_session=False):
+        self.now = None  # while the agent runs, an exception to raise it
+        self.final = None
+        self.asked = []
+        monkeypatch.setattr(agent, "tokens", self.tokens)
+        monkeypatch.setattr(agent, "counts_whole_session", whole_session)
+
+    def tokens(self, output, session_id, ended):
+        self.asked.append((output, session_id, ended))
+        answer = self.final if ended else self.now
+        if type(answer) is RuntimeError:
+            raise answer
+        return answer
+
+
+@pytest.fixture
+def often(monkeypatch):
+    monkeypatch.setattr(runner, "TOKEN_SECONDS", 0.0)
+
+
+def test_the_runner_stores_tokens_while_a_job_runs(running):
+    job = running.submit("fake:wait")
+    attempt = wait_for_tokens(running, job.id, 15)
+    assert attempt.cached_tokens == 0
+    assert running.jobs.job(job.id).state == "running"
+    running.agent.release()
+    running.wait(job.id)
+    assert running.jobs.attempts(job.id)[0].new_tokens == 15
+
+
+def test_a_reader_that_fails_does_not_hurt_the_job(running, monkeypatch, often, caplog):
+    vendor = Vendor(running.agent, monkeypatch)
+    vendor.now = vendor.final = RuntimeError("odd")
+    job = running.submit("fake:wait")
+    end = time.monotonic() + 10
+    while len(vendor.asked) < 3 and time.monotonic() < end:
+        time.sleep(0.02)
+    running.agent.release()
+    assert running.wait(job.id).state == "succeeded"
+    attempt = running.jobs.attempts(job.id)[0]
+    assert (attempt.new_tokens, attempt.cached_tokens) == (None, None)
+    assert len(vendor.asked) >= 4
+    said = [record for record in caplog.records if "tokens of job" in record.getMessage()]
+    assert len(said) == 1
+
+
+def test_an_attempt_that_nobody_counted_has_none_and_says_so_once(running, monkeypatch, caplog):
+    Vendor(running.agent, monkeypatch)
+    job = running.submit("fake:edit")
+    assert running.wait(job.id).state == "succeeded"
+    assert running.jobs.attempts(job.id)[0].new_tokens is None
+    said = [record for record in caplog.records if "tokens of job" in record.getMessage()]
+    assert len(said) == 1
+
+
+def test_the_vendor_is_asked_only_now_and_then(running, monkeypatch):
+    monkeypatch.setattr(runner, "TOKEN_SECONDS", 100_000.0)
+    vendor = Vendor(running.agent, monkeypatch)
+    vendor.now = Tokens(5, 1)
+    job = running.submit("fake:wait")
+    wait_for_tokens(running, job.id, 5)
+    asked = len(vendor.asked)
+    looked = threading.Event()
+    looks = []
+
+    def count(*args):
+        counted(*args)
+        looks.append(args)
+        if len(looks) == 3:
+            looked.set()
+
+    counted = running.runner._count_tokens
+    monkeypatch.setattr(running.runner, "_count_tokens", count)
+    assert looked.wait(30)
+    assert len(vendor.asked) == asked == 1
+    running.agent.release()
+    running.wait(job.id)
+    assert [ended for _, _, ended in vendor.asked] == [False, True]
+
+
+def test_a_count_goes_down_only_for_the_final_number(running, monkeypatch, often):
+    vendor = Vendor(running.agent, monkeypatch)
+    vendor.now = Tokens(50, 10)
+    job = running.submit("fake:wait")
+    wait_for_tokens(running, job.id, 50)
+    vendor.now = Tokens(40, 90)
+    end = time.monotonic() + 10
+    while running.jobs.attempts(job.id)[0].cached_tokens != 90 and time.monotonic() < end:
+        time.sleep(0.02)
+    attempt = running.jobs.attempts(job.id)[0]
+    assert (attempt.new_tokens, attempt.cached_tokens) == (50, 90)
+    vendor.final = Tokens(45, 80)
+    running.agent.release()
+    running.wait(job.id)
+    attempt = running.jobs.attempts(job.id)[0]
+    assert (attempt.new_tokens, attempt.cached_tokens) == (45, 80)
+
+
+def test_codex_counts_a_resumed_session_once(running, monkeypatch, often):
+    """With the totals of a real session of two attempts."""
+    vendor = Vendor(running.agent, monkeypatch, whole_session=True)
+    first_total = Tokens(99070 - 75877 + 627, 75877)
+    vendor.now = vendor.final = first_total
+    job = running.submit("fake:edit")
+    running.wait(job.id)
+    first = running.jobs.attempts(job.id)[0]
+    assert (first.new_tokens, first.cached_tokens) == (23820, 75877)
+    running.runner.resume(job.id, "fake:wait")
+    running.agent.wait_for_launches(2)
+    asked = len(vendor.asked)
+    end = time.monotonic() + 10
+    while len(vendor.asked) < asked + 3 and time.monotonic() < end:
+        time.sleep(0.02)
+    # The vendor still gives the first attempt's total, so nothing is known of this one.
+    assert running.jobs.attempts(job.id)[1].new_tokens is None
+    vendor.now = Tokens(123137 - 99055 + 742, 99055)
+    second = wait_for_tokens(running, job.id, 1004, number=2)
+    assert second.cached_tokens == 23178
+    running.restart()
+    vendor.now = vendor.final = Tokens(199438 - 173734 + 1398, 173734)
+    second = wait_for_tokens(running, job.id, 3282, number=2)
+    assert second.cached_tokens == 97857
+    running.agent.release()
+    running.wait(job.id)
+    second = running.jobs.attempts(job.id)[1]
+    assert (second.new_tokens, second.cached_tokens) == (3282, 97857)
+    assert running.jobs.attempts(job.id)[0] == first
+
+
+def test_an_attempt_after_one_that_was_not_counted(running, monkeypatch):
+    """Such as one from before Retep counted: then the total at the start is taken off."""
+    vendor = Vendor(running.agent, monkeypatch, whole_session=True)
+    job = running.submit("fake:edit")
+    running.wait(job.id)
+    assert running.jobs.attempts(job.id)[0].new_tokens is None
+    vendor.now, vendor.final = Tokens(100, 1000), Tokens(130, 1500)
+    running.runner.resume(job.id, "fake:edit")
+    running.wait(job.id)
+    second = running.jobs.attempts(job.id)[1]
+    assert (second.new_tokens, second.cached_tokens) == (30, 500)
+
+
+def test_what_the_person_did_in_the_session_between_two_attempts_is_not_counted(running, monkeypatch):
+    vendor = Vendor(running.agent, monkeypatch, whole_session=True)
+    vendor.now = vendor.final = Tokens(100, 1000)
+    job = running.submit("fake:edit")
+    running.wait(job.id)
+    assert running.jobs.attempts(job.id)[0].new_tokens == 100
+    # They went on in the session by hand.
+    vendor.now, vendor.final = Tokens(500, 5000), Tokens(530, 5600)
+    running.runner.resume(job.id, "fake:edit")
+    running.wait(job.id)
+    second = running.jobs.attempts(job.id)[1]
+    assert (second.new_tokens, second.cached_tokens) == (30, 600)
+
+
+def test_without_the_total_at_the_start_the_stored_counts_are_taken_off(running, monkeypatch):
+    vendor = Vendor(running.agent, monkeypatch, whole_session=True)
+    vendor.final = Tokens(100, 1000)
+    job = running.submit("fake:edit")
+    running.wait(job.id)
+    vendor.final = Tokens(130, 1500)
+    running.runner.resume(job.id, "fake:edit")
+    running.wait(job.id)
+    second = running.jobs.attempts(job.id)[1]
+    assert (second.new_tokens, second.cached_tokens) == (30, 500)
+
+
+def test_without_a_sure_total_at_the_start_there_is_no_count(running, monkeypatch):
+    vendor = Vendor(running.agent, monkeypatch, whole_session=True)
+    job = running.submit("fake:edit")
+    running.wait(job.id)
+    vendor.final = Tokens(130, 1500)
+    running.runner.resume(job.id, "fake:edit")
+    assert running.wait(job.id).state == "succeeded"
+    assert running.jobs.attempts(job.id)[1].new_tokens is None
+
+
+def test_a_total_that_cannot_be_read_at_the_start_does_not_stop_the_launch(running, monkeypatch):
+    vendor = Vendor(running.agent, monkeypatch, whole_session=True)
+    job = running.submit("fake:edit")
+    running.wait(job.id)
+    vendor.now = RuntimeError("odd")
+    running.runner.resume(job.id, "fake:edit")
+    assert running.wait(job.id).state == "succeeded"
+    assert running.jobs.attempts(job.id)[1].new_tokens is None
+
+
+def tokens_said(caplog) -> int:
+    count = 0
+    for record in caplog.records:
+        if "tokens of job" in record.getMessage():
+            count += 1
+    return count
+
+
+def test_a_number_that_the_database_cannot_hold_costs_no_result(running, monkeypatch, often, caplog):
+    monkeypatch.setattr(runner, "MAX_FAILURES", 3)
+    vendor = Vendor(running.agent, monkeypatch)
+    vendor.now = vendor.final = Tokens(10**30, 0)
+    job = running.submit("fake:edit")
+    done = running.wait(job.id)
+    assert (done.state, done.error, done.report.summary) == ("succeeded", None, "Edited fake.txt.")
+    assert running.jobs.attempts(job.id)[0].new_tokens is None
+    assert tokens_said(caplog) == 1
+
+
+def test_a_count_that_cannot_be_stored_costs_no_result(running, monkeypatch, often, caplog):
+    monkeypatch.setattr(runner, "MAX_FAILURES", 3)
+    update = running.jobs.update_attempt
+
+    def refuse(job_id, number, **changes):
+        if "new_tokens" in changes:
+            raise RuntimeError("no")
+        return update(job_id, number, **changes)
+
+    monkeypatch.setattr(running.jobs, "update_attempt", refuse)
+    job = running.submit("fake:edit")
+    done = running.wait(job.id)
+    assert (done.state, done.report.summary) == ("succeeded", "Edited fake.txt.")
+    assert tokens_said(caplog) == 1
+
+
+@pytest.mark.parametrize("how", ["ended", "not launched", "given up"])
+def test_the_agent_forgets_an_attempt_that_is_over(running, monkeypatch, how):
+    forgotten = []
+    monkeypatch.setattr(running.agent, "forget", forgotten.append)
+    monkeypatch.setattr(runner, "MAX_FAILURES", 2)
+    if how == "not launched":
+
+        def fail(folder):
+            raise RuntimeError("no")
+
+        monkeypatch.setattr(processes, "start_supervisor", fail)
+    if how == "given up":
+
+        def fail_to_end(*args):
+            raise RuntimeError("no")
+
+        monkeypatch.setattr(running.runner, "_finish", fail_to_end)
+    job = running.submit("fake:edit")
+    state = "succeeded" if how == "ended" else "failed"
+    assert running.wait(job.id).state == state
+    running.runner.close()
+    assert forgotten == [running.folder(job.id) / "output.jsonl"]

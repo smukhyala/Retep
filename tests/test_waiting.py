@@ -81,7 +81,7 @@ def shown(renderable):
 
 
 def as_sent(world, job_id):
-    return jobroutes._job(world.jobs.job(job_id))
+    return jobroutes._job(world.jobs, world.jobs.job(job_id), Config(roots=[], exclude=[]))
 
 
 def test_a_used_up_plan_is_said_and_nothing_goes_on_by_itself(world, stopped):
@@ -248,7 +248,7 @@ def test_a_damaged_file_does_not_stop_the_other_jobs(world, stopped):
 
 def test_the_route_and_the_notification(world, stopped, store, jobs):
     app = FastAPI()
-    jobroutes.add_routes(app, world.runner, jobs, store)
+    jobroutes.add_routes(app, world.runner, jobs, store, Config(roots=[], exclude=[]))
     answer = TestClient(app).post(f"/jobs/{stopped.id}/resume", json={"after_reset": True})
     assert answer.json()["job"]["waits_until"] > time.time()
 
@@ -329,3 +329,22 @@ def test_claude_says_when_its_plan_resets(tmp_path):
 )
 def test_other_trouble_is_no_used_up_plan(tmp_path, words):
     assert ClaudeAgent().used_up(claude_output(tmp_path, words)) is None
+
+
+def test_a_waiting_job_never_starts_without_what_was_said_last(world, monkeypatch):
+    """Retep ends before the message is stored, and the job still waits."""
+    job = world.wait(world.submit("fix it", agent="limited").id)
+    world.runner.resume(job.id, None, None, after_reset=True)
+    until = waiting.waits_until(job.id)
+
+    def end(*args, **changes):
+        raise KeyboardInterrupt
+
+    with monkeypatch.context() as patch:
+        patch.setattr(world.jobs, "move", end)
+        with pytest.raises(KeyboardInterrupt):
+            world.runner.resume(job.id, "Do it differently")
+    assert until is not None and waiting.waits_until(job.id) == until
+    world.agent.empty = False
+    world.runner.resume(job.id, "Do it differently")
+    assert world.wait(job.id).state == "succeeded"

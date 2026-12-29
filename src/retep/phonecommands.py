@@ -1,4 +1,6 @@
-"""The commands about phone access. Each takes (args, as_json), prints, and returns an exit code.
+"""The commands about phone access, and eli5.
+
+Each takes (args, as_json), prints, and returns an exit code.
 
 commands imports this module to build its table, so this module imports commands only
 inside functions.
@@ -14,6 +16,7 @@ from retep import client, render
 SWITCH_TIMEOUT = 200
 INBOX_USAGE = "inbox [on [folder] | off] [--json]"
 AWAKE_USAGE = "awake [on | off] [--json]"
+ELI5_USAGE = "eli5 [on | off] [--json]"
 
 
 def run_inbox(args: list[str], as_json: bool) -> int:
@@ -101,6 +104,23 @@ def run_awake(args: list[str], as_json: bool) -> int:
     elif not args:
         # Right after a change, the daemon may not have acted yet.
         print(f"Now: {_holding(answer)}.")
+    return 0
+
+
+def run_eli5(args: list[str], as_json: bool) -> int:
+    """eli5 [on | off]: show or change whether results are explained simply first."""
+    if not args:
+        answer = client.Client().get("/eli5")
+    elif args in (["on"], ["off"]):
+        answer = client.Client().post("/eli5", {"on": args == ["on"]})
+    else:
+        raise _usage(ELI5_USAGE)
+    if as_json:
+        _commands()._print_json(answer)
+    elif answer["on"]:
+        print("Results are explained simply. The technical version first: retep eli5 off")
+    else:
+        print("Results start with the technical version. Simple first: retep eli5 on")
     return 0
 
 

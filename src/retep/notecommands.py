@@ -100,7 +100,7 @@ def run_notify(args: list[str], as_json: bool) -> int:
         print("Notifications are on: when a job ends or needs you, when a Claude session needs you,")
         print("and when a plan runs low. They show the project and the start of the task.")
         if answer["evening"]:
-            print(f"From {answer['evening']}:00, one tells what is due by tomorrow night and still open.")
+            print(f"From {answer['evening']}:00, one tells what is due by tomorrow night and habits still open.")
             print("Another hour: retep notify evening 21. Without it: retep notify evening off")
         else:
             print("There is no evening reminder of what is due. For one: retep notify evening 19")

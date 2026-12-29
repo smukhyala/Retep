@@ -3,14 +3,17 @@
 import json
 import time
 import tomllib
+from datetime import date, timedelta
 from pathlib import Path
 
 import pytest
 
 from retep import codex_cli
 from retep.agents import base
+from retep.agents import codex as codex_agent
 from retep.agents.base import LaunchRequest, base_environment, build_prompt
 from retep.models import Report
+from retep.tokens import Tokens
 
 ALLOWED = ["PATH", "HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "SHELL", "TERM"]
 
@@ -480,3 +483,234 @@ def test_a_model_is_one_setting_and_never_an_option(codex, agent, request_for):
         request.model = "--yolo"
         with pytest.raises(ValueError, match="not the name of a model"):
             agent.launch(request)
+
+
+SESSION = "0199-abc"
+
+
+def usage(read: int, cached: int, output: int) -> dict:
+    return {
+        "input_tokens": read,
+        "cached_input_tokens": cached,
+        "cache_write_input_tokens": 0,
+        "output_tokens": output,
+        "reasoning_output_tokens": 0,
+    }
+
+
+def counted(read: int, cached: int, output: int) -> str:
+    """A line of a session file, in the form that Codex 0.173 writes."""
+    total = dict(usage(read, cached, output), total_tokens=read + output)
+    info = {"total_token_usage": total, "last_token_usage": total}
+    return line("event_msg", payload={"type": "token_count", "info": info, "rate_limits": None})
+
+
+def session_file(*lines: str, home: Path | None = None, days_ago: int = 0) -> Path:
+    day = date.today() - timedelta(days=days_ago)
+    folder = (home or Path.home() / ".codex") / "sessions" / day.strftime("%Y/%m/%d")
+    folder.mkdir(parents=True, exist_ok=True)
+    file = folder / f"rollout-{day}T09-38-45-{SESSION}.jsonl"
+    file.write_text("".join(one + "\n" for one in lines))
+    return file
+
+
+def append(file: Path, text: str) -> None:
+    with open(file, "a") as handle:
+        handle.write(text)
+
+
+@pytest.fixture
+def output(tmp_path) -> Path:
+    """The output of an attempt whose turn has completed."""
+    file = tmp_path / "output.jsonl"
+    file.write_text(line("turn.completed", usage=usage(99070, 75877, 627)) + "\n")
+    return file
+
+
+def test_codex_reads_the_latest_count_while_it_runs(agent, output):
+    file = session_file(
+        line("session_meta", payload={"id": SESSION}),
+        counted(16033, 0, 113),
+        line("response_item", payload={"type": "message", "text": "about token_count"}),
+        counted(34086, 16030, 207),
+        line("event_msg", payload={"type": "token_count", "info": None}),
+    )
+    assert agent.tokens(output, SESSION, False) == Tokens(34086 - 16030 + 207, 16030)
+    # A line that is still being written waits for the next look.
+    later = counted(54109, 34080, 323) + "\n"
+    append(file, later[:80])
+    assert agent.tokens(output, SESSION, False) == Tokens(18263, 16030)
+    append(file, later[80:])
+    assert agent.tokens(output, SESSION, False) == Tokens(54109 - 34080 + 323, 34080)
+
+
+def test_a_session_file_is_looked_up_once_and_read_only_where_it_grew(agent, output, monkeypatch):
+    file = session_file(counted(100, 0, 1))
+    looked = []
+    find = codex_agent._session_file
+
+    def finding(session, days):
+        looked.append(session)
+        return find(session, days)
+
+    monkeypatch.setattr(codex_agent, "_session_file", finding)
+    agent.tokens(output, SESSION, False)
+    # What was read before is no longer looked at.
+    file.write_text("x" * (file.stat().st_size - 1) + "\n" + counted(200, 0, 2) + "\n")
+    assert agent.tokens(output, SESSION, False) == Tokens(202, 0)
+    assert looked == [SESSION]
+
+
+def test_without_a_session_file_codex_counts_at_the_end(agent, output):
+    assert agent.tokens(output, SESSION, False) is None
+    assert agent.tokens(output, None, False) is None
+    assert agent.tokens(output, SESSION, True) == Tokens(23820, 75877)
+    assert agent.tokens(output, None, True) == Tokens(23820, 75877)
+    assert agent.tokens(output.with_name("gone"), SESSION, True) is None
+
+
+def test_a_codex_that_was_stopped_is_counted_from_its_session_file(agent, output):
+    output.write_text(line("turn.started") + "\n")
+    session_file(counted(100, 60, 5))
+    assert agent.tokens(output, SESSION, True) == Tokens(45, 60)
+
+
+def test_a_session_file_can_come_later_move_and_be_gone(agent, output):
+    assert agent.tokens(output, SESSION, False) is None
+    file = session_file(counted(100, 60, 5))
+    assert agent.tokens(output, SESSION, False) == Tokens(45, 60)
+    file.unlink()
+    assert agent.tokens(output, SESSION, False) == Tokens(45, 60)
+    session_file(counted(100, 60, 5), counted(300, 200, 9), days_ago=1)
+    assert agent.tokens(output, SESSION, False) == Tokens(109, 200)
+
+
+def test_the_folder_that_the_person_set_for_codex_is_searched_too(agent, output, tmp_path, monkeypatch):
+    monkeypatch.setenv("CODEX_HOME", str(tmp_path / "elsewhere"))
+    session_file(counted(100, 60, 5))
+    # Jobs do not get CODEX_HOME, so theirs are in the usual folder.
+    assert agent.tokens(output, SESSION, False) == Tokens(45, 60)
+    session_file(counted(300, 200, 9), home=tmp_path / "elsewhere")
+    assert agent.tokens(output.with_name("other"), SESSION, False) == Tokens(109, 200)
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"input_tokens": "many"},
+        {"cached_input_tokens": None},
+        {"output_tokens": 1.5},
+        {"cached_input_tokens": 1000},
+    ],
+)
+def test_a_count_in_a_new_form_is_never_guessed_at(agent, output, changes):
+    odd = json.loads(counted(200, 100, 9))
+    odd["payload"]["info"]["total_token_usage"].update(changes)
+    file = session_file(counted(100, 60, 5), json.dumps(odd))
+    for _ in range(2):
+        with pytest.raises(ValueError, match="form"):
+            agent.tokens(output, SESSION, False)
+    append(file, counted(300, 200, 9) + "\n")
+    assert agent.tokens(output, SESSION, False) == Tokens(109, 200)
+
+
+@pytest.fixture
+def searches(monkeypatch) -> tuple[list[float], list[float]]:
+    """The times of the searches of all days, and the clock, which stands still until a test moves it."""
+    made = []
+    find = codex_agent._session_file
+
+    def finding(session, days):
+        if days is None:
+            made.append(clock[0])
+        return find(session, days)
+
+    clock = [1000.0]
+    monkeypatch.setattr(codex_agent, "_session_file", finding)
+    monkeypatch.setattr(codex_agent.time, "monotonic", lambda: clock[0])
+    return made, clock
+
+
+def test_a_missing_session_file_is_searched_for_only_a_few_times(agent, output, searches):
+    made, clock = searches
+    output.write_text("")
+    for _ in range(2000):
+        assert agent.tokens(output, SESSION, False) is None
+        clock[0] += 3
+    assert len(made) == 1 + len(codex_agent.SEARCH_PAUSES)
+    pauses = []
+    for before, after in zip(made, made[1:]):
+        pauses.append(after - before)
+    assert pauses == sorted(pauses) and pauses[0] < pauses[-1]
+    # The last read tries once more, and nothing is kept of the attempt.
+    assert agent.tokens(output, SESSION, True) is None
+    assert len(made) == 2 + len(codex_agent.SEARCH_PAUSES)
+    assert output not in agent._sessions
+
+
+def test_a_session_file_that_comes_late_is_found(agent, output, searches):
+    made, clock = searches
+    for _ in range(2000):
+        agent.tokens(output, SESSION, False)
+        clock[0] += 3
+    count = len(made)
+    file = session_file(counted(100, 60, 5))
+    assert agent.tokens(output, SESSION, False) == Tokens(45, 60)
+    assert len(made) == count
+    # One elsewhere is found at the end, if not before.
+    file.unlink()
+    output.write_text("")
+    session_file(counted(300, 200, 9), days_ago=40)
+    assert agent.tokens(output.with_name("gone"), SESSION, True) == Tokens(109, 200)
+
+
+def test_a_session_that_began_long_ago_is_found_at_once(agent, tmp_path, searches):
+    session_file(counted(100, 60, 5), days_ago=400)
+    # As before a launch, when there is no output yet.
+    assert agent.tokens(tmp_path / "none", SESSION, False) == Tokens(45, 60)
+    assert len(searches[0]) == 1
+
+
+def test_a_session_of_these_days_needs_no_search(agent, output, searches):
+    for days_ago in (-1, 0, 1):
+        file = session_file(counted(100, 60, 5), days_ago=days_ago)
+        assert agent.tokens(output.with_name(f"output{days_ago}"), SESSION, False) == Tokens(45, 60)
+        file.unlink()
+    assert searches[0] == []
+
+
+@pytest.mark.parametrize("days_ago", [0, 40])
+def test_a_link_is_not_read_as_a_session_file(agent, output, tmp_path, days_ago):
+    file = session_file(counted(100, 60, 5), days_ago=days_ago)
+    secret = tmp_path / "elsewhere" / file.name
+    secret.parent.mkdir()
+    file.rename(secret)
+    file.symlink_to(secret)
+    assert agent.tokens(output, SESSION, False) is None
+    # Nor is one in a folder that leads elsewhere.
+    file.unlink()
+    file.parent.rmdir()
+    file.parent.symlink_to(secret.parent)
+    assert agent.tokens(output.with_name("other"), SESSION, False) is None
+
+
+def test_the_folder_of_codex_itself_may_be_a_link(agent, output, tmp_path):
+    session_file(counted(100, 60, 5))
+    home = Path.home() / ".codex"
+    home.rename(tmp_path / "dotfiles")
+    home.symlink_to(tmp_path / "dotfiles")
+    assert agent.tokens(output, SESSION, False) == Tokens(45, 60)
+
+
+def test_nothing_is_kept_of_an_attempt_that_is_over(agent, output):
+    agent.tokens(output, SESSION, False)
+    assert output in agent._sessions
+    agent.forget(output)
+    agent.forget(output)
+    assert output not in agent._sessions
+
+
+def test_a_count_that_no_agent_can_reach_is_an_unknown_form(agent, output):
+    session_file(counted(100, 60, 5), counted(10**30, 60, 5))
+    with pytest.raises(ValueError, match="form"):
+        agent.tokens(output, SESSION, False)

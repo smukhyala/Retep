@@ -152,6 +152,9 @@ def test_the_task_reaches_the_daemon_whole(monkeypatch, capsys):
     sent = []
 
     class Refusing:
+        def get(self, path, timeout=0):
+            raise client.RequestFailed("asked")
+
         def post(self, path, body=None, timeout=0):
             sent.append(body)
             raise client.RequestFailed("asked")
@@ -194,6 +197,7 @@ def complete(text):
         ("/run engine fix --follow ", []),
         ("/run --profile read engine --p", []),
         ("/logs 7", ["7f3a01"]),
+        ("/watch 9", ["99dd05", "9a0b1c"]),
         ("/approve ", ["81c004"]),
         ("/stop ", ["7f3a01", "81c004"]),
         ("/resume 9", ["99dd05"]),
@@ -203,6 +207,8 @@ def complete(text):
         ("/run engine fix --model ", []),
         ("/projects al", ["allow"]),
         ("/projects allow e", ["engine"]),
+        ("/projects che", ["check"]),
+        ("/projects check e", ["engine"]),
         ("/projects e", ["engine"]),
         ("/status y", ["yesterday"]),
         ("/daemon re", ["restart"]),
@@ -242,7 +248,7 @@ def test_every_option_offered_is_one_the_command_knows(monkeypatch, capsys):
     from retep import commands
 
     class Refusing:
-        def get(self, path):
+        def get(self, path, timeout=0):
             raise client.RequestFailed("asked")
 
         def post(self, path, body=None, timeout=0):
@@ -369,6 +375,27 @@ def test_the_bar_counts_jobs(running, states, expected):
     assert text == expected
 
 
+def test_the_toolbar_adds_tokens():
+    interface = Interface()
+    interface.state._running = True
+
+    def text(*jobs):
+        interface.state._jobs = list(jobs)
+        parts = []
+        for style, part in interface._toolbar():
+            parts.append(part)
+        return "".join(parts)
+
+    first = job("a1", "running", new_tokens=22_000)
+    second = job("a2", "running", new_tokens=91_000)
+    old = job("a3", "succeeded", new_tokens=500_000)
+    assert text(first, old) == " ● 1 job running · 22k tokens"
+    assert text(first, second, job("a4", "queued")) == " ● 2 jobs running · 113k tokens · 1 queued"
+    assert text(first, job("a5", "running", new_tokens=None)) == " ● 2 jobs running · 22k tokens"
+    assert text(job("a5", "running", new_tokens=None)) == " ● 1 job running"
+    assert text(old) == " ● no jobs running"
+
+
 class Terminal:
     """A person at `retep` in a terminal of 100 columns."""
 
@@ -421,12 +448,20 @@ def test_a_session_in_a_terminal(machine):
         terminal.wait_for("▀")
         terminal.wait_for("1 active project: /status")
         terminal.wait_for("retep> ")
-        terminal.type("/run engine Write apples, it's quick\r")
+        terminal.type("/run engine Write apples, it's quick --solo\r")
         terminal.wait_for("is queued.")
         terminal.wait_for("retep> ")
         wait_until(lambda: len(machine.launches()) == 1)
         # Long enough for the interface to have seen it running.
         time.sleep(livestate.JOBS_SECONDS + 1)
+        terminal.type("/watch\r")
+        terminal.wait_for("The agent is working on it.")
+        terminal.wait_for("q leave")
+        terminal.type("q")
+        terminal.wait_for("The job goes on. Back to it: retep watch")
+        # The prompt and its bar are back, and take what is typed.
+        terminal.wait_for("retep> ")
+        terminal.wait_for("1 job running")
         machine.let_agents_finish()
         # Told by itself, above the prompt.
         terminal.wait_for("done · engine · Write apples, it's quick")

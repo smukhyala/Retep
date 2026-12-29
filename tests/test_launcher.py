@@ -3,7 +3,6 @@
 import fcntl
 import os
 import plistlib
-import signal
 import subprocess
 import time
 
@@ -107,7 +106,8 @@ def test_stop_restart_and_start(machine):
 
 def test_a_killed_daemon_is_replaced(machine):
     first = machine.json("daemon", "start")["pid"]
-    os.kill(first, signal.SIGKILL)
+    (daemon,) = [process for process in machine.processes() if process.pid == first]
+    daemon.kill()
     wait_until(lambda: not psutil.pid_exists(first))
     assert (machine.retep_home / "retep.sock").exists()
     assert machine.cli("projects").returncode == 0

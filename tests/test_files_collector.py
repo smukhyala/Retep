@@ -254,6 +254,8 @@ def test_files_dated_in_the_future_are_ignored(tmp_path):
 def test_ignored_nested_repository_is_skipped(tmp_path):
     root = tmp_path.resolve()
     outer = make_repo(root / "outer")
+    # NOW is from when the tests were loaded, which can be long before this one runs.
+    os.utime(outer / "README.md", (NOW - 60, NOW - 60))
     write(outer / ".gitignore", text="vendor/\n")
     write(make_repo(outer / "vendor" / "lib") / "a.log")
     config = Config(roots=[root], exclude=[])

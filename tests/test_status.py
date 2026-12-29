@@ -349,3 +349,18 @@ def test_a_project_deleted_long_after_its_last_work_is_not_missed(store):
 
     # One whose new place is known can still be reconnected.
     assert view.missing == ["moved", "new"]
+
+
+def test_the_agents_of_a_team_are_not_among_the_jobs(store, jobs):
+    project = make_project(Path("/p/app"))
+    parent, _ = jobs.submit(JobRequest("app", "Fix it", team=True), project, "fake", NOW - 90)
+    ends = {1: "queued", 2: "succeeded", 3: "failed", 4: "succeeded"}
+    for piece, state in ends.items():
+        made, _ = jobs.add_child(parent, "worker", piece, "fake", "edit", "Do your part", NOW - 60)
+        jobs.move(made.id, ["queued"], state, finished_at=NOW - 30)
+        if piece == 4:
+            jobs.update_job(made.id, changed_files=["a.py"], branch="retep/x")
+
+    view = build_status(store, Config(roots=[], exclude=[]), NOW, False, jobs)
+
+    assert (view.jobs, view.to_review, view.ended) == ([parent], [], [])

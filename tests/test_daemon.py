@@ -4,6 +4,7 @@ import subprocess
 import threading
 import time
 from dataclasses import asdict
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -11,7 +12,7 @@ from fastapi.testclient import TestClient
 from phone_stand_ins import install
 
 from retep import config as settings
-from retep import daemon, paths, refresh, status
+from retep import daemon, paths, refresh, refresher, status
 from retep.collectors import sessions
 from retep.config import Config
 from retep.models import Checkout, Fact, FoundProject
@@ -41,8 +42,9 @@ class Fakes:
         self.running = []
         self.names = {}
 
-    def refresh(self, config, store, session_dirs):
+    def refresh(self, config, store, session_dirs, when_found):
         self.calls += 1
+        self.when_found = when_found
         self.seen_extra.append(list(config.extra))
         self.entered.set()
         assert self.release.wait(10)
@@ -350,7 +352,7 @@ def test_relink_refreshes_before_it_answers(store, fakes, tmp_path):
 def test_hidden_projects_are_not_listed(store, tmp_path):
     store.sync_projects([FoundProject("key", "folder", tmp_path, None, [])])
     store.sync_projects([])
-    assert make_client(store).get("/projects").json() == {"projects": []}
+    assert make_client(store).get("/projects").json() == {"projects": [], "looking": False}
 
 
 def test_projects_are_marked(store, tmp_path):
@@ -378,6 +380,97 @@ def test_session_folders_come_from_the_agents_own_homes(store, tmp_path, monkeyp
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude"))
     make_client(store).post("/refresh")
     assert asked == [(tmp_path / "codex", tmp_path / "claude", 0.0)]
+
+
+@pytest.fixture
+def looks(monkeypatch, tmp_path):
+    """Let a look find what is in looks.folders, once looks.release is set."""
+    found = SimpleNamespace(folders=[], calls=0, entered=threading.Event(), release=threading.Event())
+    found.release.set()
+
+    def find_projects(config, store, session_dirs):
+        found.calls += 1
+        found.entered.set()
+        assert found.release.wait(10)
+        projects = []
+        for folder in found.folders:
+            folder.mkdir(exist_ok=True)
+            checkouts = [Checkout(folder, True, 1.0)]
+            projects.append(FoundProject(str(folder), "folder", folder, None, checkouts))
+        return store.sync_projects(projects)
+
+    monkeypatch.setattr(refresh, "find_projects", find_projects)
+    return found
+
+
+def names_in(answer):
+    names = []
+    for project in answer["projects"]:
+        names.append(project["name"])
+    return names
+
+
+def test_the_first_list_waits_for_the_first_look(store, looks, tmp_path):
+    looks.folders = [tmp_path / "app"]
+    client = make_client(store)
+    answer = client.get("/projects").json()
+    assert names_in(answer) == ["app"] and answer["looking"] is False
+    # From then on, a list needs no look.
+    assert names_in(client.get("/projects").json()) == ["app"]
+    assert looks.calls == 1
+
+
+def test_an_empty_list_is_looked_for_once(store, looks):
+    client = make_client(store)
+    for _ in range(5):
+        assert client.get("/projects").json() == {"projects": [], "looking": False}
+    assert looks.calls == 1
+
+
+def test_the_refresh_at_the_start_is_the_first_look(store, fakes, looks):
+    fakes.release.clear()
+    shared = refresher.Refresher(store, Config(roots=[], exclude=[]))
+    refreshing, _ = in_thread(shared.run)
+    assert fakes.entered.wait(5)
+    waiting, over = in_thread(shared.wait_for_first_look)
+    # Its projects are stored, but it still collects.
+    fakes.when_found()
+    waiting.join(5)
+    assert over == [True] and refreshing.is_alive() and looks.calls == 0
+    fakes.release.set()
+    refreshing.join(5)
+
+
+def test_requests_during_a_look_share_it(store, looks, monkeypatch):
+    monkeypatch.setattr(refresher, "LOOK_SECONDS", 0.01)
+    looks.release.clear()
+    client = make_client(store)
+    for _ in range(15):
+        assert client.get("/projects").json() == {"projects": [], "looking": True}
+    assert looks.entered.wait(5) and looks.calls == 1
+    looks.release.set()
+
+
+def test_an_unknown_name_has_at_most_one_look_at_a_time(store, looks, monkeypatch):
+    monkeypatch.setattr(refresher, "LOOK_SECONDS", 0.01)
+    looks.release.clear()
+    shared = refresher.Refresher(store, Config(roots=[], exclude=[]))
+    for _ in range(15):
+        assert shared.look(lambda: False) is False
+    assert looks.entered.wait(5) and looks.calls == 1
+    monkeypatch.setattr(refresher, "LOOK_SECONDS", 10)
+    looks.release.set()
+    assert shared.look(lambda: False) is True
+    # What a look in progress did not find may be newer than that, but nothing else piled up.
+    assert looks.calls == 2
+
+
+def test_a_look_that_fails_is_no_answer_of_its_own(store, monkeypatch):
+    def fail(config, store, session_dirs):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(refresh, "find_projects", fail)
+    assert make_client(store).get("/projects").json() == {"projects": [], "looking": False}
 
 
 def test_shutdown_stops_the_reasoner(store, monkeypatch):

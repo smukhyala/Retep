@@ -1,9 +1,13 @@
 """The daemon's routes for finished work, notes to remember and notifications.
 
-    POST /jobs/{id}/discard   {"job": Job}: its worktree and branch are gone, diff.patch stays
-    GET  /copies              {"copies": [{"id", "project_name", "prompt", "state", "size": int, "kept": str | null}]}:
+    POST /jobs/{id}/discard   {"job": Job}: its worktree and branch are set aside, diff.patch stays
+    GET  /copies              {"copies": [{"id", "project_name", "prompt", "state", "count": int, "size": int,
+                              "merged": bool, "kept": str | null, "not_looked_into": [str],
+                              "only_in_agents": [str]}]},
+                              not_looked_into has folders of tools in a copy that can go, and only_in_agents
+                              what only those of a team's workers have, because git ignores it; count and size with those of a team's agents:
                               what finished jobs left, in bytes. kept says why a copy has to stay
-    POST /jobs/{id}/clear     {"job": Job}: its worktree is gone, its branch and diff.patch stay
+    POST /jobs/{id}/clear     {"job": Job}: its worktree is set aside, its branch and diff.patch stay
     POST /jobs/{id}/pull      body {"url"}: note the pull request made of it; {"job": Job}
     GET  /memories?project=   {"memories": [{"id", "project": str | null, "everywhere": bool, "text", "created_at"}]}
                               without a project, all of them; with one, also those for every project
@@ -20,7 +24,7 @@ import time
 from fastapi import FastAPI
 from pydantic import BaseModel, Field
 
-from retep import copies, liveconfig, memory
+from retep import copies, jobwork, liveconfig, memory
 from retep.config import Config
 from retep.jobinput import project_named
 from retep.jobroutes import _answer, _job
@@ -49,7 +53,7 @@ class NotifyRequest(BaseModel):
     evening: int | None = Field(default=None, ge=0, le=23)
 
 
-def add_work_routes(app: FastAPI, runner: Runner, jobs: JobStore, store: Store) -> None:
+def add_work_routes(app: FastAPI, runner: Runner, jobs: JobStore, store: Store, config: Config) -> None:
     """Add the routes for finished jobs and for notes."""
 
     def named(note: dict) -> dict:
@@ -62,15 +66,28 @@ def add_work_routes(app: FastAPI, runner: Runner, jobs: JobStore, store: Store) 
 
     @app.post("/jobs/{job_id}/discard")
     def discard(job_id: str):
-        return _answer(lambda: {"job": _job(runner.discard(jobs.job(job_id).id))})
+        return _answer(lambda: {"job": _job(jobs, runner.discard(jobs.job(job_id).id), config)})
 
     @app.get("/copies")
     def list_copies():
-        return _answer(lambda: {"copies": copies.left_copies(jobs, store)})
+        return _answer(lambda: {"copies": copies.left_copies(jobs, store), "aside": copies.folders_set_aside(jobs)})
 
     @app.post("/jobs/{job_id}/clear")
     def clear_copy(job_id: str):
-        return _answer(lambda: {"job": _job(runner.clear_copy(jobs.job(job_id).id))})
+        def work() -> dict:
+            job = jobs.job(job_id)
+            copies.check_team(jobs, store, job)
+            folders = []
+            for project in store.projects():
+                if project.id == job.project_id and job.worktree is not None:
+                    folders = copies.not_looked_into(job, project)
+            job = runner.clear_copy(job.id)
+            if folders:
+                note = jobwork.add_note(job.note, copies.told_not_looked_into(folders))
+                job = jobs.update_job(job.id, note=note)
+            return {"job": _job(jobs, job, config)}
+
+        return _answer(work)
 
     @app.post("/jobs/{job_id}/pull")
     def note_pull(job_id: str, body: PullRequest):
@@ -80,7 +97,8 @@ def add_work_routes(app: FastAPI, runner: Runner, jobs: JobStore, store: Store) 
             job = jobs.job(job_id)
             # That an earlier one was merged says nothing about a new one.
             landed_at = job.landed_at if job.pull_request == body.url else None
-            return {"job": _job(jobs.update_job(job.id, pull_request=body.url, landed_at=landed_at))}
+            noted = jobs.update_job(job.id, pull_request=body.url, landed_at=landed_at)
+            return {"job": _job(jobs, noted, config)}
 
         return _answer(work)
 

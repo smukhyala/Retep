@@ -7,6 +7,7 @@ from conftest import make_repo
 from retep import paths, schema
 from retep.config import Config
 from retep.discovery import discover
+from retep.goalstore import GoalStore
 from retep.jobstore import JobStore
 from retep.models import JobRequest
 from retep.store import Store
@@ -120,6 +121,23 @@ def test_a_to_do_list_of_an_earlier_checkout_gets_the_new_columns(retep_home):
     assert (todos.items()[0]["found_due"], todos.items()[0]["moved_by"]) == (9.0, None)
     assert todos.add("Call Sam", "Personal", 2.0) is not None
     todos.close()
+
+
+def test_goals_of_an_earlier_checkout_are_kept(retep_home):
+    connection = sqlite3.connect(paths.db_path())
+    for statements in schema.MIGRATIONS[:14]:
+        for statement in statements:
+            connection.execute(statement)
+    connection.execute(
+        "INSERT INTO goals (title, kind, unit, state, added, created_at, finished_at, moved_from)"
+        " VALUES ('Plant a tree', 'steps', '', 'done', '2027-01-01', 1.0, 9.0, 'active')"
+    )
+    connection.execute("PRAGMA user_version = 14")
+    connection.commit()
+    connection.close()
+    kept = GoalStore(paths.db_path())
+    assert kept.goals("done")[0]["finished_at"] == 9.0 and kept.undo(10.0) is None
+    kept.close()
 
 
 def test_new_and_migrated_databases_are_equal(retep_home, tmp_path):

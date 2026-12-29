@@ -262,6 +262,17 @@ def stop_tree(record: ProcessRecord, grace: float = 5) -> bool:
     return _stop([record], grace)
 
 
+def ask_to_end(record: ProcessRecord) -> bool:
+    """Send a process SIGTERM without waiting for it. Return whether it was there to get it."""
+    if not is_alive(record):
+        return False
+    try:
+        os.kill(record.pid, signal.SIGTERM)
+    except ProcessLookupError:
+        return False
+    return True
+
+
 def stop_leftovers(attempt_folder: Path, grace: float = 5) -> bool:
     """End what the program of a dead supervisor had started, as far as it can be recognised.
 
@@ -269,6 +280,18 @@ def stop_leftovers(attempt_folder: Path, grace: float = 5) -> bool:
     everything found is gone.
     """
     return _stop(descendants(attempt_folder), grace, str(attempt_folder.resolve()))
+
+
+def save_descendants(family: Family, attempt_folder: Path) -> bool:
+    """Write what a family holds for stop_leftovers, and say whether that was possible."""
+    records = []
+    for record in family.known.values():
+        records.append(asdict(record))
+    try:
+        write_json(attempt_folder / DESCENDANTS_FILE, records)
+    except OSError:
+        return False
+    return True
 
 
 def descendants(attempt_folder: Path) -> list[ProcessRecord]:
@@ -290,7 +313,8 @@ def start_supervisor(attempt_folder: Path) -> ProcessRecord:
     folder = attempt_folder.resolve()
     launch = json.loads((folder / "launch.json").read_text(encoding="utf-8"))
     stage = "agent"
-    if launch["setup"] is not None:
+    # A launch from before teams has no start_at.
+    if launch["setup"] is not None or launch.get("start_at") is not None:
         stage = "setup"
     if (folder / "process.json").exists() or (folder / "result.json").exists():
         raise FileExistsError(f"The attempt in {folder} was started before.")

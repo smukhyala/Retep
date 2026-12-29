@@ -148,13 +148,28 @@ def test_job_succeeds_after_a_crash_that_a_slow_checkout_outlived(world, tmp_pat
         os.killpg(daemon.pid, signal.SIGKILL)
         daemon.wait(10)
     job_id = world.jobs.jobs()[0].id
-    copy = paths.worktree_folder(job_id).resolve()
-    assert gitio.is_running_in(copy, copy)
+    (copy,) = Path(paths.worktree_places(job_id)).parent.iterdir()
+    assert gitio.running_git(copy, copy) is not None
     world.runner.start()
     done = world.wait(job_id, seconds=30)
     assert (done.state, done.error) == ("succeeded", None)
     assert done.changed_files == ["fake.txt"]
     for name in names:
         assert (done.worktree / name).exists()
-    assert not gitio.is_running_in(copy, copy)
+    assert gitio.running_git(copy, copy) is None
     assert len(world.agent.launches()) == 1
+
+
+def test_a_crash_while_work_waits_to_be_saved_loses_neither_that_nor_the_report(world):
+    lock = '"$(git rev-parse --absolute-git-dir)/index.lock"'
+    # No git makes a folder of that name, so nothing clears it away.
+    world.jobs.allow(world.ids["app"], f"mkdir {lock}")
+    job_id = crash(world, "fake:edit", ("retep.runner:Runner._put_off", "after"))
+    job = world.jobs.job(job_id)
+    assert (job.state, job.report) == ("running", None)
+    (job.git_dir / "index.lock").rmdir()
+    world.runner.start()
+    done = world.wait(job_id)
+    assert (done.state, done.changed_files, done.note) == ("succeeded", ["fake.txt"], None)
+    assert done.report.summary == "Edited fake.txt."
+    assert len(world.agent.launches()) == 1 and world.kinds(job_id).count("finished") == 1

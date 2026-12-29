@@ -84,7 +84,7 @@ def ask_input(
             facts.append(_redacted(Fact(item_id, None, "todos", "retep.todo", value, "Retep", item["created_at"])))
     for job in jobs[:MOST_JOBS]:
         value = {
-            "project": job.project_name, "task": redact(job.prompt)[:500], "state": job.state, "agent": job.agent,
+            "project": job.project_name, "task": redact(job.prompt)[:500], "state": job.state, "agent": job.done_by(),
             "submitted_at": job.created_at, "finished_at": job.finished_at,
             "report": None if job.report is None else job.report.summary[:1500],
         }

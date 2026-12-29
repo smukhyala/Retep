@@ -286,6 +286,21 @@ def test_same_file_again_is_not_held_back_while_too_many_wait(phone, monkeypatch
     assert len(phone.all_jobs()) == 1
 
 
+def test_the_agents_of_a_team_are_not_jobs_from_the_phone(phone, monkeypatch):
+    """In a held team they stay queued, which would close the inbox until somebody lets it go on."""
+    monkeypatch.setattr(inboxes, "MOST_WAITING", 1)
+    phone.channel.put("a.json", submit_text())
+    phone.inbox.start()
+    phone.look()
+    [parent] = phone.all_jobs()
+    parent = phone.jobs.update_job(parent.id, is_team=True)
+    phone.jobs.add_child(parent, "worker", 1, "fake", "edit", "Do it", 1.0)
+    phone.jobs.move(parent.id, ["queued"], "failed")
+    phone.channel.put("b.json", submit_text("submit-0002"))
+    phone.look()
+    assert phone.channel.files == {}
+
+
 @pytest.mark.parametrize("by", ["submission", "job"])
 def test_cancel_running_job(phone, by):
     phone.channel.put("a.json", submit_text())

@@ -7,6 +7,7 @@ import pytest
 from rich.console import Console
 
 from retep.jobrender import render_event, render_job, render_jobs
+from retep.review import render_review
 
 NOW = time.mktime((2026, 12, 21, 20, 41, 0, 0, 0, -1))
 
@@ -111,8 +112,18 @@ def test_next_step_follows_the_state():
     assert "retep resume 7f3a01" in show(render_job(job(state="interrupted"), NOW))
     for state in ["queued", "running"]:
         text = show(render_job(job(state=state), NOW))
-        assert "retep logs 7f3a01 --follow" in text and "retep stop 7f3a01" in text
+        assert "Watch it:" in text and "retep watch 7f3a01" in text and "retep stop 7f3a01" in text
     assert "retep resume" not in show(render_job(job(state="cancelled"), NOW))
+
+
+def test_a_job_that_went_on_without_setup_points_to_its_log():
+    failed_setup = job(note="Setup failed: error: broken. The agent went on without it.")
+    text = show(render_job(failed_setup, NOW))
+    assert "retep logs 7f3a01 --raw" in text
+    assert "retep logs 7f3a01 --raw" not in show(render_job(job(), NOW))
+    # A failed job offers it anyway, once.
+    failed_setup["state"] = "failed"
+    assert show(render_job(failed_setup, NOW)).count("retep logs 7f3a01 --raw") == 1
 
 
 def test_events_are_one_entry_each():
@@ -213,3 +224,251 @@ def test_a_job_whose_copy_was_cleared_is_not_said_to_go_on():
 
 def test_a_chosen_model_is_shown():
     assert "codex (opus) · edit" in show(render_job(job(model="opus"), NOW))
+
+
+def test_a_job_on_a_pull_request_names_it():
+    text = show(render_job(job(base_ref="refs/retep/pulls/4"), NOW))
+    assert "started from pull request #4 at abc1234" in text
+
+
+def explained(**changes):
+    """A report that also says the work in simple words."""
+    result = {
+        "outcome": "done",
+        "summary": "Awaited the last promise in export().",
+        "requested_profile": None,
+        "reason": None,
+        "did": "Fixed the export",
+        "eli5": "It saves every picture now.",
+        "decisions": [{"what": "Wait for the last picture.", "why": "It got lost before."}],
+        "result": None,
+    }
+    result.update(changes)
+    return result
+
+
+def in_order(text, *parts):
+    places = []
+    for part in parts:
+        assert part in text
+        places.append(text.index(part))
+    assert places == sorted(places), text
+
+
+def test_a_job_opens_with_its_explanation():
+    text = show(render_job(job(report=explained(), simple=True), NOW))
+
+    in_order(
+        text,
+        "In short\n  It saves every picture now.\n",
+        "Decisions\n  Wait for the last picture. It got lost before.\n",
+        "In detail\n  Awaited the last promise in export().\n",
+        "Changed files",
+    )
+    assert "Report" not in text
+    # A daemon that does not say has the setting that is the default.
+    assert show(render_job(job(report=explained()), NOW)) == text
+
+
+def test_with_eli5_off_the_summary_comes_first():
+    text = show(render_job(job(report=explained(), simple=False), NOW))
+
+    in_order(
+        text,
+        "Report (done)\n  Awaited the last promise in export().\n",
+        "In short\n  It saves every picture now.\n",
+        "Decisions\n  Wait for the last picture. It got lost before.\n",
+    )
+    assert "In detail" not in text
+
+
+@pytest.mark.parametrize("simple", [True, False])
+@pytest.mark.parametrize("eli5", [None, "", "  \n ", "\x1b\x07"])
+def test_an_old_report_shows_only_its_summary(simple, eli5):
+    old = {"outcome": "done", "summary": "Fixed it.", "requested_profile": None, "reason": None}
+    if eli5 is not None:
+        old = explained(summary="Fixed it.", eli5=eli5)
+
+    text = show(render_job(job(report=old, simple=simple), NOW))
+
+    assert "Report (done)\n  Fixed it.\n\nChanged files" in text
+    assert "In short" not in text and "Decisions" not in text and "In detail" not in text
+    review = show(render_review(job(report=old, simple=simple), "", NOW))
+    assert "WHAT CODEX SAYS\n  Fixed it.\n" in review
+    assert "IN SHORT" not in review and "DECISIONS" not in review and "IN DETAIL" not in review
+
+
+def test_no_decisions_leaves_their_heading_out():
+    text = show(render_job(job(report=explained(decisions=[])), NOW))
+
+    assert "In short" in text and "In detail" in text and "Decisions" not in text
+
+
+def test_each_decision_is_what_and_why_without_doubled_full_stops():
+    decisions = [
+        {"what": "Kept the old name", "why": "Others use it"},
+        {"what": "Wait for it.", "why": ""},
+        {"what": "Asked twice?", "why": "Once was lost!"},
+        {"what": " ", "why": ""},
+    ]
+
+    text = show(render_job(job(report=explained(decisions=decisions)), NOW))
+
+    assert (
+        "Decisions\n  Kept the old name. Others use it.\n  Wait for it.\n"
+        "  Asked twice? Once was lost!\n\nIn detail"
+    ) in text
+
+
+@pytest.mark.parametrize("simple", [True, False])
+def test_a_question_and_a_failure_keep_their_place(simple):
+    asks = explained(outcome="needs_approval", reason="A package is missing", requested_profile="edit+network")
+    waiting = job(state="needs_approval", report=asks, note="Setup failed.", simple=simple)
+    first = "It saves every picture now." if simple else "Awaited the last promise"
+
+    text = show(render_job(waiting, NOW))
+
+    # The question stays right under what is read first.
+    lines = text.split("\n")
+    at = next(number for number, line in enumerate(lines) if first in line)
+    assert lines[at + 1 : at + 3] == ["  reason: A package is missing", "  asks for: edit+network"]
+    in_order(text, "note: Setup failed.", first, "Next")
+
+    failed = job(state="failed", report=explained(outcome="blocked"), error="The disk is full.", simple=simple)
+    in_order(show(render_job(failed, NOW)), "error: The disk is full.", first)
+
+    review = show(render_review(waiting, "", NOW))
+    first_at = review.index(first)
+    asked_at = review.index("Asks for: edit+network")
+    second = "IN DETAIL" if simple else "IN SHORT"
+    assert first_at < asked_at < review.index(second)
+    in_order(review, "Asks for: edit+network", "Look closely: Setup failed.")
+
+    review = show(render_review(failed, "", NOW))
+    assert review.index(first) < review.index("The disk is full.") < review.index(second)
+
+
+def test_a_review_shows_the_explanation():
+    text = show(render_review(job(report=explained()), "", NOW))
+
+    in_order(
+        text,
+        "IN SHORT, FROM CODEX\n  It saves every picture now.\n",
+        "DECISIONS\n  Wait for the last picture. It got lost before.\n",
+        "IN DETAIL\n  Awaited the last promise in export().\n",
+    )
+    assert "SAYS" not in text
+
+    text = show(render_review(job(report=explained(), simple=False), "", NOW))
+
+    in_order(text, "WHAT CODEX SAYS\n  Awaited", "IN SHORT", "DECISIONS")
+    assert "IN DETAIL" not in text
+
+
+@pytest.mark.parametrize("simple", [True, False])
+def test_an_explanation_cannot_steer_the_terminal_or_break_the_layout(simple):
+    hostile = "It\x1b[2J works.\r\x07\n[red]Really\u202e" + "\n" + "x" * 5000
+    report = explained(eli5=hostile, decisions=[{"what": "Used\x1b]0;x\x07 one\nfile", "why": "y" * 5000}])
+    shown = job(report=report, simple=simple)
+
+    for renderable in [render_job(shown, NOW), render_review(shown, "", NOW)]:
+        text = show(renderable, width=80)
+
+        assert "\x1b" not in text and "\x07" not in text and "\r" not in text and "\u202e" not in text
+        assert "It[2J works." in text and "[red]Really" in text and "Used]0;x one file." in text
+        assert text.count("x") >= 5000 and text.count("y") >= 5000
+        assert max(len(line) for line in text.split("\n")) <= 80
+
+
+@pytest.mark.parametrize("outcome, said", [("blocked", "blocked"), ("needs_approval", "needs you")])
+def test_the_first_heading_says_when_the_work_is_not_done(outcome, said):
+    report = explained(outcome=outcome)
+
+    text = show(render_job(job(report=report, simple=True), NOW))
+    assert f"In short ({said})\n  It saves" in text
+    review = show(render_review(job(report=report, simple=True), "", NOW))
+    assert f"IN SHORT, FROM CODEX ({said.upper()})\n  It saves" in review
+
+    text = show(render_job(job(report=report, simple=False), NOW))
+    assert f"Report ({said})\n  Awaited" in text and "In short\n" in text
+    review = show(render_review(job(report=report, simple=False), "", NOW))
+    assert f"WHAT CODEX SAYS ({said.upper()})\n  Awaited" in review and "IN SHORT\n" in review
+
+
+def test_work_that_is_done_has_no_such_word_and_the_agent_is_still_named():
+    text = show(render_job(job(report=explained()), NOW))
+    assert "In short\n" in text and "codex · edit" in text
+
+    review = show(render_review(job(report=explained()), "", NOW))
+    assert "IN SHORT, FROM CODEX\n  It saves" in review and "(DONE)" not in review
+
+
+def test_equal_texts_do_not_turn_eli5_on():
+    report = explained(summary="Same words.", eli5="Same words.")
+
+    text = show(render_job(job(report=report, simple=False), NOW))
+
+    in_order(text, "Report (done)", "In short")
+    assert "In detail" not in text
+
+
+@pytest.mark.parametrize("width", [40, 60])
+@pytest.mark.parametrize("simple", [True, False])
+def test_no_line_of_agent_text_starts_where_retep_writes(width, simple):
+    # Padded so that, wrapped at the screen's edge, a line would start like one of Retep's.
+    words = "zzz " * 9 + "Asks for: zzz " * 9 + "z" * 130
+    report = explained(
+        outcome="needs_approval",
+        summary=words,
+        eli5=words,
+        decisions=[{"what": words, "why": words}],
+        reason=words,
+        requested_profile="edit+network",
+    )
+    waiting = job(state="needs_approval", report=report, simple=simple)
+    blocked = job(state="failed", report={**report, "outcome": "blocked"}, error=words, simple=simple)
+
+    for shown in [waiting, blocked]:
+        for renderable in [render_job(shown, NOW), render_review(shown, "", NOW)]:
+            text = show(renderable, width=width)
+
+            assert "zzz" in text
+            for line in text.split("\n"):
+                if "zz" in line or "Asks for: z" in line:
+                    assert line.startswith(("  ", "error: ")), text
+                assert len(line) <= width
+
+
+def test_the_paragraphs_of_a_report_stay_apart():
+    report = explained(summary="First.\n\n  - Second.", eli5="One.\n\nTwo.")
+
+    for renderable in [render_job(job(report=report), NOW), render_review(job(report=report), "", NOW)]:
+        lines = []
+        for line in show(renderable).split("\n"):
+            lines.append(line.rstrip())
+        text = "\n".join(lines)
+        assert "  One.\n\n  Two." in text and "  First.\n\n    - Second." in text
+
+
+@pytest.mark.parametrize("simple", [True, False])
+def test_an_earlier_report_stands_after_the_error_and_says_so(simple):
+    known = {"error": "app is missing.", "report": explained(), "report_is_earlier": True, "simple": simple}
+    earlier = job(state="failed", **known)
+    for renderable in (render_job(earlier, NOW), render_review(earlier, "", NOW)):
+        text = show(renderable)
+        before, _, after = text.partition("app is missing.")
+        assert "from the run before" not in before.lower()
+        for words in [earlier["report"]["summary"], earlier["report"]["eli5"]]:
+            assert words not in before and words in after
+        # Each heading, so that none of them reads as this run's.
+        assert after.lower().count("from the run before") == 3
+        assert "CODEX" not in text
+    now = job(state="failed", **{**known, "report_is_earlier": False})
+    for renderable in (render_job(now, NOW), render_review(now, "", NOW)):
+        assert "from the run before" not in show(renderable).lower()
+
+
+def test_a_running_job_shows_an_earlier_report_as_that():
+    old = report("done")
+    text = show(render_job(job(state="running", finished_at=None, report=old, report_is_earlier=True), NOW))
+    assert "\nFrom the run before · Report (done)\n  Stopped early." in text

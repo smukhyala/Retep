@@ -16,7 +16,15 @@ the prompt counts, and without one the agent edits. Tests use the `fake_agent` f
     leave-child    starts a child process, then edits and ends while the child runs on
     crash          edits, then exits with code 3 and no report
     no-report      edits, then exits with code 0 and no report
+    edit-hang      edits, then never ends by itself
+    used-up        edits, then gives up because its plan is used up
+    old-report     edits, and reports "done" without an explanation, as agents once did
 
+In a team, FakeAgent.script says what the agent with a role does. Without a script, the word in
+the person's task counts for every role, and the result in its report is one with which the job
+goes on: a small plan, tests that pass, and an approval.
+
+As soon as it starts, it says that it used 10 tokens in and 5 out.
 With the read profile it never edits. Nothing it starts runs longer than LIFETIME seconds.
 """
 
@@ -28,8 +36,12 @@ from pathlib import Path
 
 import psutil
 
+from retep import paths
 from retep.agents.base import Agent, Launch, LaunchRequest, ParsedEvent
+from retep.jobstore import JobStore
 from retep.models import Report
+from retep.planlimit import UsedUp
+from retep.tokens import Tokens
 
 LIFETIME = 60
 
@@ -55,7 +67,13 @@ def note(name, value):
 
 
 def edit():
-    if profile != "read":
+    for name, text in script.get("files", {}).items():
+        with open(name, "w") as handle:
+            handle.write(text)
+        say("file", path=name, change="add")
+    if "shell" in script:
+        subprocess.run(["/bin/sh", "-c", script["shell"]], check=True)
+    if "files" not in script and "shell" not in script and profile != "read":
         with open("fake.txt", "a") as handle:
             handle.write("fake work\\n")
         say("file", path="fake.txt", change="add")
@@ -63,13 +81,24 @@ def edit():
 
 def finish(outcome, summary, requested_profile=None, reason=None):
     say("usage", input_tokens=10, output_tokens=5)
-    say(
-        "report",
-        outcome=outcome,
-        summary=summary,
-        requested_profile=requested_profile,
-        reason=reason,
-    )
+    explanation = {
+        "did": "Did the fake work",
+        "eli5": "I wrote one line in a file.",
+        "decisions": [{"what": "Wrote one line", "why": "A test needs a change."}],
+    }
+    if word == "old-report":
+        explanation = {}
+    report = {
+        "outcome": outcome,
+        "summary": summary,
+        "requested_profile": requested_profile,
+        "reason": reason,
+        **explanation,
+        **script.get("report", {}),
+    }
+    if "result" in script:
+        report["result"] = script["result"]
+    say("report", **report)
 
 
 def start_child():
@@ -88,10 +117,14 @@ if sys.argv[1] == "--child":
     time.sleep(LIFETIME)
     sys.exit()
 
-control, profile, session = sys.argv[1:]
+control, profile, session = sys.argv[1:4]
+script = {}
+if len(sys.argv) > 4:
+    with open(sys.argv[4]) as handle:
+        script = json.load(handle)
 prompt = sys.stdin.read()
 words = re.findall(r"fake:([a-z-]+)", prompt)
-word = words[-1] if words else "edit"
+word = script.get("word") or (words[-1] if words else "edit")
 if word == "ignore-term":
     signal.signal(signal.SIGTERM, signal.SIG_IGN)
 if session == "new":
@@ -105,11 +138,15 @@ note(
         "prompt": prompt,
         "folder": os.getcwd(),
         "environment": dict(os.environ),
+        "job": script.get("job"),
+        "attempt": script.get("attempt"),
     },
 )
 say("session", id=session)
+say("tokens", input_tokens=10, output_tokens=5)
 say("message", text=f"Working: {word}")
-say("command", command="make test", exit_code=0, output="ok")
+for command, exit_code in script.get("commands", [["make test", 0]]):
+    say("command", command=command, exit_code=exit_code, output="ok")
 
 if word in ("grandchild", "leave-child"):
     start_child()
@@ -139,9 +176,31 @@ else:
     if word == "crash":
         print("fake crash", file=sys.stderr)
         sys.exit(3)
+    if word == "edit-hang":
+        note("edited", os.getpid())
+        time.sleep(LIFETIME)
+        sys.exit(1)
+    if word == "used-up":
+        say("used-up", resets_at=script.get("resets_at"))
+        sys.exit(1)
     if word != "no-report":
         finish("done", "Edited fake.txt.")
 '''
+
+
+# What each role reports without a script.
+RESULTS = {
+    "orchestrator": {
+        "size": "small",
+        "done_when": ["It works."],
+        "pieces": [
+            {"title": "The work", "task": "Do it.", "doing": "doing it", "eli5": "Doing it.", "files": [], "after": []}
+        ],
+    },
+    "tester": {"verdict": "pass", "commands": ["make test"], "problems": [], "why": None},
+    "reviewer": {"verdict": "approve", "problems": [], "question": None, "recap": "It is better now."},
+}
+RESULTS["checker"] = {**RESULTS["tester"], **RESULTS["reviewer"], "tests": "pass"}
 
 
 class FakeAgent(Agent):
@@ -159,6 +218,46 @@ class FakeAgent(Agent):
     def available(self) -> str | None:
         return self.missing
 
+    def script(self, role: str, *results: dict) -> None:
+        """Say what a role does in each of its attempts, the first one first.
+
+        role can name a piece, as in "worker 2". Each entry can have, all of them optional:
+        "result", as the role returns it; "word", as in a task; "files", {name: content} to
+        write; "shell", a command to run in the copy; "resets_at", for "used-up";
+        "commands", [[command, exit code]] that it says it ran; and "report", fields to replace
+        in the report. After the last entry, an attempt goes without. It also holds for a Retep
+        that runs in another process.
+        """
+        file = self.control / "scripts.json"
+        scripts = json.loads(file.read_text()) if file.exists() else {}
+        scripts[role] = results
+        file.write_text(json.dumps(scripts))
+
+    def _script_of(self, request: LaunchRequest) -> Path | None:
+        """Return the file with what an agent of a team does, or None for any other job."""
+        attempt = request.schema.parent
+        if attempt.parent.name != "attempts":
+            return None
+        jobs = JobStore(paths.db_path())
+        try:
+            job = jobs.job(attempt.parent.parent.name)
+        finally:
+            jobs.close()
+        if job.role is None:
+            return None
+        file = self.control / "scripts.json"
+        scripts = json.loads(file.read_text()) if file.exists() else {}
+        results = scripts.get(f"{job.role} {job.piece}") or scripts.get(job.role) or []
+        number = int(attempt.name)
+        chosen = {"job": job.id, "attempt": number}
+        if job.role in RESULTS:
+            chosen["result"] = RESULTS[job.role]
+        if number <= len(results):
+            chosen.update(results[number - 1])
+        script = self.control / f"script-{job.id}-{number}.json"
+        script.write_text(json.dumps(chosen))
+        return script
+
     def launch(self, request: LaunchRequest) -> Launch:
         self.requests.append(request)
         session = request.session_id or "new"
@@ -169,6 +268,9 @@ class FakeAgent(Agent):
             request.profile,
             session,
         ]
+        script = self._script_of(request)
+        if script is not None:
+            command.append(str(script))
         return Launch(command, {"PATH": os.environ["PATH"], "HOME": os.environ["HOME"]})
 
     def read_line(self, line: str) -> list[ParsedEvent]:
@@ -199,6 +301,22 @@ class FakeAgent(Agent):
                 found = Report(**data)
         return found
 
+    def tokens(self, output: Path, session_id: str | None, ended: bool) -> Tokens | None:
+        if not output.exists():
+            return None
+        for line in output.read_text(encoding="utf-8").splitlines():
+            data = _parse(line)
+            if data.get("type") == "tokens":
+                return Tokens(data["input_tokens"] + data["output_tokens"], 0)
+        return None
+
+    def used_up(self, output: Path) -> UsedUp | None:
+        for line in output.read_text(encoding="utf-8").splitlines():
+            data = _parse(line)
+            if data.get("type") == "used-up":
+                return UsedUp(data["resets_at"])
+        return None
+
     def release(self) -> None:
         """Let agents that were told to wait go on."""
         (self.control / "released").touch()
@@ -206,9 +324,17 @@ class FakeAgent(Agent):
     def launches(self) -> list[dict]:
         """Return a dict for each start of the program, in order.
 
-        Its keys are pid, session, profile, prompt, folder and environment.
+        Its keys are pid, session, profile, prompt, folder and environment, and for an agent of
+        a team also job and attempt.
         """
         return self._notes("launches")
+
+    def wait_for_edits(self, count: int, seconds: float = 15) -> None:
+        """Wait until this many programs that were told to edit and hang have edited."""
+        end = time.monotonic() + seconds
+        while len(self._notes("edited")) < count:
+            assert time.monotonic() < end, "the fake agent did not edit"
+            time.sleep(0.02)
 
     def children(self) -> list[int]:
         """Return the process IDs of the children the program started."""

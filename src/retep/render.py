@@ -19,6 +19,16 @@ FUTURE_SECONDS = 300  # clocks may differ a little; further ahead, a time is wro
 # Facts this much older than expected are shown with their age.
 STALE_SECONDS = 900
 STATE_WORDS = {"succeeded": "done", "needs_approval": "needs you"}  # the others are said as they are
+# What to call a job by how it or its team ended, where that says more than the state. With each, the
+# state that it belongs to: a job keeps its ending when the person resumes, drops or refuses it.
+ENDING_WORDS = {
+    "stuck": ("failed", "stuck"),
+    "limit": ("failed", "stopped at your limit"),
+    "not_reviewed": ("failed", "not reviewed"),
+    "plan_used_up": ("failed", "plan used up"),
+    "question": ("needs_approval", "needs your answer"),
+    "not_tested": ("succeeded", "done, not tested"),
+}
 # Invisible, but emoji and some scripts are written wrongly without them.
 JOINERS = "\u200c\u200d"
 # How much of a job's task or reason a one-line listing shows.
@@ -139,7 +149,28 @@ def job_state(job: dict, now: float) -> str:
         return "waits until " + when(job["waits_until"], now)
     if job.get("used_up"):
         return "plan used up"
+    ending = telling_ending(job["state"], job.get("ending"))
+    if ending is not None:
+        return ENDING_WORDS[ending][1]
     return state_name(job["state"])
+
+
+def said_state(job: dict, now: float) -> str:
+    """Return job_state so that it can follow the job in a sentence, such as "is running"."""
+    state = job_state(job, now)
+    return state if job.get("waits_until") else f"is {state}"
+
+
+def done_by(job: dict) -> str:
+    """Say of a job as the daemon sends it what models.Job.done_by says."""
+    return "team" if job.get("is_team") else clean(job["agent"])
+
+
+def telling_ending(state: str, ending: str | None) -> str | None:
+    """Return how a job ended if that says more than the job's state and still holds, or None."""
+    if ending in ENDING_WORDS and ENDING_WORDS[ending][0] == state:
+        return ending
+    return None
 
 
 def when(at: float, now: float) -> str:
@@ -188,7 +219,10 @@ def add_waiting_jobs(parts: list, jobs: list[dict], names: dict, now: float) -> 
         elif job["state"] == "interrupted":
             needs_you.append((label, name, "interrupted · " + first_line(job["prompt"])))
         elif job["state"] == "succeeded":
-            to_review.append((label, name, f"{first_line(job['prompt'])} · {age(job['finished_at'], now)}"))
+            text = f"{first_line(job['prompt'])} · {age(job['finished_at'], now)}"
+            if telling_ending(job["state"], job.get("ending")) == "not_tested":
+                text += " · not tested"
+            to_review.append((label, name, text))
     if needs_you:
         add_section(parts, "NEEDS YOU", grid(needs_you))
         parts.append(Text("  What to do: retep jobs <id>", style="dim"))
@@ -477,7 +511,7 @@ def _request(job: dict) -> str:
 
 def _job_progress(job: dict, attempt: dict | None, now: float) -> str:
     """Describe a running or queued job: its agent, how long or that it waits, its task."""
-    agent = job["agent"]
+    agent = done_by(job)
     parts = []
     if attempt is not None and job["state"] == "running":
         agent = attempt["agent"]

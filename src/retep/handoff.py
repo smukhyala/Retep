@@ -72,6 +72,11 @@ def find(where: str, now: float) -> tuple[Session, str | None]:
         agent = "codex"
     if folder is None:
         for job in daemon.get("/jobs")["jobs"]:
+            if job["id"] == where and job.get("is_team"):
+                raise ValueError(
+                    "That job is done by a team, which cannot be handed over. To have it planned again for"
+                    f' one agent: retep resume {where} "<message>" --agent codex, or --agent claude'
+                )
             if job["id"] == where:
                 other = OTHER.get(job["agent"], "claude")
                 raise ValueError(f"That is a job of Retep's. Hand it over with: retep resume {where} --agent {other}")

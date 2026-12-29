@@ -9,15 +9,17 @@ import sqlite3
 import sys
 import time
 from pathlib import Path
+from urllib.parse import quote
 
 from rich.console import Console, Group
 from rich.text import Text
 
 from retep import client, context, github, jobcommands, paths, sessionscommand, status, waiting
+from retep.jobinput import STILL_LOOKING
 from retep.jobstore import JobStore
 from retep.models import Fact, Job, Project
 from retep.redact import redact
-from retep.render import DAY, STALE_SECONDS, add_section, age, ago, clean, first_line, grid, job_state, last_activity
+from retep.render import DAY, STALE_SECONDS, add_section, age, ago, clean, first_line, grid, job_state, last_activity, telling_ending
 from retep.store import Store
 from retep.todocommands import order, rows_of
 
@@ -92,13 +94,13 @@ def _jobs(jobs: list[Job], now: float) -> list[dict]:
     for job in jobs:
         waits = job.state in ("needs_approval", "interrupted")
         if len(found) < MAX_SHOWN or waits:
-            told = waiting.add_to({"id": job.id, "state": job.state})
+            told = waiting.add_to({"id": job.id, "state": job.state, "ending": job.ending})
             state = job_state(told, now)
             if job.has_landed():
                 state = "merged"
             found.append(
                 {
-                    "id": job.id, "task": _task(job), "agent": job.agent, "state": state,
+                    "id": job.id, "task": _task(job), "agent": job.done_by(), "state": state,
                     "at": job.finished_at or job.created_at, "command": _command_for(job, told["used_up"] is not None, now),
                 }
             )
@@ -110,6 +112,8 @@ def _command_for(job: Job, used_up: bool, now: float) -> str | None:
     if used_up:
         return f"retep resume {job.id} --after-reset"
     if job.state == "failed" and (job.finished_at or 0) > now - DAY and not job.has_landed():
+        return f"retep jobs {job.id}"
+    if telling_ending(job.state, job.ending) == "question":
         return f"retep jobs {job.id}"
     if job.state == "needs_approval":
         return f"retep approve {job.id}"
@@ -251,11 +255,32 @@ def _short(path: str) -> str:
     return "~" + path[len(home) :] if path.startswith(home + "/") else path
 
 
+def _look_for(name: str) -> str | None:
+    """Have the daemon look once more for a project that is not known.
+
+    Return what it says if that is not over yet. Else the caller sees what came of it.
+    """
+    try:
+        client.Client().get("/projects/setup?name=" + quote(name, safe=""))
+    except client.DaemonUnavailable:
+        return None
+    except client.RequestFailed as error:
+        if str(error).startswith(STILL_LOOKING):
+            return str(error)
+    return None
+
+
 def run_page(name: str, as_json: bool) -> int:
     """Show one project, after looking again if the facts are over a minute old."""
     commands = jobcommands._commands()
     try:
-        context.gather(name, Path("/"))  # A wrong name need not wait for that.
+        try:
+            context.gather(name, Path("/"))  # A wrong name need not wait for that.
+        except ValueError:
+            unfinished = _look_for(name)
+            if unfinished is not None:
+                raise ValueError(unfinished) from None
+            context.gather(name, Path("/"))
         commands.fresh_status(client.Client(), say=True)
         now = time.time()
         page = read(name, now)

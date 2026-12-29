@@ -14,7 +14,7 @@ from rich.text import Text
 from retep import claude_cli, client
 from retep.collectors.processes import agent_for
 from retep.paths import is_inside
-from retep.render import add_section, age, clean, first_line, grid, state_name
+from retep.render import add_section, age, clean, first_line, grid, job_state
 
 SECONDS = 15
 END_SECONDS = 8  # how long a session gets to end by itself
@@ -112,7 +112,7 @@ def render_agents(answer: dict, now: float) -> Group:
         for job in answer["jobs"]:
             rows.append(
                 (clean(job["id"]), clean(job["project_name"]),
-                 f"{state_name(job['state'])} · {first_line(job['prompt'])}")
+                 f"{job_state(job, now)} · {first_line(job['prompt'])}")
             )
         add_section(parts, f"RETEP JOBS ({len(rows)})", grid(rows))
         parts.append(Text("  More: retep jobs <id>", style="dim"))

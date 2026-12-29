@@ -19,7 +19,7 @@ from retep import processes
 
 def test_run_from_task_to_branch(machine):
     machine.let_agents_finish()
-    started = machine.cli("run", "engine", "Write", "alpha")
+    started = machine.cli("run", "engine", "Write", "alpha", "--solo")
     assert started.returncode == 0, started.stderr
     assert "Starts from: main at " in started.stdout
     assert "uncommitted changes in the main folder (1) are not included" in started.stdout
@@ -48,9 +48,29 @@ def test_run_from_task_to_branch(machine):
     assert "Write alpha" not in " ".join(launches[0]["arguments"])
 
 
+def test_an_editing_job_is_done_by_a_team(machine):
+    machine.let_agents_finish()
+    started = machine.cli("run", "engine", "Write", "alpha", "--agent", "codex")
+    assert started.returncode == 0, started.stderr
+    assert "A team of agents works on it" in started.stdout
+    [listed] = machine.json("jobs")["jobs"]
+    job = machine.wait_for_end(listed["id"])
+    assert (job["state"], job["ending"], job["error"]) == ("succeeded", "done", None)
+    assert git(machine.root / "engine", "show", f"retep/{job['id']}:alpha.txt") == "alpha"
+    assert len(machine.launches()) == 3
+
+    seen = machine.cli("watch", job["id"]).stdout
+    for text in ("Orchestrator", "Worker", "Checker", "The file is there now.", f"retep review {job['id']}"):
+        assert text in seen
+    logs = machine.cli("logs", job["id"]).stdout
+    worker = logs.split("Worker")[1].split("retep logs ")[1].split()[0]
+    assert "add alpha.txt" in machine.cli("logs", worker).stdout
+    assert "alpha.txt" in machine.cli("review", job["id"]).stdout
+
+
 def test_job_survives_closing_the_client_at_once(machine):
     client = subprocess.Popen(
-        [str(RETEP), "run", "engine", "Write alpha", "--follow", "--json"],
+        [str(RETEP), "run", "engine", "Write alpha", "--solo", "--follow", "--json"],
         env=machine.environment,
         cwd=machine.base,
         stdin=subprocess.DEVNULL,

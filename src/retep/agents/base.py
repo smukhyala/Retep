@@ -6,21 +6,43 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from pathlib import Path
 
+from retep import eli5, pythonchoice
 from retep.models import PROFILES, Project, Report
 from retep.planlimit import UsedUp
+from retep.tokens import Tokens
 
-# The JSON an agent must end with: the fields of models.Report.
-REPORT_SCHEMA = {
-    "type": "object",
-    "properties": {
+def report_schema(result: dict | None = None) -> dict:
+    """Return the JSON an agent must end with: the fields of models.Report.
+
+    result is the schema of the field of that name, which is only asked for when one is given.
+    Every object in it must require all its properties and allow no others, as Codex demands.
+    """
+    decision = strict_object({"what": {"type": "string"}, "why": {"type": "string"}})
+    properties = {
         "outcome": {"type": "string", "enum": ["done", "blocked", "needs_approval"]},
         "summary": {"type": "string"},
         "requested_profile": {"type": ["string", "null"], "enum": [*PROFILES, None]},
         "reason": {"type": ["string", "null"]},
-    },
-    "required": ["outcome", "summary", "requested_profile", "reason"],
-    "additionalProperties": False,
-}
+        "did": {"type": "string"},
+        "eli5": {"type": "string"},
+        "decisions": {"type": "array", "items": decision},
+    }
+    if result is not None:
+        properties["result"] = result
+    return strict_object(properties)
+
+
+def strict_object(properties: dict) -> dict:
+    """Return the schema of an object that has all these properties and no others."""
+    return {
+        "type": "object",
+        "properties": properties,
+        "required": list(properties),
+        "additionalProperties": False,
+    }
+
+
+REPORT_SCHEMA = report_schema()
 
 
 # The only variables of Retep's own process an agent may have. The rest may hold secrets.
@@ -45,6 +67,7 @@ End with your report:
   pushing or sending a message, set requested_profile to null. Say why in reason.
 - summary says what you did. Otherwise requested_profile and reason are null.
 
+""" + eli5.RULES + """
 The task:
 """
 
@@ -92,6 +115,10 @@ class Agent(ABC):
     name: str
     # True: it cannot read outside its project. Only such an agent may take phone jobs.
     confined: bool = False
+    # True: it takes no jobs in a folder without a repository, not even to read.
+    needs_repository: bool = False
+    # True: tokens() gives the total of the whole session, with its earlier attempts.
+    counts_whole_session: bool = False
 
     @abstractmethod
     def available(self) -> str | None:
@@ -121,6 +148,19 @@ class Agent(ABC):
         """Return what the agent said of its plan if that is why it gave up, or None."""
         return None
 
+    def tokens(self, output: Path, session_id: str | None, ended: bool) -> Tokens | None:
+        """Return what the vendor says was used so far, or None if it cannot be told.
+
+        output is the attempt's output file, which may not exist yet. This is asked again and
+        again while the attempt runs, so it reads only what is new, and once with ended.
+        Raises ValueError if the vendor's numbers have a form that is not known.
+        """
+        return None
+
+    def forget(self, output: Path) -> None:
+        """Drop what tokens() keeps between two looks. The attempt with this output is over."""
+        return None
+
 
 def build_prompt(task: str, project: Project, documents: list[str]) -> str:
     """Return the task with the rules for working alone. documents are names of files."""
@@ -139,12 +179,20 @@ def check_model(name: str | None) -> None:
         raise ValueError(f'"{name}" is not the name of a model.')
 
 
-def base_environment() -> dict[str, str]:
-    """Return the few harmless variables of this process that an agent may have."""
+def base_environment(folder: Path | None = None) -> dict[str, str]:
+    """Return the few harmless variables of this process that an agent may have.
+
+    folder is where project code will run, if any will: uv is then told which Python to use.
+    """
     environment = {}
     for name in PASSED_VARIABLES:
         if name in os.environ:
             environment[name] = os.environ[name]
+    if folder is not None:
+        # What the person set stays.
+        python = os.environ.get("UV_PYTHON") or pythonchoice.uv_python(folder)
+        if python is not None:
+            environment["UV_PYTHON"] = python
     return environment
 
 

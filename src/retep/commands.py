@@ -25,6 +25,7 @@ from retep import (
     connectcommands,
     context,
     github,
+    goalcommands,
     googlecommands,
     guide,
     handoff,
@@ -35,6 +36,7 @@ from retep import (
     paths,
     phonecommands,
     projectpage,
+    pythonchoice,
     render,
     review,
     sessionscommand,
@@ -68,13 +70,15 @@ NO_DAEMON = "Retep's daemon is not answering. Start it with: retep daemon start"
 class Command:
     """A command. run takes (args, as_json), prints, and returns an exit code.
 
-    One that needs the daemon has it started first, if it is not running.
+    One that needs the daemon has it started first, if it is not running. It is refused if the
+    daemon runs another version, unless any_version says that this has long worked the same way.
     """
 
     name: str
     help: str
     run: Callable[[list[str], bool], int]
     needs_daemon: bool = True
+    any_version: bool = False
 
 
 class UsageError(Exception):
@@ -106,6 +110,8 @@ def dispatch(name: str, args: list[str]) -> int:
     try:
         if command.needs_daemon:
             launcher.ensure_running()
+            if not command.any_version:
+                launcher.check_version()
         return command.run(rest, as_json)
     except UsageError as error:
         _complain(f"Usage: retep {error}")
@@ -116,7 +122,7 @@ def dispatch(name: str, args: list[str]) -> int:
     except client.DaemonUnavailable:
         _complain(NO_DAEMON)
         return 3
-    except launcher.LaunchFailed as error:
+    except (launcher.LaunchFailed, launcher.OtherVersion) as error:
         _complain(str(error))
         return 3
     except launcher.NotSetUp as error:
@@ -192,10 +198,22 @@ def _run_week(args: list[str], as_json: bool) -> int:
     return week.run_week(args, as_json)
 
 
+def _run_triage(args: list[str], as_json: bool) -> int:
+    from retep import triage
+
+    return triage.run_triage(args, as_json)
+
+
 def _run_do(args: list[str], as_json: bool) -> int:
     from retep import docommand
 
     return docommand.run_do(args, as_json)
+
+
+def _run_watch(args: list[str], as_json: bool) -> int:
+    from retep import watchcommand  # It imports this module, and what draws on a terminal.
+
+    return watchcommand.run_watch(args, as_json)
 
 
 def _run_ask(args: list[str], as_json: bool) -> int:
@@ -285,11 +303,13 @@ def run_init(args: list[str], as_json: bool) -> int:
 
 
 def run_projects(args: list[str], as_json: bool) -> int:
-    """List projects, show, add or reconnect one, or say whether agents may run in one."""
+    """List projects, show, add or reconnect one, or let agents run in one and try its setup."""
     if args and args[0] == "allow":
         return jobcommands.run_allow(args[1:], as_json)
     if args and args[0] == "disallow":
         return jobcommands.run_disallow(args[1:], as_json)
+    if args and args[0] == "check":
+        return jobcommands.run_check(args[1:], as_json)
     if not args:
         answer = client.Client().get("/projects")
     elif args[0] == "add" and len(args) > 1:
@@ -305,10 +325,16 @@ def run_projects(args: list[str], as_json: bool) -> int:
     else:
         raise UsageError(
             "projects [<name> | add <path> | relink <name> <path> | allow <name> [--setup CMD | --no-setup]"
-            " | disallow <name>] [--json]"
+            " | disallow <name> | check <name>] [--json]"
         )
     if as_json:
         _print_json(answer)
+        return 0
+    if not answer["projects"]:
+        if answer.get("looking"):
+            print("Retep is still looking for your projects. Try again in a moment.")
+        else:
+            print("Retep found no projects yet. See where it looks: retep folders")
         return 0
     console = Console()
     # A narrow window has room for the names and the paths alone.
@@ -329,8 +355,7 @@ def run_projects(args: list[str], as_json: bool) -> int:
             cells.extend([Text(one_line(project["kind"])), Text(str(project["checkouts"]))])
         table.add_row(*cells, Text(one_line(path), overflow="fold"))
     console.print(table)
-    if answer["projects"]:
-        console.print(Text("\nAll about one: retep projects <name>", style="dim"))
+    console.print(Text("\nAll about one: retep projects <name>", style="dim"))
     return 0
 
 
@@ -472,6 +497,13 @@ def run_doctor(args: list[str], as_json: bool) -> int:
 
     git = shutil.which("git")
     checks.append(_check("git", git is not None, git or "not found on PATH"))
+    uv = pythonchoice.intel_uv()
+    if uv is not None:
+        detail = (
+            f"{render.clean(str(uv))} is an Intel program, so Retep names Apple Silicon Python to it."
+            " For the native one: curl -LsSf https://astral.sh/uv/install.sh | sh"
+        )
+        checks.append(_check("uv", False, detail))
 
     codex = codex_cli.find_codex()
     if codex is None:
@@ -654,7 +686,7 @@ COMMANDS: dict[str, Command] = {
     ),
     "projects": Command(
         "projects",
-        "List projects, or show one on a page: projects <name>. Also: add <path>, relink <name> <path>, allow <name>, disallow <name>.",
+        "List projects, or show one on a page: projects <name>. Also: add <path>, relink <name> <path>, allow <name>, disallow <name>, check <name>.",
         run_projects,
     ),
     "banner": Command(
@@ -683,6 +715,11 @@ COMMANDS: dict[str, Command] = {
         "Show the next seven days, day by day: events, what is due, and free time.",
         _run_week,
     ),
+    "triage": Command(
+        "triage",
+        "Decide about late, new and forgotten to-dos, one short answer each.",
+        _run_triage,
+    ),
     "ask": Command(
         "ask",
         "Ask a question about your projects and jobs. --personal adds mail, calendar and courses.",
@@ -698,6 +735,11 @@ COMMANDS: dict[str, Command] = {
         "todo",
         "Your to-do list. Also: all, complete <item>, assign date <item> <date>, delete, move, run, week, auto.",
         todocommands.run_todo,
+    ),
+    "goals": Command(
+        "goals",
+        "Your habits, goals and resolutions, and how they stand. Also: add <words>, done <goal>, log <goal> <number>, step, edit, drop, open, undo, all.",
+        goalcommands.run_goals,
     ),
     "harvest": Command(
         "harvest",
@@ -771,13 +813,18 @@ COMMANDS: dict[str, Command] = {
     ),
     "run": Command(
         "run",
-        "Start a job: run <project> <task>. Options: --profile, --from, --agent, --model, --follow, --async.",
+        "Start a job: run <project> <task>. A team does it, or with --solo one agent. Options: --profile, --limit, --from, --agent, --model, --follow, --async.",
         jobcommands.run_run,
     ),
     "jobs": Command(
         "jobs",
-        "List jobs, those of one project, or show one: jobs [<project> or <id>]. Free disk space: jobs copies.",
+        "List jobs, those of one project, or show one: jobs [<project> or <id>]. What they left on the disk: jobs copies.",
         jobcommands.run_jobs,
+    ),
+    "watch": Command(
+        "watch",
+        "Watch a job: how it stands, who works on it and the tokens used. The newest one, or watch <id>.",
+        _run_watch,
     ),
     "review": Command(
         "review",
@@ -794,7 +841,7 @@ COMMANDS: dict[str, Command] = {
         "Show a job's events: logs <id>. Options: --follow, --raw.",
         jobcommands.run_logs,
     ),
-    "stop": Command("stop", "Stop a job: stop <id>.", jobcommands.run_stop),
+    "stop": Command("stop", "Stop a job: stop <id>.", jobcommands.run_stop, any_version=True),
     "resume": Command(
         "resume",
         "Give a job another attempt: resume <id> [message]. Options: --agent, --after-reset.",
@@ -814,6 +861,11 @@ COMMANDS: dict[str, Command] = {
         "notify",
         "Notifications on this Mac when an agent or a plan needs you: on, off, test.",
         notecommands.run_notify,
+    ),
+    "eli5": Command(
+        "eli5",
+        "Show results in simple words first, or the technical version: on, off.",
+        phonecommands.run_eli5,
     ),
     "awake": Command(
         "awake",

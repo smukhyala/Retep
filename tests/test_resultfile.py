@@ -37,6 +37,8 @@ def test_result_names_the_start_and_what_was_left_out():
     text = resultfile.render(job)
     assert "- Started from: `feature/x` at 0123456789ab\n" in text
     assert "- 4 uncommitted changes in the main folder were not included" in text
+    job = make_job(base_ref="refs/retep/pulls/4", base_commit="0123456789abcdef")
+    assert "Started from: `pull request #4` at" in resultfile.render(job)
     job = make_job(base_ref="0123456789abcdef", base_commit="0123456789abcdef", uncommitted=1)
     text = resultfile.render(job)
     assert "- Started from commit: 0123456789ab\n" in text
@@ -142,3 +144,14 @@ def test_unreadable_names_the_file_and_the_problem():
     text = resultfile.render_unreadable("a.json", "It is a link.")
     assert "    a.json" in text
     assert "    It is a link." in text
+
+
+def test_an_earlier_report_is_called_that_while_the_job_works_again():
+    report = Report("needs_approval", "Needs a package.", "edit+network", "npm install", result={"ending": "approval"})
+    for is_team in (True, False):
+        for state in ("queued", "running"):
+            text = resultfile.render(make_job(state=state, report=report, is_team=is_team))
+            for heading in ("Report: ", "Reason", "Asks for"):
+                assert f"## From the run before · {heading}" in text and f"## {heading}" not in text
+        text = resultfile.render(make_job(state="needs_approval", ending="approval", finished_at=1.0, report=report, is_team=is_team))
+        assert "From the run before" not in text
