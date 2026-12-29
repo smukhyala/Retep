@@ -1,8 +1,8 @@
 """Shared fixtures and helpers.
 
 Fixtures are requested by name: `retep_home`, `short_home`, `store`, `jobs`, `fake_agent`.
-Helpers are plain functions: `from conftest import git, make_repo, make_project, make_job,
-make_context`. What the fake agent can do is described in fake_agent.py.
+Helpers are plain functions: `from conftest import git, make_script, make_repo, make_project,
+make_job, make_context`. What the fake agent can do is described in fake_agent.py.
 """
 
 import os
@@ -151,6 +151,13 @@ def open_git(*options: str, cwd: Path | None = None, command: str = "update-ref 
         working.stdin.close()
         working.wait(10)
         working.stdout.close()
+
+
+def make_script(path: Path, body: str) -> Path:
+    """Write a small shell program that stands in for a real one."""
+    path.write_text("#!/bin/sh\n" + body + "\n")
+    path.chmod(0o755)
+    return path
 
 
 def make_repo(path: Path, commit: bool = True) -> Path:

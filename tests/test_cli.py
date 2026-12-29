@@ -4,6 +4,7 @@ import subprocess
 import time
 
 import pytest
+from conftest import make_script
 from rich.text import Text
 from typer.testing import CliRunner
 
@@ -462,9 +463,72 @@ def test_interrupting_the_daemon_returns_to_the_prompt(monkeypatch, capsys):
     assert "/doctor" in capsys.readouterr().out
 
 
-def test_doctor_reports_everything_and_changes_nothing(fake, monkeypatch):
-    monkeypatch.setattr(codex_cli, "find_codex", lambda: paths.Path("/x/codex"))
-    monkeypatch.setattr(claude_cli, "find_claude", lambda: None)
+@pytest.fixture
+def agents(fake, monkeypatch, tmp_path):
+    """Set what Codex and Claude Code do when doctor asks. None is one that is not installed."""
+
+    def install(codex=None, claude=None):
+        programs = {"codex": None, "claude": None}
+        if codex is not None:
+            programs["codex"] = make_script(tmp_path / "codex", codex)
+        if claude is not None:
+            version = '[ "$1" = "--version" ] && echo 2.1.355 && exit\n'
+            programs["claude"] = make_script(tmp_path / "claude", version + claude)
+        monkeypatch.setattr(codex_cli, "find_codex", lambda: programs["codex"])
+        monkeypatch.setattr(claude_cli, "find_claude", lambda: programs["claude"])
+
+    install()
+    return install
+
+
+def doctor_checks():
+    result = shell("doctor", "--json")
+    checks = {}
+    for check in json.loads(result.output)["checks"]:
+        checks[check["name"]] = check
+    return result.exit_code, checks
+
+
+CLAUDE_IN = """echo '{"loggedIn": true, "email": "a@example.com"}'"""
+CLAUDE_OUT = """echo '{"loggedIn": false}'; exit 1"""
+CODEX_OUT = "echo 'Not logged in' >&2; exit 1"
+NEED_CODEX = "ask, work and harvest need Codex"
+
+
+@pytest.mark.parametrize(
+    "codex, claude, code, codex_ok, claude_ok, told",
+    [
+        ("exit 0", CLAUDE_IN, 0, True, True, False),
+        ("exit 0", None, 0, True, False, False),
+        (None, CLAUDE_IN, 0, False, True, True),
+        (CODEX_OUT, CLAUDE_IN, 0, False, True, True),
+        ("exit 5", CLAUDE_IN, 0, False, True, False),
+        ("exit 5", None, 0, False, False, False),
+        (None, "echo hello", 0, False, False, True),
+        (None, None, 1, False, False, False),
+        (CODEX_OUT, CLAUDE_OUT, 1, False, False, False),
+    ],
+)
+def test_doctor_needs_one_usable_agent(agents, codex, claude, code, codex_ok, claude_ok, told):
+    config.save(config.suggested())
+    agents(codex, claude)
+    exit_code, checks = doctor_checks()
+    assert exit_code == code
+    assert (checks["codex"]["ok"], checks["claude"]["ok"]) == (codex_ok, claude_ok)
+    result = shell("doctor")
+    assert result.exit_code == code
+    assert (NEED_CODEX in result.output) is told
+    assert "example.com" not in result.output
+
+
+def test_doctor_says_what_to_do_about_an_agent(agents):
+    agents(CODEX_OUT, None)
+    output = shell("doctor").output
+    assert "codex login" in output and "https://code.claude.com/docs/en/setup" in output
+
+
+def test_doctor_reports_everything_and_changes_nothing(agents, monkeypatch):
+    agents(codex="exit 0")
     monkeypatch.setattr(shutil, "which", lambda name: "/usr/bin/git")
     config.save(config.suggested())
     before = sorted(paths.home().iterdir())
@@ -484,11 +548,10 @@ def test_doctor_reports_everything_and_changes_nothing(fake, monkeypatch):
     assert sorted(paths.home().iterdir()) == before
 
 
-def test_doctor_warns_of_an_intel_uv(fake, monkeypatch, tmp_path):
+def test_doctor_warns_of_an_intel_uv(agents, monkeypatch, tmp_path):
+    agents(codex="exit 0")
     program = tmp_path / "uv"
     program.write_bytes(bytes.fromhex("cffaedfe07000001") + bytes(24))
-    monkeypatch.setattr(codex_cli, "find_codex", lambda: None)
-    monkeypatch.setattr(claude_cli, "find_claude", lambda: None)
     monkeypatch.setattr(shutil, "which", lambda name: str(program))
     monkeypatch.setattr(pythonchoice, "_is_apple_silicon", lambda: True)
     config.save(config.suggested())
@@ -502,9 +565,7 @@ def test_doctor_warns_of_an_intel_uv(fake, monkeypatch, tmp_path):
     assert "curl -LsSf https://astral.sh/uv/install.sh | sh" in checks["uv"]["detail"]
 
 
-def test_doctor_says_nothing_of_a_uv_that_is_not_there(fake, monkeypatch):
-    monkeypatch.setattr(codex_cli, "find_codex", lambda: None)
-    monkeypatch.setattr(claude_cli, "find_claude", lambda: None)
+def test_doctor_says_nothing_of_a_uv_that_is_not_there(agents, monkeypatch):
     monkeypatch.setattr(shutil, "which", lambda name: None)
     monkeypatch.setattr(pythonchoice, "_is_apple_silicon", lambda: True)
     names = []
@@ -513,8 +574,7 @@ def test_doctor_says_nothing_of_a_uv_that_is_not_there(fake, monkeypatch):
     assert "git" in names and "uv" not in names
 
 
-def test_doctor_creates_nothing_and_survives_a_broken_config(fake, monkeypatch):
-    monkeypatch.setattr(codex_cli, "find_codex", lambda: None)
+def test_doctor_creates_nothing_and_survives_a_broken_config(agents):
     assert shell("doctor").exit_code == 1
     assert not paths.location().exists()
     paths.home()
@@ -524,15 +584,14 @@ def test_doctor_creates_nothing_and_survives_a_broken_config(fake, monkeypatch):
     assert "roots must be a list" in result.output and "running, pid 42" in result.output
 
 
-def test_doctor_names_a_folder_that_is_not_there(fake, tmp_path):
+def test_doctor_names_a_folder_that_is_not_there(agents, tmp_path):
     config.save(config.Config(roots=[tmp_path, tmp_path / "gone"], exclude=[]))
     output = shell("doctor", "--json").output
     detail = json.loads(output)["checks"][0]["detail"]
     assert detail == f"2 approved folders; {tmp_path / 'gone'} is not there"
 
 
-def test_doctor_names_problems(fake, monkeypatch):
-    monkeypatch.setattr(codex_cli, "find_codex", lambda: None)
+def test_doctor_names_problems(fake, agents):
     paths.home()
     fake.answers["/health"] = client.DaemonUnavailable()
     result = shell("doctor")

@@ -15,12 +15,11 @@ from rich.table import Table
 from rich.text import Text
 
 from retep import (
+    agentcheck,
     agentsview,
     banner,
     canvascommands,
-    claude_cli,
     client,
-    codex_cli,
     config,
     connectcommands,
     context,
@@ -511,23 +510,22 @@ def run_doctor(args: list[str], as_json: bool) -> int:
         )
         checks.append(_check("uv", False, detail))
 
-    codex = codex_cli.find_codex()
-    if codex is None:
-        checks.append(_check("codex", False, "not found; status --explain will not work"))
-    else:
-        checks.append(_check("codex", True, str(codex)))
-    claude = claude_cli.find_claude()
-    if claude is None:
-        checks.append(_check("claude", False, "not found; needed only for jobs with claude"))
-    else:
-        problem = claude_cli.version_problem(claude)
-        checks.append(_check("claude", problem is None, problem or str(claude)))
+    standings = agentcheck.check_all()
+    usable = []
+    for standing in standings:
+        if agentcheck.is_usable(standing):
+            usable.append(standing.name)
+    for standing in standings:
+        detail = standing.detail
+        if standing.name == "codex" and usable == ["claude"]:
+            detail += "; ask, work and harvest need Codex"
+        checks.append(_check(standing.name, standing.state == "ready", detail))
 
     for name, ok, detail in phone_checks:
         checks.append(_check(name, ok, detail))
 
-    # A new install has no database, and only --explain needs Codex.
-    failed = False
+    # A new install has no database, and one agent is enough.
+    failed = not usable
     for check in checks:
         if not check["ok"] and check["name"] in ("config", "daemon", "git", "inbox", "awake"):
             failed = True

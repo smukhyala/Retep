@@ -204,6 +204,7 @@ def test_doctor_names_a_daemon_with_other_code(monkeypatch, capsys):
 
     monkeypatch.setattr(client, "Client", Older)
     monkeypatch.setattr(commands.phonecommands, "checks", lambda: [])
+    monkeypatch.setattr(commands.agentcheck, "check_all", lambda: [])
     commands.dispatch("doctor", [])
     assert "another version of Retep; run: retep daemon restart" in capsys.readouterr().out
 

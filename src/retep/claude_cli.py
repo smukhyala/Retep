@@ -8,6 +8,7 @@ import json
 import re
 import shutil
 import subprocess
+from collections.abc import Callable
 from pathlib import Path
 
 READING_TOOLS = ["Bash", "Read", "Glob", "Grep"]
@@ -33,6 +34,7 @@ SYSTEM_FOLDERS = [
 ]
 # The limits were tried with this version. An older one ignores settings it does not know.
 OLDEST = (2, 1, 355)
+NO_VERSION = "Claude Code does not say its version."
 # These would let a command send messages to the running session.
 HIDDEN_VARIABLES = ["CLAUDE_CODE_MESSAGING_TOKEN", "CLAUDE_CODE_MESSAGING_SOCKET"]
 
@@ -48,21 +50,26 @@ def find_claude() -> Path | None:
     return Path(found).resolve()
 
 
-def version_problem(claude: Path) -> str | None:
-    """Return one line if this program is too old to keep to the limits, or None."""
+def version_problem(claude: Path, read: Callable[[list[str]], str] | None = None) -> str | None:
+    """Return one line if this program is too old to keep to the limits, or None.
+
+    read runs a command and returns what it printed, for a caller with a time limit of its own.
+    """
     needed = ".".join(str(part) for part in OLDEST)
     try:
-        answer = subprocess.run(
-            [str(claude), "--version"], capture_output=True, text=True, timeout=20
-        ).stdout
+        answer = (read or _read_version)([str(claude), "--version"])
     except (OSError, subprocess.SubprocessError):
-        return "Claude Code does not say its version."
+        return NO_VERSION
     found = re.match(r"(\d+)\.(\d+)\.(\d+)\b", answer)
     if found is None:
-        return "Claude Code does not say its version."
+        return NO_VERSION
     if (int(found[1]), int(found[2]), int(found[3])) < OLDEST:
         return f"Claude Code {found[0]} is too old. Retep needs {needed} or newer."
     return None
+
+
+def _read_version(command: list[str]) -> str:
+    return subprocess.run(command, capture_output=True, text=True, timeout=20).stdout
 
 
 def build_command(
