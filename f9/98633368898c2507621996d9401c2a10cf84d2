@@ -1,0 +1,73 @@
+README.md
+  s_cf231f9faca03d::t_323abfb66cc0f4 93
+src/retep/attemptfiles.py
+  s_cf231f9faca03d::t_efe24ba0470261 307-310,318,320,322,326,329-330,333-337,339,341-342
+src/retep/diagram.py
+  s_cf231f9faca03d::t_2de258af0d3503 35,38-39,41,54-56,62,105-109,115-119,316
+src/retep/jobcommands.py
+  s_cf231f9faca03d::t_5edc6ba38324c0 646
+src/retep/jobrender.py
+  s_cf231f9faca03d::t_ce1806b2184c9f 30-31,106,118-119,280
+src/retep/jobroutes.py
+  s_cf231f9faca03d::t_fe33456117b9bf 52-53,55,62-65,86,93,103,313-314,399,405
+src/retep/jobstore.py
+  s_cf231f9faca03d::t_ec5727f40be852 411-425
+src/retep/models.py
+  s_cf231f9faca03d::t_6e3183faa854da 28-29,204-206
+src/retep/review.py
+  s_cf231f9faca03d::t_f3a119701cba08 127,131-132,139,150-155,219
+src/retep/runner.py
+  s_cf231f9faca03d::t_8324c2eb9f0a57 39,418,509,531,911,918,927,940,944,965-967,978
+src/retep/schema.py
+  s_cf231f9faca03d::t_126ec41972c064 218-221
+src/retep/snapshot.py
+  s_cf231f9faca03d::t_e29cf71ce660c2 12,18,45-46,78-79,81-89,91-93,106-107,112,129,140,143,153-154,156-159,161-162,164-171,211,213-214,216,220-221,227-230,232-233,243-259,261,265-266,272,304-310,312,314-317,320,344,348-350,358,366,370-371,378,380,386,393-401
+src/retep/watchcommand.py
+  s_cf231f9faca03d::t_41c4f25f8b1010 67-74,95-104,109-110,130-131,149-153,158-159,161,163-170,175-186,258,276-278,284-288,290-303,323-324
+src/retep/watchview.py
+  s_cf231f9faca03d::t_467e4026d6b538 16-17,33-34,50-64,81,166-167,174,176-178,195
+tests/test_diagram.py
+  s_cf231f9faca03d::t_5c2d6974c9b39b 350-368
+tests/test_finish_work.py
+  s_cf231f9faca03d::t_126d0069ab087b 128-137
+tests/test_job_pieces.py
+  s_cf231f9faca03d::t_83e86eb8ce6a06 268-269,370-396
+tests/test_jobcommands.py
+  s_cf231f9faca03d::t_a3f1e89d0bd59d 837,839
+tests/test_jobrender.py
+  s_cf231f9faca03d::t_bfaf3eef956f39 115,451-474
+tests/test_jobroutes.py
+  s_cf231f9faca03d::t_4523645d0a2b51 13,575-607
+tests/test_runner.py
+  s_cf231f9faca03d::t_64c45770dca89b 797,802-815
+tests/test_runner_trouble.py
+  s_cf231f9faca03d::t_45b3b6977dcf55 16,723,839-883
+tests/test_snapshot.py
+  s_cf231f9faca03d::t_8fc781d75593f9 2,7,13,73-75,98,100,106,268,302,491-492,515-616
+tests/test_supervisor.py
+  s_cf231f9faca03d::t_db930de2ea56b9 753
+tests/test_upgrade.py
+  s_cf231f9faca03d::t_2792e21986cb15 101,104-105,209,283,361,391
+tests/test_watchcommand.py
+  s_cf231f9faca03d::t_97f22bc1c7e03c 301-303,305-307,309-315,377-479
+tests/test_watchview.py
+  s_cf231f9faca03d::t_c8473dbeb16c92 150,320-367
+tests/watch_snapshots.py
+  s_cf231f9faca03d::t_1225fb2c1649a3 13,19,25,74
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "f998633368898c2507621996d9401c2a10cf84d2",
+  "prompts": {},
+  "sessions": {
+    "s_cf231f9faca03d": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "c142e07a-27ee-46de-bbef-672b9981d095",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "smukhyala <smukhyala@gmail.com>"
+    }
+  }
+}
