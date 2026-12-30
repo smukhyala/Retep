@@ -711,6 +711,24 @@ def test_doctor_fails_when_the_service_finds_no_usable_agent(fake, agents, codex
     assert shell("doctor").exit_code == code
 
 
+@pytest.mark.parametrize("version, code", [("2.0.1", 1), ("2.1.399", 0), ("hello", 0), (None, 0)])
+def test_doctor_fails_when_the_service_finds_only_an_older_claude(fake, agents, tmp_path, version, code):
+    config.save(config.suggested())
+    agents(None, CLAUDE_IN)
+    (tmp_path / "old").mkdir()
+    old = make_script(tmp_path / "old" / "claude", f"echo {version}")
+    fake.answers["/health"] = {"ok": True, "pid": 42, "agents": {"codex": False, "claude": True}}
+    if version is not None:
+        fake.answers["/health"]["programs"] = {"codex": None, "claude": str(old)}
+    exit_code, checks = doctor_checks()
+    assert exit_code == code
+    if code:
+        told = f"Retep's background service finds an older claude, {old}, which is too old. Run: retep daemon restart"
+        assert checks["service"]["detail"] == told
+    else:
+        assert "service" not in checks
+
+
 def test_doctor_says_when_git_does_not_know_the_person(agents):
     config.save(config.suggested())
     agents("exit 0", None)

@@ -3,9 +3,11 @@
 Routes, all JSON. This is the contract between daemon, client and commands:
 
     GET  /health            {"ok": true, "pid": int, "code": str,
-                            "agents": {"codex": bool, "claude": bool}}
+                            "agents": {"codex": bool, "claude": bool},
+                            "programs": {"codex": str | null, "claude": str | null}}
                             where code is the launcher.code_version() it was started with,
-                            and agents says which programs the daemon finds, without running any
+                            agents says which programs the daemon finds, and programs where,
+                            without running any
     GET  /status            status.to_dict(StatusView)
     POST /refresh           waits, joining a run in progress; returns the same as GET /status
     GET  /projects          {"projects": [{"id", "name", "kind", "path", "missing",
@@ -185,11 +187,12 @@ def create_app(
 
     @app.get("/health")
     def health() -> dict:
-        agents = {
-            "codex": codex_cli.find_codex() is not None,
-            "claude": claude_cli.find_claude() is not None,
-        }
-        return {"ok": True, "pid": os.getpid(), "code": code, "agents": agents}
+        agents = {}
+        programs = {}
+        for name, program in (("codex", codex_cli.find_codex()), ("claude", claude_cli.find_claude())):
+            agents[name] = program is not None
+            programs[name] = None if program is None else str(program)
+        return {"ok": True, "pid": os.getpid(), "code": code, "agents": agents, "programs": programs}
 
     def status_now() -> dict:
         answer = status.to_dict(current_view())

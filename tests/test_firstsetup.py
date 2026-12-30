@@ -40,6 +40,8 @@ class Here:
         self.stores = []
         # Which agents each daemon finds that is started, the last one for all that follow.
         self.finds = [{"codex": True, "claude": True}]
+        # The same for where it finds them. None is a daemon that does not say.
+        self.programs = None
         self.starts = 0
 
     def start(self, quietly=False):
@@ -75,8 +77,11 @@ class Here:
         if path == "/health":
             # The real one looks on the PATH of whoever runs the tests.
             del answer["agents"]
+            answer.pop("programs", None)
             if self.found is not None:
                 answer["agents"] = self.found
+            if self.programs is not None:
+                answer["programs"] = self.programs[min(self.starts, len(self.programs)) - 1]
         return answer
 
     def allowed(self):
@@ -453,6 +458,58 @@ def test_a_daemon_that_does_not_say_what_it_finds_is_left_alone(two, here, perso
     assert here.starts == 1 and "Ready: 2 agents" in capsys.readouterr().out
 
 
+@pytest.fixture
+def two_claudes(tmp_path, monkeypatch):
+    """The paths of a Claude Code that the shell finds, and of an older one."""
+    made = []
+    for folder, version in (("new", "2.1.400"), ("old", "2.0.1")):
+        (tmp_path / folder).mkdir()
+        made.append(make_script(tmp_path / folder / "claude", f"echo {version}").resolve())
+    monkeypatch.setenv("PATH", f"{made[0].parent}:{os.environ['PATH']}")
+    return made
+
+
+def test_a_daemon_that_finds_an_older_claude_is_restarted(two, here, person, agents, capsys, two_claudes):
+    new, old = two_claudes
+    here.programs = [{"codex": None, "claude": str(old)}, {"codex": None, "claude": str(new)}]
+    here.finds = [{"codex": False, "claude": True}]
+    settled(here, default_agent="claude", team=dict.fromkeys(config.TEAM, "claude"))
+    agents("missing", "ready")
+    assert person("") == 0
+    assert here.starts == 2
+    output = capsys.readouterr().out
+    told = f"  Retep's background process finds an older Claude, {old}, so it is started again. Running jobs go on."
+    assert output.splitlines().count(told) == 1
+    assert "Ready: 1 agent, 2 projects" in output
+
+
+def test_a_login_service_that_finds_an_older_claude_makes_it_not_ready(two, here, person, agents, capsys, two_claudes):
+    old = two_claudes[1]
+    here.programs = [{"codex": None, "claude": str(old)}]
+    here.finds = [{"codex": False, "claude": True}]
+    settled(here, default_agent="claude", team=dict.fromkeys(config.TEAM, "claude"))
+    agents("missing", "ready")
+    write_service()
+    assert person("") == 1
+    assert here.starts == 1
+    output = capsys.readouterr().out
+    assert f"service finds an older claude, {old}, which is too old. Run: retep daemon install\n" in output
+    assert "No agent is ready yet.\nDo what is said above." in output
+
+
+@pytest.mark.parametrize("answer", ["echo 2.1.399", "echo hello", "exit 1", None])
+def test_another_claude_alone_changes_nothing(two, here, person, agents, capsys, two_claudes, answer):
+    other = two_claudes[1]
+    if answer is None:
+        other.unlink()
+    else:
+        make_script(other, answer)
+    here.programs = [{"codex": None, "claude": str(other)}]
+    settled(here)
+    assert person("") == 0
+    assert here.starts == 1 and "Ready: 2 agents" in capsys.readouterr().out
+
+
 def test_an_agent_that_is_not_signed_in_restarts_nothing(two, here, person, agents, monkeypatch):
     here.finds = [{"codex": True, "claude": False}]
     settled(here, team=dict.fromkeys(config.TEAM, "codex"))
@@ -587,7 +644,8 @@ def test_a_typed_repository_that_holds_others_is_a_folder_to_look_in_too(here, p
     add_repo("work/shop/plugins/cards")
     assert person("~/work/shop", "") == 0
     assert config.load().roots == config.load().extra == [shop]
-    assert "Found 2 projects." in capsys.readouterr().out
+    output = capsys.readouterr().out
+    assert "  Looking through ~/work/shop...\n" in output and "Found 2 projects." in output
     assert person("") == 0
     assert capsys.readouterr().out.count("Retep looks in ~/work/shop\n") == 1
 

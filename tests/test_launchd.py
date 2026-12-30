@@ -1,5 +1,6 @@
 import os
 import plistlib
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -379,6 +380,29 @@ def test_a_failed_start_puts_back_only_the_one_that_counts(agents, new_home, old
     assert contents(agents) == {kept + ".plist": before[kept + ".plist"]}
 
 
+def two_claudes(monkeypatch, tmp_path):
+    """An old Claude Code beside Codex, and a new one that the shell finds first."""
+    for name in ("new", "old"):
+        (tmp_path / name).mkdir()
+        make_script(tmp_path / name / "claude", "exit 0")
+    make_script(tmp_path / "old" / "codex", "exit 0")
+    monkeypatch.setenv("PATH", f"{tmp_path / 'new'}:{tmp_path / 'old'}:/usr/bin:/bin")
+
+
+def test_the_service_finds_the_same_program_as_the_shell(monkeypatch, tmp_path):
+    two_claudes(monkeypatch, tmp_path)
+    found = shutil.which("claude", path=":".join(launchd.search_path()))
+    assert found == str(tmp_path / "new" / "claude")
+    assert launchd.left_out("claude", exactly=True) is None
+
+
+def test_a_folder_left_out_is_named_though_another_has_the_program(monkeypatch, tmp_path):
+    two_claudes(monkeypatch, tmp_path)
+    (tmp_path / "new").chmod(0o775)
+    assert launchd.left_out("claude") is None
+    assert f"It leaves out {tmp_path / 'new'}, because others" in launchd.left_out("claude", exactly=True)
+
+
 @pytest.mark.parametrize("has_old", [True, False])
 def test_a_new_service_that_may_still_run_is_told_and_can_be_ended(agents, has_old):
     if has_old:
@@ -518,7 +542,8 @@ def test_search_path_begins_where_the_shell_finds_the_programs(tmp_path, monkeyp
     uv = make_programs(tmp_path / "uv", "uv", "node")
     unrelated = make_programs(tmp_path / "unrelated", "other")
     monkeypatch.setenv("PATH", f"{unrelated}:{uv}:{claude}:{current}")
-    expected = [str(current), str(claude), str(uv), *fixed_folders()]
+    # In the order of the PATH, so that the service finds the same node as the shell.
+    expected = [str(uv), str(claude), str(current), *fixed_folders()]
     assert launchd.search_path() == expected
     data = plistlib.loads(launchd.plist())
     assert data["EnvironmentVariables"]["PATH"] == ":".join(expected)

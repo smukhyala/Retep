@@ -244,6 +244,8 @@ def _with_typed(settings: Config, typed: str) -> Config:
         roots = chosen.roots
         folders.add(chosen, folder)
         if folders.is_repository(folder):
+            # In a large one this takes a while.
+            print(f"  Looking through {_short(folder)}...", flush=True)
             if not folders.holds_repositories(folder, chosen.exclude):
                 chosen.roots = roots
             chosen.extra = [*chosen.extra, folder]

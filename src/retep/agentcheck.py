@@ -90,27 +90,48 @@ def is_usable(standing: Standing) -> bool:
     return standing.state in ("ready", "unknown")
 
 
-def unfound(standings: list[Standing], found: dict[str, bool]) -> list[str]:
-    """Return the agents that are here and that the daemon does not find, so that it refuses their jobs.
+def unfound(standings: list[Standing], health: dict) -> dict[str, str | None]:
+    """Return the agents that are here and whose jobs the daemon refuses, because it does not find them.
 
-    found is "agents" of GET /health. A daemon from before does not say, so then it is empty.
+    health is what GET /health answered. With each is the path of an older one that the daemon
+    finds instead, or None. A daemon from before may not say what it finds, or where.
     """
-    names = []
+    names = {}
     for standing in standings:
-        if standing.state != "missing" and found.get(standing.name) is False:
-            names.append(standing.name)
+        if standing.state == "missing":
+            continue
+        if health.get("agents", {}).get(standing.name) is False:
+            names[standing.name] = None
+        elif standing.name == "claude" and standing.state != "too_old":
+            program = health.get("programs", {}).get("claude")
+            if program is not None and _is_older_claude(program):
+                names["claude"] = program
     return names
 
 
-def unfound_advice(name: str) -> str:
-    """Return one line about an agent that the daemon does not find, with what helps."""
+def _is_older_claude(program: str) -> bool:
+    """Say whether the daemon's Claude Code is another one than this process finds, and too old."""
+    if program == str(claude_cli.find_claude()):
+        return False
+    limit = time.monotonic() + SECONDS - ENDING_SECONDS
+
+    def read_version(command: list[str]) -> str:
+        return _ask(command, limit, threading.Event())[1]
+
+    # One that does not say its version may be fine, so it does not count.
+    return claude_cli.version_problem(Path(program), read_version) not in (None, claude_cli.NO_VERSION)
+
+
+def unfound_advice(name: str, older: str | None = None) -> str:
+    """Return one line about an agent of unfound, with what helps."""
     # The service has the PATH of its definition, any other daemon that of its shell.
     if launchd.installed_label() is None:
         advice = "Run: retep daemon restart"
     else:
         # Installing again does not help while it leaves out the agent's folder.
-        advice = launchd.left_out(name) or "Run: retep daemon install"
-    return render.clean(f"Retep's background service does not find {name}. {advice}")
+        advice = launchd.left_out(name, exactly=older is not None) or "Run: retep daemon install"
+    what = f"does not find {name}" if older is None else f"finds an older {name}, {older}, which is too old"
+    return render.clean(f"Retep's background service {what}. {advice}")
 
 
 def _results(asked: list[Future]) -> list[Standing]:

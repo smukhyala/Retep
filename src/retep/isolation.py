@@ -68,6 +68,10 @@ class IsolationError(Exception):
     passes = False
 
 
+class NoCommit(IsolationError):
+    """The repository has no commit yet, so there is nothing to start from."""
+
+
 class WorktreesBusy(IsolationError):
     """Another copy of the project is being made or deleted. Nothing was done, so try again."""
 
@@ -829,7 +833,8 @@ def _base(project: Project, from_ref: str | None) -> tuple[str, str]:
         try:
             commit_id = _line(project.path, ["rev-parse", "--verify", "HEAD^{commit}"])
         except GitError as error:
-            raise IsolationError(f"{project.name} has no commit to start from.") from error
+            kind = NoCommit if _is_unborn(project.path) else IsolationError
+            raise kind(f"{project.name} has no commit to start from.") from error
         # The branch, or "HEAD" when none is checked out.
         return _line(project.path, ["rev-parse", "--abbrev-ref", "HEAD"]), commit_id
     shown = redact(" ".join(from_ref.split()))
@@ -840,6 +845,15 @@ def _base(project: Project, from_ref: str | None) -> tuple[str, str]:
     except GitError as error:
         raise IsolationError(f'{project.name} has no branch or commit "{shown}".') from error
     return from_ref, commit_id
+
+
+def _is_unborn(path: Path) -> bool:
+    """Say whether the branch that is checked out has no commit yet. If git cannot say, it has."""
+    try:
+        branch = _line(path, ["symbolic-ref", "HEAD"])
+        return _line(path, ["for-each-ref", "--format=%(refname)", branch]) == ""
+    except GitError:
+        return False
 
 
 def _start(project: Project, from_ref: str | None) -> Start:

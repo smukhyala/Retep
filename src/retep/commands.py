@@ -427,8 +427,8 @@ def run_doctor(args: list[str], as_json: bool) -> int:
         raise UsageError("doctor [--json]")
     checks = []
     phone_checks = []
-    # Which agents the daemon finds. One from before does not say.
-    found = {}
+    # What the daemon says of itself, if it runs.
+    health = {}
 
     try:
         loaded = config.load()
@@ -458,7 +458,6 @@ def run_doctor(args: list[str], as_json: bool) -> int:
         if health.get("code") != launcher.code_version():
             detail += f"; {OTHER_CODE}"
         checks.append(_check("daemon", True, detail))
-        found = health.get("agents", {})
         phone_checks = phonecommands.checks()
 
     # Only the file is looked at: the database belongs to the daemon.
@@ -481,7 +480,7 @@ def run_doctor(args: list[str], as_json: bool) -> int:
         checks.append(_check("uv", False, detail))
 
     standings = agentcheck.check_all()
-    unfound = agentcheck.unfound(standings, found)
+    unfound = agentcheck.unfound(standings, health)
     usable = []
     # Those that also get jobs, as far as the daemon says.
     startable = []
@@ -497,8 +496,8 @@ def run_doctor(args: list[str], as_json: bool) -> int:
         check = _check(standing.name, standing.state == "ready", detail)
         check["state"] = standing.state
         checks.append(check)
-    for name in unfound:
-        checks.append(_check("service", False, agentcheck.unfound_advice(name)))
+    for name, older in unfound.items():
+        checks.append(_check("service", False, agentcheck.unfound_advice(name, older)))
 
     for name, ok, detail in phone_checks:
         checks.append(_check(name, ok, detail))

@@ -8,8 +8,9 @@ import pytest
 from conftest import git, make_repo, someone_elses_branch
 from fastapi.testclient import TestClient
 
-from retep import attemptfiles, daemon, paths, refresh, refresher, setup_commands, setupcheck, waiting
+from retep import attemptfiles, daemon, isolation, paths, refresh, refresher, setup_commands, setupcheck, waiting
 from retep.config import Config
+from retep.gitio import GitError
 from retep.isolation import IsolationError
 from retep.models import Attempt, Checkout, FoundProject, JobEvent, JobRequest, Report
 from retep.planlimit import UsedUp
@@ -152,6 +153,26 @@ def test_setup_says_whether_there_is_a_commit(client, app_repo):
     assert client.get("/projects/setup", params={"name": "app"}).json()["has_commit"] is False
 
 
+@pytest.mark.parametrize("trouble", ["every git fails", "HEAD is damaged"])
+def test_trouble_with_git_is_not_taken_for_no_commit(client, app_repo, monkeypatch, trouble):
+    if trouble == "HEAD is damaged":
+        (app_repo / ".git" / "HEAD").write_text("a" * 40 + "\n")
+    else:
+
+        def fail(*args, **kwargs):
+            raise GitError("git rev-parse timed out after 10 s")
+
+        monkeypatch.setattr(isolation, "run_git", fail)
+    assert client.get("/projects/setup", params={"name": "app"}).json()["has_commit"] is True
+
+
+def test_a_folder_has_no_commit(client, store, tmp_path):
+    folder = tmp_path / "notes"
+    folder.mkdir()
+    store.sync_projects([FoundProject("key", "folder", folder, None, [Checkout(folder, True, 1.0)])])
+    assert client.get("/projects/setup", params={"name": "notes"}).json()["has_commit"] is False
+
+
 def test_setup_allow_and_disallow(client, jobs, store, app_folder, monkeypatch):
     monkeypatch.setattr(shutil, "which", lambda name: None)
     project = store.projects()[0]
@@ -164,7 +185,7 @@ def test_setup_allow_and_disallow(client, jobs, store, app_folder, monkeypatch):
         "setup_command": None,
         "proposed": "uv sync",
         "agent_problem": None,
-        "has_commit": False,
+        "has_commit": True,
         "missing_program": "uv",
     }
     asked = client.get("/projects/setup", params={"name": "app", "agent": "claude"}).json()

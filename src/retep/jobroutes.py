@@ -11,7 +11,8 @@ Routes, all JSON. This is the contract between daemon and commands:
                                   setup_commands.propose suggests now. agent_problem says why
                                   this agent, or without one the default, takes no jobs there.
                                   Without a commit, no job can start in a repository, and
-                                  has_commit is false for a folder too. missing_program is the
+                                  has_commit is false for a folder too. It is true if git
+                                  cannot say. missing_program is the
                                   first program of proposed, if the daemon does not find it
     GET  /projects/start?name=&from=
                                   {"commit": str | null, "is_own": bool,
@@ -450,11 +451,15 @@ def _present_project(store: Store, name: str, look: Callable | None) -> Project:
 
 
 def _has_commit(project: Project) -> bool:
-    """Say whether a job without a ref would have a commit to start from."""
+    """Say whether a job without a ref would have a commit to start from, unless git cannot say."""
+    if project.kind != "git":
+        return False
     try:
         isolation.start_commit(project, None)
-    except isolation.IsolationError:
+    except isolation.NoCommit:
         return False
+    except isolation.IsolationError:
+        return True
     return True
 
 

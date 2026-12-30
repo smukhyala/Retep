@@ -160,9 +160,14 @@ def as_jobs_find_them(standings: list[Standing]) -> list[Standing]:
     lost = _lost(standings)
     may_restart = launchd.installed_label() is None and not os.environ.get(launcher.OFF_SWITCH)
     if lost and may_restart:
-        names = " and ".join(TITLES[name] for name in lost)
+        reasons = []
+        for name, older in lost.items():
+            if older is None:
+                reasons.append(f"does not find {TITLES[name]} yet")
+            else:
+                reasons.append(f"finds an older {TITLES[name]}, {clean(older)}")
         print(
-            f"  Retep's background process does not find {names} yet, so it is started again. Running jobs go on.",
+            f"  Retep's background process {' and '.join(reasons)}, so it is started again. Running jobs go on.",
             flush=True,
         )
         launcher.restart(quietly=True)
@@ -170,21 +175,20 @@ def as_jobs_find_them(standings: list[Standing]) -> list[Standing]:
     found = []
     for standing in standings:
         if standing.name in lost:
-            advice = agentcheck.unfound_advice(standing.name)
+            advice = agentcheck.unfound_advice(standing.name, lost[standing.name])
             print(f"  ! {TITLES[standing.name]:<8} {advice}")
             standing = Standing(standing.name, "unfound", advice)
         found.append(standing)
     return found
 
 
-def _lost(standings: list[Standing]) -> list[str]:
-    """Return the usable agents that the daemon does not find."""
-    usable = usable_names(standings)
-    lost = []
-    for name in agentcheck.unfound(standings, client.Client().get("/health").get("agents", {})):
-        if name in usable:
-            lost.append(name)
-    return lost
+def _lost(standings: list[Standing]) -> dict[str, str | None]:
+    """Return the usable ones of agentcheck.unfound."""
+    usable = []
+    for standing in standings:
+        if agentcheck.is_usable(standing):
+            usable.append(standing)
+    return agentcheck.unfound(usable, client.Client().get("/health"))
 
 
 def usable_names(standings: list[Standing]) -> list[str]:

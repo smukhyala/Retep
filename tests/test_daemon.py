@@ -190,6 +190,8 @@ def test_health_says_which_agents_the_daemon_finds(store, tmp_path, monkeypatch)
     monkeypatch.setenv("PATH", str(tmp_path))
     client = make_client(store)
     assert client.get("/health").json()["agents"] == {"codex": False, "claude": True}
+    claude = str((tmp_path / "claude").resolve())
+    assert client.get("/health").json()["programs"] == {"codex": None, "claude": claude}
     # One that is installed later is found without a restart.
     make_script(tmp_path / "codex", f"touch {ran}")
     assert client.get("/health").json()["agents"] == {"codex": True, "claude": True}
