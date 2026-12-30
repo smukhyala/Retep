@@ -399,7 +399,8 @@ def test_a_new_service_that_may_still_run_is_told_and_can_be_ended(agents, has_o
     with pytest.raises(launchd.LaunchdError) as caught:
         launchd.install(agree, folder=agents, run=hanging)
     assert "bootstrap did not finish." in str(caught.value)
-    told = "The new service may still be running. To end it, run: retep daemon uninstall"
+    told = "To end it, run: retep daemon uninstall, then: retep daemon install"
+    assert "The new service may still be running." in str(caught.value)
     assert str(caught.value).endswith(told)
     assert hanging.labels == {NEW} and not (agents / (NEW + ".plist")).exists()
     # Its file is gone, and it is unloaded all the same.

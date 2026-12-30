@@ -17,6 +17,7 @@ from retep import (
     config,
     daemon,
     launchd,
+    launcher,
     paths,
     pythonchoice,
     render,
@@ -390,6 +391,8 @@ def launchctl(monkeypatch):
     stand_in = FakeLaunchctl()
     monkeypatch.setattr(launchd, "run_launchctl", stand_in)
     monkeypatch.setattr(launchd, "RETRY_SECONDS", 0)
+    # The temporary home of a test has a longer path than a person's.
+    monkeypatch.setattr(launcher, "check_path", lambda: None)
     return stand_in
 
 

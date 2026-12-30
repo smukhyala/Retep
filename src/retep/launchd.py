@@ -198,7 +198,7 @@ def install(
             if label != kept and file in earlier and not file.exists():
                 message += f" Removed: {label}."
         if may_run:
-            message += " The new service may still be running. To end it, run: retep daemon uninstall"
+            message += " The new service may still be running. To end it, run: retep daemon uninstall, then: retep daemon install"
         raise LaunchdError(message) from error
     return True
 

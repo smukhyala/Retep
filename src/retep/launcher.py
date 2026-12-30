@@ -77,8 +77,16 @@ def listens(path: Path) -> bool:
     return True
 
 
+def check_path() -> None:
+    """Raise LaunchFailed if the daemon's socket would have too long a path."""
+    problem = paths.socket_problem()
+    if problem is not None:
+        raise LaunchFailed(problem)
+
+
 def check_can_start() -> None:
     """Raise unless this process may start a daemon and there are settings for it."""
+    check_path()
     if os.environ.get(processes.MARKER):
         # It would belong to that job, and end with it.
         raise LaunchFailed("A job cannot start Retep's daemon.")
@@ -160,6 +168,16 @@ def stop() -> bool:
             return True
         time.sleep(POLL_SECONDS)
     raise LaunchFailed("The daemon did not stop in time.")
+
+
+def restart(quietly: bool = False) -> None:
+    """End the daemon, if one runs, and start one with what this process has on its PATH."""
+    # While the old one still runs.
+    check_can_start()
+    stop()
+    # The login service may have started the next one already.
+    if not is_running():
+        start(quietly)
 
 
 def _pid() -> int | None:

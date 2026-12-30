@@ -397,6 +397,9 @@ def serve() -> None:
     config = settings.load()
     if config is None:
         raise SystemExit("Retep is not set up. Run `retep init` first.")
+    problem = paths.socket_problem()
+    if problem is not None:
+        raise SystemExit(problem)
     path = paths.socket_path()
     try:
         with _clean_up_on_terminate(), _only_daemon():

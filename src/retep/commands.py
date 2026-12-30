@@ -547,6 +547,7 @@ def run_daemon(args: list[str], as_json: bool) -> int:
             if config.load() is None:
                 _complain("Retep is not set up. Run `retep init` first.")
                 return 1
+            launcher.check_path()
             out = sys.stderr if as_json else sys.stdout
 
             def agree(definition: str) -> bool:
@@ -589,11 +590,10 @@ def _control_daemon(action: str, as_json: bool) -> int:
         _complain("The login service would start it again. Remove that: retep daemon uninstall")
         return 1
     if action == "restart":
-        # While the old one still runs.
-        launcher.check_can_start()
-    if action in ("stop", "restart"):
+        launcher.restart()
+    elif action == "stop":
         launcher.stop()
-    if action in ("start", "restart") and not launcher.is_running():
+    elif action == "start" and not launcher.is_running():
         launcher.start()
     pid = None
     if launcher.is_running():

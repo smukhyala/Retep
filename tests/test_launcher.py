@@ -13,7 +13,7 @@ from conftest import make_repo
 from machine import RETEP, Machine, wait_until
 from test_interface import Terminal
 
-from retep import client, commands, launchd, launcher, paths, processes
+from retep import client, commands, daemon, launchd, launcher, paths, processes
 from retep import config as settings
 from retep.config import Config
 
@@ -147,7 +147,36 @@ def test_the_shell_session_does_not_reach_the_daemon(monkeypatch):
     assert os.path.isabs(passed["RETEP_HOME"])
 
 
-def test_an_installed_service_is_started_instead(retep_home, monkeypatch):
+def test_too_long_a_path_is_one_clear_line(machine, tmp_path):
+    folder = tmp_path / ("x" * 100)
+    folder.mkdir()
+    (folder / "config.toml").write_text(settings.file().read_text())
+    machine.environment["RETEP_HOME"] = str(folder)
+    for command in (["projects"], ["daemon", "start"], ["daemon", "run"], ["daemon", "install"]):
+        result = machine.cli(*command)
+        lines = result.stderr.strip().splitlines()
+        assert result.returncode in (1, 3) and len(lines) == 1, (command, result.stderr)
+        assert str(folder) in lines[0] and "set RETEP_HOME to a shorter folder" in lines[0]
+    machine.environment["RETEP_HOME"] = str(machine.retep_home)
+
+
+@pytest.mark.parametrize("letters, fits", [(103, True), (104, False)])
+def test_the_longest_path_is_what_a_socket_takes(short_home, monkeypatch, letters, fits):
+    folder = short_home.resolve() / ("x" * (letters - len(str(short_home.resolve() / "x" / "retep.sock")) + 1))
+    monkeypatch.setenv("RETEP_HOME", str(folder))
+    folder.mkdir()
+    assert len(str(paths.socket_path())) == letters
+    if fits:
+        launcher.check_path()
+        daemon.bind_socket(paths.socket_path()).close()
+        return
+    with pytest.raises(launcher.LaunchFailed):
+        launcher.check_path()
+    with pytest.raises(OSError, match="too long"):
+        daemon.bind_socket(paths.socket_path())
+
+
+def test_an_installed_service_is_started_instead(short_home, monkeypatch):
     settings.save(Config(roots=[], exclude=[]))
     kicked = []
 
