@@ -1,0 +1,23 @@
+README.md
+  s_cf231f9faca03d::t_0a7f100e202f7c 15,21-25,28-29,31,34-51,74,146,148
+docs/what-retep-touches.md
+  s_cf231f9faca03d::t_87fc4c24a15f43 1-120
+tests/test_guide.py
+  s_cf231f9faca03d::t_153a509e36d4bc 85-93
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "b2f4181800bb68952a7cfc672fd66421e485a191",
+  "prompts": {},
+  "sessions": {
+    "s_cf231f9faca03d": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "c142e07a-27ee-46de-bbef-672b9981d095",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "smukhyala <smukhyala@gmail.com>"
+    }
+  }
+}
