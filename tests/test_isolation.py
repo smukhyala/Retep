@@ -840,7 +840,9 @@ def test_what_cannot_be_put_back_is_kept_and_named(moved, monkeypatch):
 def test_no_code_deletes_a_folder():
     """Any that has to is a decision, not an oversight.
 
-    There is one: the copy of a setup check, in which nobody worked, is removed by git.
+    There are two. The copy of a setup check, in which nobody worked, is removed by git. And the
+    short temporary folder of a job is removed when its attempt ends: it holds temporary files
+    only, in a place that all programs share, where nothing else of Retep's would clear it.
     """
     source = Path(isolation.__file__).parent
     found = []
@@ -849,7 +851,7 @@ def test_no_code_deletes_a_folder():
             found.append(file.name)
         if file.name in ("isolation.py", "copies.py", "jobwork.py", "paths.py") and "os.rename(" in file.read_text():
             found.append(file.name)
-    assert found == ["isolation.py"]
+    assert found == ["isolation.py", "paths.py"]
     text = (source / "isolation.py").read_text()
     assert text.count('"worktree", "remove"') == 1
     assert '"worktree", "remove"' in text.split("def delete_copy(")[1].split("\ndef ")[0]
@@ -861,6 +863,21 @@ def test_no_code_deletes_a_folder():
         if count:
             called[file.name] = count
     assert called == {"isolation.py": 1, "setupcheck.py": 1}
+
+    text = (source / "paths.py").read_text()
+    assert text.count("rmtree") == 1
+    # Below a folder that is open already, so that nobody can exchange what is above it.
+    assert "shutil.rmtree(job_id, dir_fd=above)" in text.split("def remove_short_temporary_folder(")[1].split("\ndef ")[0]
+    assert not re.search(r"\brmdir\(|removedirs|os\.rename\(|\"worktree\", \"remove\"|\"clean\", \"-", text)
+    # Only the runner calls it, in one place, for an attempt that is over.
+    called = {}
+    for file in sorted(source.rglob("*.py")):
+        count = file.read_text().count("remove_short_temporary_folder")
+        if count:
+            called[file.name] = count
+    assert called == {"paths.py": 1, "runner.py": 1}
+    text = (source / "runner.py").read_text()
+    assert "remove_short_temporary_folder(" in text.split("def _remove_short_folder(")[1].split("\ndef ")[0]
 
 
 def test_delete_copy_takes_no_copy_of_a_job(tmp_path, retep_home):
