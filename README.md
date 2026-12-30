@@ -22,7 +22,7 @@ You need:
 
 - a Mac with git. Retep is for macOS only.
 - [uv](https://docs.astral.sh/uv/), which also gets Python 3.13 if it is missing.
-- Codex or Claude Code (2.1.355 or newer), with a plan. Both is better: then one checks the other's work.
+- [Codex](https://learn.chatgpt.com/docs/codex/cli) or [Claude Code](https://code.claude.com/docs/en/setup) (2.1.355 or newer), with a plan. Both is better: then one checks the other's work.
 
 ```sh
 git clone https://github.com/smukhyala/Retep.git
@@ -38,12 +38,21 @@ If `retep` is not found, run `uv tool update-shell` and open a new terminal.
 - A project's setup command, such as `npm ci`, runs as you, with the network and outside the agents' limits. Allow only projects whose code you trust.
 - Jobs use up your plan. `retep run` starts a team of agents, which may use up to one million new tokens. `--limit 300k` lowers that, and `--solo` uses one agent.
 
-A small first job is one agent that only reads. The second one changes a copy, and `retep review` shows you what it did:
+A small first job is one agent that only reads:
 
 ```sh
+retep projects                 # the names of your projects
 retep run <project> "Explain how the tests are organised" --profile read --limit 300k
+retep watch <id>               # wait for it; `run` prints the ID
+retep jobs <id>                # its answer
+```
+
+The next one changes a copy. When it has ended, `retep review` shows what it did:
+
+```sh
 retep run <project> "Fix a typo in the README" --solo --limit 300k
-retep review
+retep watch <id>
+retep review <id>
 ```
 
 `retep` alone opens the interface, and `retep guide` shows what else there is.
@@ -161,7 +170,7 @@ retep watch <id>
 - In a terminal, `run` does not refuse a project that is not allowed yet: it asks what `projects allow` asks, and after a yes starts your task. In a folder without a repository, a job that is to edit lists the repositories inside, and the folder itself for reading only. Without a terminal, or with `--json`, `run` refuses both.
 - An editing job is done by a team: an agent plans it, one to four do the parts, and others test and review the result. Problems go back to the workers at most twice; after that the job is shown as "stuck", with what was tried. Codex works and tests, and Claude plans and reviews, unless `[team]` in `config.toml` says otherwise. `--solo` uses one agent, which is faster, but nobody else checks its work. Jobs from the phone, those the to-do list starts by itself, and `do` on a project or pull request use one agent too.
 - `--limit 300k` stops a job at that many new tokens, over all its agents, and keeps the work so far. Without it, the limit is `job_tokens` in `config.toml`, which is 1,000,000.
-- In a repository, each job works in its own worktree on the branch `retep/<id>`. It starts from the last commit, so uncommitted changes are not included. Retep commits the result there, and never pushes, merges or touches your main folder.
+- In a repository, each job works in its own worktree on the branch `retep/<id>`. It starts from the last commit, so uncommitted changes are not included. Retep commits the result there. It never merges or touches your main folder, and never pushes unless you agree to a pull request in `retep review`.
 - A folder without a repository allows only `--profile read`, and only Codex.
 - Claude Code needs version 2.1.355 or newer, signed in. Set `default_agent = "claude"` in `config.toml` to use it for every job with one agent. It takes no jobs from the phone yet. Its log does not show how a command ended.
 - Two agents work at once and the rest wait. Change `max_jobs` in `config.toml` for more.

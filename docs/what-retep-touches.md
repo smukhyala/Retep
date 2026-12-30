@@ -34,24 +34,39 @@ Agents work only in projects you allowed. In a repository, each agent has a copy
 - The git data is the whole history with all branches, and `.git/config`. A password in a remote's address can be read there. So can a committed `.env`.
 - The rest of your home folder, other projects and `~/.retep` itself are closed to both.
 
+Agents can also start without you at the Mac. Both ways are off at first, and use only projects you allowed. The project's setup command then runs with nobody there, and only on commits that count as your own.
+
+- After `retep todo auto jobs on`, up to three jobs a day start by themselves, for to-dos you typed. They only read.
+- After `retep inbox on`, anybody with access to that iCloud account can hand in jobs, also ones that edit.
+
 ## What runs as you
 
 These run with all your rights and the network, outside the limits above:
 
 - **The setup command** of a project, such as `npm ci`. It is shown when you allow the project, and runs in a repository's copy before the agent starts, also with `--profile read`. In a team it runs once in each copy that works or tests. It runs by itself only on commits in your own branches or the default branch of `origin`. For others, `retep run` asks first. `retep projects check` runs it too.
 - **The tests in `retep review`.** They run what the agent wrote, so read the changes first. Retep asks before it runs them.
+- **Your git's `pre-push` hook,** in your real folder, when you agree to a pull request in `retep review`. Retep turns hooks off for its own work in the copies.
 - **Git filters** from your own git settings, such as Git LFS, when a copy is made.
 - **Sessions you open** with `retep handoff` or by going on with an old one. They are ordinary sessions in your real folder, with your own settings.
+
+A background process of Retep's also runs as you. The first command that needs it starts it, and it stays until the Mac restarts or you stop it. It looks at your projects every five minutes.
 
 ## What leaves this Mac, and to whom
 
 Retep has no server of its own and sends nothing to its author.
 
-- **OpenAI or Anthropic, with every job:** your task, your notes from `retep remember`, and whatever the agent reads in the project. With both agents ready, a team uses both companies. `--agent codex` or `--agent claude` keeps a job to one. `retep usage` and `retep watch` ask both what is left of your plans.
-- **OpenAI, through Codex:** with `retep ask` and `retep status --explain`, facts about your projects and jobs. With `retep ask --personal`, also to-dos, events, mail subjects and senders, assignments, and the names of course files and notes. With `retep work`, `retep todo add` and `retep harvest`, the text itself. With `retep todo auto mail on` or `retep todo auto granola on`, both off at first, the text of mail or meeting notes.
-- **The other agent's company, with `retep handoff`:** parts of the session and your uncommitted changes, after asking. `--show` prints them first.
+- **OpenAI or Anthropic, with every job:** your task, your notes from `retep remember`, and whatever the agent reads in the project. With both agents ready, a team uses both companies. `--agent codex` or `--agent claude` keeps a job to one. Both are also asked what is left of your plans: by jobs of a team, `retep usage` and `retep watch`, and by itself after `retep notify on` or `retep todo auto jobs on`.
+- **OpenAI, through Codex, when you ask something:**
+  - `retep status --explain` sends facts about your active projects.
+  - `retep ask` sends those, your notes from `retep remember`, and the tasks and report summaries of up to 20 jobs.
+  - `retep ask --personal` adds open to-dos, events, mail subjects and senders, assignments, and the names of courses, course files and meeting notes.
+- **OpenAI, through Codex, to find to-dos.** Each of these also sends the names of your projects and of your lists.
+  - `retep work` and `retep todo add` send what you type, and the open to-dos you typed before.
+  - `retep harvest` sends the text you give it, and the open to-dos that you typed or that came from such a text.
+  - `retep todo auto mail on` and `retep todo auto granola on`, both off at first, send the text of new Primary mail or meeting notes. With it go the titles of all open to-dos, Canvas work included, and of those finished or deleted in the last 30 days.
+- **The other agent's company, with `retep handoff`:** parts of the session, your notes and your uncommitted changes, after asking. `--show` prints them first.
 - **Your own sessions' company, after `retep context setup`:** your notes, recent jobs and the to-dos you typed.
-- **GitHub, Google, Canvas and Granola:** requests to read. GitHub also gets the branch and pull request you agree to.
+- **GitHub, Google, Canvas and Granola:** requests to read. GitHub also gets the branch and pull request you agree to. The pull request holds the first line of your task and the agent's summary. The question before it does not show that summary.
 - **Apple, after `retep inbox on`:** results of phone jobs and the names of allowed projects, through iCloud Drive.
 - Retep masks passwords and keys that it recognises in what it sends itself. It cannot do that for what an agent reads.
 
@@ -81,16 +96,19 @@ Retep has no server of its own and sends nothing to its author.
 
 Keep this order: the first commands need Retep, and the later ones take it away. **Steps 3 and 4 delete work that you have not merged.**
 
-1. End the jobs, and undo what you turned on. Skip what you never used, and leave every open `retep`. `retep connect google off` wants the address if there are several accounts.
+1. End the jobs, and undo what you turned on. Skip what you never used, and close every open `retep` window with `/quit`. `retep status` shows every job that runs or waits, however old; `retep jobs` shows only the latest 50. Jobs under NEEDS YOU do nothing until you answer, so they can stay. `retep connect google off` wants the address if there are several accounts.
 
    ```sh
-   retep jobs                    # then, for each that runs or waits: retep stop <id>
+   retep inbox off               # first, so that no new jobs arrive
+   retep todo auto jobs off
+   retep status                  # then, for each job under RUNNING: retep stop <id>
    retep connect google off
-   retep connect canvas off      # the token itself is deleted in Canvas
-   retep connect granola off     # the key itself is revoked in Granola
-   retep inbox off
+   retep connect canvas off
+   retep connect granola off
    retep context setup off
    ```
+
+   This takes the Canvas token and the Granola key off this Mac, but both stay valid. Delete the token yourself in Canvas, under Account > Settings, and revoke the key in Granola.
 
 2. End the background service. Use no other `retep` command after this, because it could start again.
 
