@@ -63,7 +63,8 @@ AWAY = (
 SETUP_WARNING = (
     "An agent works on a copy and cannot push or merge. First, a project's setup command",
     "runs as you, with the network and outside that protection. Choose only projects",
-    "whose code you trust.",
+    "whose code you trust. Setup also runs for jobs that only read, and in a team once",
+    "in each copy.",
 )
 
 

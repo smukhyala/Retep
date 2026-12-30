@@ -5,10 +5,14 @@ Routes, all JSON. This is the contract between daemon and commands:
     GET  /projects/setup?name=&agent=
                                   {"name", "path", "kind": "git" | "folder", "allowed": bool,
                                    "setup_command": str | null,
-                                   "proposed": str | null, "agent_problem": str | null}
+                                   "proposed": str | null, "agent_problem": str | null,
+                                   "has_commit": bool, "missing_program": str | null}
                                   setup_command is the saved one, proposed the one that
                                   setup_commands.propose suggests now. agent_problem says why
-                                  this agent, or without one the default, takes no jobs there
+                                  this agent, or without one the default, takes no jobs there.
+                                  Without a commit, no job can start in a repository, and
+                                  has_commit is false for a folder too. missing_program is the
+                                  first program of proposed, if the daemon does not find it
     GET  /projects/start?name=&from=
                                   {"commit": str | null, "is_own": bool,
                                    "setup_command": str | null}
@@ -206,14 +210,17 @@ def add_routes(
         def work() -> dict:
             project = _present_project(store, name, look)
             allowed, command = jobs.permission(project.id)
+            proposed = setup_commands.propose(project.path)
             return {
                 "name": project.name,
                 "path": str(project.path),
                 "kind": project.kind,
                 "allowed": allowed,
                 "setup_command": command,
-                "proposed": setup_commands.propose(project.path),
+                "proposed": proposed,
                 "agent_problem": runner.agent_problem(project, agent),
+                "has_commit": _has_commit(project),
+                "missing_program": None if proposed is None else setup_commands.missing_program(proposed),
             }
 
         return _answer(work)
@@ -440,6 +447,15 @@ def _present_project(store: Store, name: str, look: Callable | None) -> Project:
     if project.missing:
         raise ValueError(f"{name} is missing from {project.path}.")
     return project
+
+
+def _has_commit(project: Project) -> bool:
+    """Say whether a job without a ref would have a commit to start from."""
+    try:
+        isolation.start_commit(project, None)
+    except isolation.IsolationError:
+        return False
+    return True
 
 
 def _permission(project: Project, allowed: bool, setup_command: str | None) -> dict:

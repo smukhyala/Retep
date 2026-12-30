@@ -1,5 +1,6 @@
 import json
 import secrets
+import shutil
 import threading
 from dataclasses import asdict
 
@@ -145,7 +146,14 @@ def test_a_yes_to_setup_is_passed_on(client, app_folder):
     assert submit(client)["job"]["setup_commit"] is None
 
 
-def test_setup_allow_and_disallow(client, jobs, store, app_folder):
+def test_setup_says_whether_there_is_a_commit(client, app_repo):
+    assert client.get("/projects/setup", params={"name": "app"}).json()["has_commit"] is True
+    git(app_repo, "checkout", "--quiet", "--orphan", "new")
+    assert client.get("/projects/setup", params={"name": "app"}).json()["has_commit"] is False
+
+
+def test_setup_allow_and_disallow(client, jobs, store, app_folder, monkeypatch):
+    monkeypatch.setattr(shutil, "which", lambda name: None)
     project = store.projects()[0]
     before = client.get("/projects/setup", params={"name": "app"}).json()
     assert before == {
@@ -156,6 +164,8 @@ def test_setup_allow_and_disallow(client, jobs, store, app_folder):
         "setup_command": None,
         "proposed": "uv sync",
         "agent_problem": None,
+        "has_commit": False,
+        "missing_program": "uv",
     }
     asked = client.get("/projects/setup", params={"name": "app", "agent": "claude"}).json()
     assert asked == {**before, "agent_problem": "claude takes no jobs in app."}

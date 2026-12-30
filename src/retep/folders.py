@@ -17,7 +17,7 @@ A request that cannot be done answers 400 with {"detail": "<one line to show>"}.
 import os
 from pathlib import Path
 
-from retep import liveconfig, paths
+from retep import discovery, liveconfig, paths
 from retep.config import Config
 from retep.store import Store
 
@@ -86,6 +86,15 @@ def is_repository(folder: Path) -> bool:
         return (folder / ".git").exists()
     except OSError:
         return False
+
+
+def holds_repositories(folder: Path, exclude: list[Path]) -> bool:
+    """Say whether Retep would find other repositories in a repository, if it looked there."""
+    around = Config(roots=[folder], exclude=exclude, extra=[folder])
+    for project in discovery.discover(around, []):
+        if project.kind == "git" and project.path != folder:
+            return True
+    return False
 
 
 def describe(config: Config, store: Store) -> dict:

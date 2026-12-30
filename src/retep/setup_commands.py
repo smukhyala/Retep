@@ -1,5 +1,6 @@
 """Proposes the command that installs a project's dependencies."""
 
+import shutil
 from pathlib import Path
 
 PIP_COMMAND = "python3 -m venv .venv && .venv/bin/pip install -r requirements.txt"
@@ -31,6 +32,12 @@ def propose(folder: Path) -> str | None:
     if not commands:
         return None
     return " && ".join(commands)
+
+
+def missing_program(command: str) -> str | None:
+    """Return the first program of a command that propose returned if it is not on the PATH, or None."""
+    program = command.split()[0]
+    return program if shutil.which(program) is None else None
 
 
 def _first_match(folder: Path, rules: list[tuple[str, str]]) -> str | None:
