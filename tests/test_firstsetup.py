@@ -7,6 +7,7 @@ import json
 import os
 import pty
 import select
+import shutil
 import sys
 import time
 from pathlib import Path
@@ -16,7 +17,10 @@ import pytest
 from conftest import git, make_repo, make_script
 from fastapi.testclient import TestClient
 
-from retep import agentcheck, client, commands, config, daemon, firstsetup, interface, launcher, paths, refresh, refresher
+from retep import (
+    agentcheck, client, commands, config, daemon, firstsetup, interface, launchd, launcher, paths, refresh, refresher,
+    setup_commands,
+)  # fmt: skip
 from retep.agentcheck import Standing
 from retep.jobstore import JobStore
 from retep.store import Store
@@ -34,6 +38,9 @@ class Here:
         self.sent = []
         self.before = None
         self.stores = []
+        # Which agents each daemon finds that is started, the last one for all that follow.
+        self.finds = [{"codex": True, "claude": True}]
+        self.starts = 0
 
     def start(self, quietly=False):
         if self.app is not None:
@@ -45,6 +52,12 @@ class Here:
         self.stores = [store, self.jobs]
         runner = SimpleNamespace(agent_problem=lambda project, agent: None)
         self.app = TestClient(daemon.create_app(store, self.config, runner, self.jobs))
+        self.found = self.finds[min(self.starts, len(self.finds) - 1)]
+        self.starts += 1
+
+    def stop(self):
+        self.app = None
+        return True
 
     def get(self, path, timeout=10):
         return self._ask("GET", path, None)
@@ -58,7 +71,13 @@ class Here:
             raise client.DaemonUnavailable("The Retep daemon is not running.")
         if self.before is not None:
             self.before(method, path)
-        return client._read(self.app.request(method, path, json=body))
+        answer = client._read(self.app.request(method, path, json=body))
+        if path == "/health":
+            # The real one looks on the PATH of whoever runs the tests.
+            del answer["agents"]
+            if self.found is not None:
+                answer["agents"] = self.found
+        return answer
 
     def allowed(self):
         """Return the setup command of each project where agents may work."""
@@ -75,6 +94,11 @@ def here(monkeypatch):
     stand_in = Here()
     monkeypatch.setattr(client, "Client", lambda: stand_in)
     monkeypatch.setattr(launcher, "ensure_running", stand_in.start)
+    monkeypatch.setattr(launcher, "start", stand_in.start)
+    monkeypatch.setattr(launcher, "stop", stand_in.stop)
+    monkeypatch.setattr(launcher, "check_path", lambda: None, raising=False)
+    # Every way to start a real one is replaced above.
+    monkeypatch.delenv(launcher.OFF_SWITCH, raising=False)
     monkeypatch.setattr(launcher, "check_version", lambda: None)
     monkeypatch.setattr(launcher, "is_running", lambda: stand_in.app is not None)
     monkeypatch.setattr(firstsetup, "_has_terminal", lambda: True)
@@ -175,7 +199,9 @@ def test_from_nothing_to_ready(two, here, person, capsys, monkeypatch, tmp_path)
     assert "example.com" not in output
     lines = output.splitlines()
     assert "Ready: 2 agents, 2 projects, agents may work in 2." in lines
-    assert 'Try it:  retep run website "Fix a typo in the README"' in lines
+    assert 'Try it:  retep run website "Fix a typo in the README" --solo --limit 300k' in lines
+    assert "Setup:   retep projects check website  (tries its setup command, without an agent)" in lines
+    assert "  Retep now runs in the background. To end it: retep daemon stop" in lines
     assert output.index("website") < output.index("api ")
 
 
@@ -307,7 +333,7 @@ def test_what_is_missing_or_too_old_is_named_with_its_page(here, person, agents,
 def test_only_claude_says_once_what_needs_codex(here, person, agents, capsys):
     agents("missing", "ready")
     assert person("") == 0
-    assert capsys.readouterr().out.count("ask, work and harvest need Codex") == 1
+    assert capsys.readouterr().out.count("  " + agentcheck.CODEX_ONLY + "\n") == 1
 
 
 def test_roles():
@@ -345,6 +371,104 @@ def test_an_agent_that_could_not_be_checked(here, person, agents, capsys, codex,
     assert person("") == 0
     output = capsys.readouterr().out
     assert words in output and "  ? Codex    could not check whether it is signed in\n" in output
+
+
+# Agents that the daemon does not find
+
+
+def write_service():
+    file = Path.home() / "Library" / "LaunchAgents" / f"{launchd.LABEL}.plist"
+    file.parent.mkdir(parents=True)
+    file.write_bytes(launchd.plist())
+
+
+def test_a_daemon_that_does_not_find_a_new_agent_is_restarted(two, here, person, agents, capsys):
+    here.finds = [{"codex": False, "claude": False}, {"codex": True, "claude": False}]
+    agents("missing", "missing")
+    assert person("", "1") == 1
+    agents("ready", "missing")
+    capsys.readouterr()
+    assert person("") == 0
+    assert here.starts == 2
+    output = capsys.readouterr().out
+    told = "  Retep's background process does not find Codex yet, so it is started again. Running jobs go on."
+    assert output.splitlines().count(told) == 1
+    assert "Ready: 1 agent, 2 projects, agents may work in 1.\n" in output
+    assert "now runs in the background" not in output
+
+
+def test_an_agent_that_no_restart_finds_is_not_ready(two, here, person, agents, capsys):
+    here.finds = [{"codex": False, "claude": True}]
+    settled(here)
+    here.start()
+    assert person("", "") == 0
+    assert here.starts == 2
+    assert person.asked[0] == "    Codex is not ready. Let Claude do all the work? [Y/n] "
+    assert set(config.load().team.values()) == {"claude"}
+    output = capsys.readouterr().out
+    assert "  ! Codex    Retep's background service does not find codex. " in output
+    assert "Ready: 1 agent, 2 projects" in output
+
+
+def test_a_login_service_that_finds_no_agent_is_not_restarted(two, here, person, agents, capsys):
+    here.finds = [{"codex": False, "claude": False}]
+    settled(here)
+    write_service()
+    assert person("") == 1
+    assert here.starts == 1
+    output = capsys.readouterr().out
+    for name in ("codex", "claude"):
+        assert f"Retep's background service does not find {name}. Run: retep daemon install\n" in output
+    assert "No agent is ready yet.\nDo what is said above. Then: retep init\n" in output
+    assert "Ready" not in output and "Install Codex" not in output
+    assert "daemon stop" not in output
+
+
+def test_a_folder_that_the_service_leaves_out_is_named(two, here, person, agents, capsys, monkeypatch, tmp_path):
+    folder = tmp_path / "tools"
+    folder.mkdir()
+    make_script(folder / "codex", "exit 0")
+    folder.chmod(0o775)
+    monkeypatch.setenv("PATH", f"{folder}:/usr/local/bin:/usr/bin:/bin")
+    here.finds = [{"codex": False, "claude": True}]
+    settled(here)
+    write_service()
+    assert person("", "") == 0
+    assert f"does not find codex. It leaves out {folder}, because others can write to it." in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("typed", ["", "n"])
+def test_in_a_new_home_the_service_decides_who_has_work(two, here, person, agents, typed):
+    here.finds = [{"codex": False, "claude": True}]
+    write_service()
+    assert person(*([typed, ""] if typed == "" else [typed])) == 0
+    assert config.load().default_agent == "claude"
+    assert set(config.load().team.values()) == {"claude"}
+
+
+def test_a_daemon_that_does_not_say_what_it_finds_is_left_alone(two, here, person, agents, capsys):
+    here.finds = [None]
+    settled(here)
+    assert person("") == 0
+    assert here.starts == 1 and "Ready: 2 agents" in capsys.readouterr().out
+
+
+def test_an_agent_that_is_not_signed_in_restarts_nothing(two, here, person, agents, monkeypatch):
+    here.finds = [{"codex": True, "claude": False}]
+    settled(here, team=dict.fromkeys(config.TEAM, "codex"))
+    agents("ready", "too_old")
+    assert person("") == 0
+    assert here.starts == 1
+
+
+def test_a_home_with_too_long_a_path_is_told_before_any_question(here, person, agents, capsys, monkeypatch):
+    def refuse():
+        raise launcher.LaunchFailed("Too long. Set RETEP_HOME to a shorter folder.")
+
+    monkeypatch.setattr(launcher, "check_path", refuse)
+    assert person() == 3
+    assert person.asked == [] and config.load() is None
+    assert capsys.readouterr().out == "Too long. Set RETEP_HOME to a shorter folder. Then: retep init\n"
 
 
 # Folders
@@ -456,6 +580,28 @@ def test_a_typed_repository_is_a_project_itself(here, person, agents, capsys):
     assert person() == 0
     assert here.sent == []
     assert "Ready: 2 agents, 1 project, agents may work in 1.\n" in capsys.readouterr().out
+
+
+def test_a_typed_repository_that_holds_others_is_a_folder_to_look_in_too(here, person, agents, capsys):
+    shop = add_repo("work/shop")
+    add_repo("work/shop/plugins/cards")
+    assert person("~/work/shop", "") == 0
+    assert config.load().roots == config.load().extra == [shop]
+    assert "Found 2 projects." in capsys.readouterr().out
+    assert person("") == 0
+    assert capsys.readouterr().out.count("Retep looks in ~/work/shop\n") == 1
+
+
+@pytest.mark.parametrize("what", ["ignored", "worktree"])
+def test_a_typed_repository_with_only_its_own_in_it_is_no_folder_to_look_in(here, person, agents, what):
+    shop = add_repo("work/shop")
+    if what == "ignored":
+        (shop / ".gitignore").write_text("vendor\n")
+        make_repo(shop / "vendor" / "cards")
+    else:
+        git(shop, "worktree", "add", "--quiet", "-b", "other", str(shop / "copies" / "other"))
+    assert person("~/work/shop", "") == 0
+    assert config.load().roots == [] and config.load().extra == [shop]
 
 
 def test_a_repository_and_a_folder_typed_together(two, here, person, agents, capsys):
@@ -575,8 +721,6 @@ def test_a_long_command_is_whole_below_its_row(here, person, agents, capsys, mon
 
 
 def test_a_command_that_cannot_be_shown_is_not_offered(two, here, person, agents, capsys, monkeypatch):
-    from retep import setup_commands
-
     def propose(folder):
         return "npm ci\nrm -r /" if folder.name == "website" else "uv sync"
 
@@ -628,6 +772,84 @@ def test_a_project_without_a_repository_is_not_one_to_try(two, here, person, age
     here.post("/projects/allow", {"name": "api", "setup_command": None})
     person()
     assert "Try it:  retep run api " in capsys.readouterr().out
+
+
+def test_a_repository_without_a_commit_is_shown_and_not_offered(two, here, person, agents, capsys):
+    make_repo(user() / "code" / "empty", commit=False)
+    assert person("", "1 2") == 0
+    assert here.allowed() == {"website": "npm ci", "api": "uv sync"}
+    output = capsys.readouterr().out
+    row = [line for line in output.splitlines() if "~/code/empty" in line]
+    assert len(row) == 1 and row[0].startswith("      empty ") and row[0].endswith("no commit yet")
+    assert "Try it:  retep run website " in output and "git commit" not in output
+
+
+def test_with_only_a_repository_without_a_commit_it_says_how_to_make_one(here, person, agents, capsys):
+    make_repo(user() / "code" / "my shop", commit=False)
+    assert person("") == 0
+    output = capsys.readouterr().out
+    assert "An agent starts from the last commit, and my shop has none yet." in output
+    place = user() / "code" / "my shop"
+    assert f"""  cd '{place}' && git add <files> && git commit -m "First commit"\n""" in output
+    assert "Try it" not in output and "retep projects allow" not in output.split("Ready")[1]
+    here.post("/projects/allow", {"name": "my shop", "setup_command": None})
+    assert person() == 0
+    output = capsys.readouterr().out
+    assert "Try it" not in output and "An agent starts from the last commit" in output
+
+
+def test_try_it_passes_over_a_project_without_a_commit(two, here, person, agents, capsys):
+    make_repo(user() / "code" / "empty", commit=False)
+    person("", "2")
+    here.post("/projects/allow", {"name": "empty", "setup_command": None})
+    capsys.readouterr()
+    assert person() == 0
+    output = capsys.readouterr().out
+    assert "Try it:  retep run api " in output and "retep projects check api " in output
+
+
+def test_a_setup_whose_program_is_missing_is_marked(two, here, person, agents, capsys, monkeypatch):
+    real = shutil.which
+    missing = ["npm"]
+
+    def which(name, *args, **kwargs):
+        return None if name in missing else real(name, *args, **kwargs) or f"/made/up/{name}"
+
+    monkeypatch.setattr(shutil, "which", which)
+    assert person("", "1") == 0
+    output = capsys.readouterr().out
+    assert "setup: npm ci  (npm is not installed)\n" in output and "setup: uv sync\n" in output
+    # It is what was marked that runs, without the mark.
+    assert here.allowed() == {"website": "npm ci"}
+
+
+def test_a_program_that_only_the_shell_finds_is_not_called_missing(two, here, person, agents, capsys, monkeypatch):
+    monkeypatch.setattr(setup_commands, "missing_program", lambda command: "sh", raising=False)
+    assert person("", "") == 0
+    assert "  (Retep's background service does not find sh)\n" in capsys.readouterr().out
+
+
+def test_a_git_that_does_not_know_the_person_is_told_once(two, here, person, agents, capsys):
+    told = "git config --global user.name"
+    person("", "1 2")
+    assert told not in capsys.readouterr().out
+    for name in ("website", "api"):
+        git(user() / "code" / name, "config", "--unset", "user.email")
+    assert person() == 0
+    output = capsys.readouterr().out
+    assert output.count(told) == 1 and output.count("git config --global user.email") == 1
+    assert "test@example.com" not in output
+    (Path.home() / ".gitconfig").write_text("[user]\n\tname = A Person\n\temail = person@example.com\n")
+    person()
+    output = capsys.readouterr().out
+    assert told not in output and "A Person" not in output and "person@" not in output
+
+
+def test_the_first_screen_names_the_page(here, person, agents, capsys):
+    person("")
+    lines = capsys.readouterr().out.split("AGENTS")[0]
+    assert "https://github.com/smukhyala/Retep/blob/main/docs/what-retep-touches.md" in lines
+    assert "Everything it knows" not in lines
 
 
 # Again, and stopping
@@ -697,7 +919,7 @@ def test_work_of_an_agent_that_is_not_ready_can_move(two, here, person, agents, 
     made = settled(here)
     agents("ready", "missing")
     assert person("n", "") == 0
-    assert person.asked[0] == "    Give its work to Codex? [Y/n] "
+    assert person.asked[0] == "    Claude is not ready. Let Codex do all the work? [Y/n] "
     assert config.load() == made
     assert person("", "") == 0
     assert config.load().team == dict.fromkeys(config.TEAM, "codex")
@@ -780,16 +1002,11 @@ def test_a_daemon_of_another_version(two, here, person, agents, capsys, monkeypa
         assert last.endswith("another version of Retep. Run: retep daemon restart, then: retep init")
 
 
-def test_a_daemon_from_before_the_settings_were_deleted_begins_anew(two, here, person, agents, monkeypatch):
+def test_a_daemon_from_before_the_settings_were_deleted_begins_anew(two, here, person, agents):
     here.config = settled(here, roots=[])
     here.start()
     config.file().unlink()
 
-    def stop():
-        here.app = None
-        return True
-
-    monkeypatch.setattr(launcher, "stop", stop)
     assert person("", "1") == 0
     assert here.allowed() == {"website": "npm ci"}
 

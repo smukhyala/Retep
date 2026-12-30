@@ -15,7 +15,7 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 
-from retep import claude_cli, codex_cli, processes, render
+from retep import claude_cli, codex_cli, launchd, processes, render
 from retep.agents.base import base_environment
 
 log = logging.getLogger(__name__)
@@ -27,6 +27,11 @@ INSTALL = {
 }
 # With one of these, an agent keeps its sign-in in another folder, where jobs do not look.
 ELSEWHERE = {"codex": "CODEX_HOME", "claude": "CLAUDE_CONFIG_DIR"}
+# For somebody who has only Claude Code.
+CODEX_ONLY = (
+    "These need Codex: ask, status --explain, work, harvest, todo auto mail and granola,"
+    " phone jobs, and projects without a repository."
+)
 # For everything that one agent is asked, with the ending of what still runs.
 SECONDS = 15
 # Between asking a program to end and killing it.
@@ -43,7 +48,8 @@ class Standing:
     """How one agent stands. detail is one line for the person, without any account's name.
 
     state is "ready", "unknown" (it is there, but gave no answer that Retep can read),
-    "signed_out", "too_old" or "missing".
+    "signed_out", "too_old" or "missing". The setup also has "unfound", for one that is usable
+    here, but that the daemon does not find.
     """
 
     name: str
@@ -82,6 +88,29 @@ def sign_in_command(name: str) -> list[str]:
 def is_usable(standing: Standing) -> bool:
     """Say whether an agent can be given work, as far as Retep knows."""
     return standing.state in ("ready", "unknown")
+
+
+def unfound(standings: list[Standing], found: dict[str, bool]) -> list[str]:
+    """Return the agents that are here and that the daemon does not find, so that it refuses their jobs.
+
+    found is "agents" of GET /health. A daemon from before does not say, so then it is empty.
+    """
+    names = []
+    for standing in standings:
+        if standing.state != "missing" and found.get(standing.name) is False:
+            names.append(standing.name)
+    return names
+
+
+def unfound_advice(name: str) -> str:
+    """Return one line about an agent that the daemon does not find, with what helps."""
+    # The service has the PATH of its definition, any other daemon that of its shell.
+    if launchd.installed_label() is None:
+        advice = "Run: retep daemon restart"
+    else:
+        # Installing again does not help while it leaves out the agent's folder.
+        advice = launchd.left_out(name) or "Run: retep daemon install"
+    return render.clean(f"Retep's background service does not find {name}. {advice}")
 
 
 def _results(asked: list[Future]) -> list[Standing]:

@@ -498,7 +498,7 @@ CLAUDE_IN = """echo '{"loggedIn": true, "email": "a@example.com"}'"""
 CLAUDE_OUT = """echo '{"loggedIn": false}'; exit 1"""
 CLAUDE_OLD = "2.1.354"
 CODEX_OUT = "echo 'Not logged in' >&2; exit 1"
-NEED_CODEX = "ask, work and harvest need Codex"
+NEED_CODEX = "These need Codex: ask, status --explain, work, harvest, "
 
 
 MARKS = {"ready": "ok", "unknown": "?", "signed_out": "--", "too_old": "--", "missing": "--"}
@@ -579,6 +579,7 @@ def test_doctor_reports_everything_and_changes_nothing(agents, monkeypatch):
         "daemon": True,
         "database": False,
         "git": True,
+        "identity": False,
         "codex": True,
         "claude": False,
     }
@@ -688,6 +689,39 @@ def test_doctor_says_nothing_of_agents_that_the_service_need_not_find(fake, agen
     if found is not None:
         fake.answers["/health"] = {"ok": True, "pid": 42, "agents": found}
     assert "does not find" not in shell("doctor").output
+
+
+@pytest.mark.parametrize(
+    "codex, claude, found, code",
+    [
+        ("exit 0", CLAUDE_IN, {"codex": False, "claude": False}, 1),
+        ("exit 0", CLAUDE_IN, {"codex": False, "claude": True}, 0),
+        ("exit 0", CLAUDE_OUT, {"codex": False, "claude": True}, 1),
+        ("exit 5", None, {"codex": False, "claude": False}, 1),
+        ("exit 0", None, {"codex": True, "claude": False}, 0),
+        ("exit 0", None, None, 0),
+    ],
+)
+def test_doctor_fails_when_the_service_finds_no_usable_agent(fake, agents, codex, claude, found, code):
+    config.save(config.suggested())
+    agents(codex, claude)
+    fake.answers["/health"] = {"ok": True, "pid": 42}
+    if found is not None:
+        fake.answers["/health"]["agents"] = found
+    assert shell("doctor").exit_code == code
+
+
+def test_doctor_says_when_git_does_not_know_the_person(agents):
+    config.save(config.suggested())
+    agents("exit 0", None)
+    code, checks = doctor_checks()
+    assert code == 0 and checks["identity"]["ok"] is False
+    assert "git config --global user.name" in checks["identity"]["detail"]
+    assert "git config --global user.email" in checks["identity"]["detail"]
+    (paths.Path.home() / ".gitconfig").write_text("[user]\n\tname = A Person\n\temail = person@example.com\n")
+    assert "identity" not in doctor_checks()[1]
+    output = shell("doctor").output
+    assert "A Person" not in output and "person@" not in output
 
 
 def test_doctor_creates_nothing_and_survives_a_broken_config(agents):

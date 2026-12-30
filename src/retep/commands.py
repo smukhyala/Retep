@@ -25,6 +25,7 @@ from retep import (
     context,
     firstsetup,
     github,
+    gitio,
     goalcommands,
     googlecommands,
     guide,
@@ -469,6 +470,8 @@ def run_doctor(args: list[str], as_json: bool) -> int:
 
     git = shutil.which("git")
     checks.append(_check("git", git is not None, git or "not found on PATH"))
+    if git is not None and not gitio.knows_person():
+        checks.append(_check("identity", False, gitio.UNKNOWN_PERSON))
     uv = pythonchoice.intel_uv()
     if uv is not None:
         detail = (
@@ -478,33 +481,30 @@ def run_doctor(args: list[str], as_json: bool) -> int:
         checks.append(_check("uv", False, detail))
 
     standings = agentcheck.check_all()
+    unfound = agentcheck.unfound(standings, found)
     usable = []
+    # Those that also get jobs, as far as the daemon says.
+    startable = []
     for standing in standings:
         if agentcheck.is_usable(standing):
             usable.append(standing.name)
+            if standing.name not in unfound:
+                startable.append(standing.name)
     for standing in standings:
         detail = standing.detail
         if standing.name == "codex" and usable == ["claude"]:
-            detail += "; ask, work and harvest need Codex"
+            detail += f". {agentcheck.CODEX_ONLY}"
         check = _check(standing.name, standing.state == "ready", detail)
         check["state"] = standing.state
         checks.append(check)
-    for standing in standings:
-        if standing.state != "missing" and found.get(standing.name) is False:
-            # The service has the PATH of its definition, any other daemon that of its shell.
-            if launchd.installed_label() is None:
-                advice = "Run: retep daemon restart"
-            else:
-                # Installing again does not help while it leaves out the agent's folder.
-                advice = launchd.left_out(standing.name) or "Run: retep daemon install"
-            detail = f"Retep's background service does not find {standing.name}. {advice}"
-            checks.append(_check("service", False, render.clean(detail)))
+    for name in unfound:
+        checks.append(_check("service", False, agentcheck.unfound_advice(name)))
 
     for name, ok, detail in phone_checks:
         checks.append(_check(name, ok, detail))
 
     # A new install has no database, and one agent is enough.
-    failed = not usable
+    failed = not startable
     for check in checks:
         if not check["ok"] and check["name"] in ("config", "daemon", "git", "inbox", "awake"):
             failed = True
