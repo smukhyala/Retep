@@ -1,0 +1,19 @@
+tests/test_stranger.py
+  s_cf231f9faca03d::t_a592c33531ad67 4-6,51,147-148,158-170,296-301,303-306,308-312,318-319,324,335,339,345-348,352,358-359,364,385-388,393-396
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "7962de9ac702822a0c8aefa2bee4477cca7110a0",
+  "prompts": {},
+  "sessions": {
+    "s_cf231f9faca03d": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "c142e07a-27ee-46de-bbef-672b9981d095",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "smukhyala <smukhyala@gmail.com>"
+    }
+  }
+}
