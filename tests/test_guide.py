@@ -82,6 +82,15 @@ def test_help_for_one_command_explains_only_that():
                 assert line.split()[0] == "/" + name
 
 
+def test_every_command_in_the_docs_exists():
+    root = Path(__file__).parent.parent
+    for name in ["README.md", "docs/what-retep-touches.md"]:
+        words = re.findall(r"(?<![\w/])retep +([a-z]\w*)", (root / name).read_text(encoding="utf-8"))
+        assert words, name
+        for word in words:
+            assert word in commands.COMMANDS, f"{name}: retep {word}"
+
+
 # The first owner's company and university, and the name of its Canvas. This repository is public,
 # so they are not spelled out here either.
 OWNERS = {"8e424db8e5664ade", "b07ec327d75c9759", "29688e5d553a1aba"}
