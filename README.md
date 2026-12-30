@@ -199,6 +199,12 @@ uv run pytest -q
 
 The tests use temporary folders and a fake Codex, so they cost nothing and leave real projects and iCloud Drive alone.
 
+One more sets Retep up from nothing, as the Setup part above says, with stand-ins for both agents. It installs the last commit into a temporary home, needs the network, and runs on GitHub for every pull request:
+
+```sh
+uv run pytest -q -m stranger
+```
+
 ## Design
 
 - [Design](docs/superpowers/specs/2026-12-21-retep-design.md)
