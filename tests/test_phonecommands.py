@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 from phone_stand_ins import StandInAwake, StandInInbox
 from typer.testing import CliRunner
 
-from retep import cli, client, config, daemon
+from retep import agentcheck, cli, client, config, daemon
 from retep.client import _read
 from retep.config import Config
 
@@ -158,7 +158,9 @@ def doctor():
     return result.exit_code, found
 
 
-def test_doctor_names_an_unreachable_inbox(inbox, tmp_path):
+def test_doctor_names_an_unreachable_inbox(inbox, monkeypatch, tmp_path):
+    ready = agentcheck.Standing("codex", "ready", "signed in")
+    monkeypatch.setattr(agentcheck, "check_all", lambda: [ready])
     code, found = doctor()
     assert code == 0
     assert "inbox" not in found and "awake" not in found

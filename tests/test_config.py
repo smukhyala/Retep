@@ -75,7 +75,7 @@ def test_suggested_folders():
     suggestion = config.suggested()
     assert suggestion.roots == [home / "projects", home / "Claude" / "Projects"]
     assert suggestion.exclude == [home / "projects" / "old"]
-    assert suggestion.extra == []
+    assert suggestion.extra == [] and suggestion.lists == ["Work", "Projects"]
 
 
 def test_job_settings_have_defaults():
@@ -154,3 +154,42 @@ def test_unusable_team_settings_are_named(retep_home, text, named):
     config.file().write_text(text)
     with pytest.raises(config.ConfigError, match=f"config.toml.*{named}"):
         config.load()
+
+
+def test_lists_are_kept_and_left_out_until_they_are_settled(retep_home):
+    unsettled = Config(roots=[], exclude=[])
+    config.save(unsettled)
+    assert "lists" not in config.file().read_text() and config.load().lists is None
+    for lists in ([], ["Garden", "Band practice"]):
+        config.save(Config(roots=[], exclude=[], lists=lists))
+        assert config.load().lists == lists
+
+
+def test_a_list_that_is_there_already_is_left_out(retep_home):
+    config.file().write_text('lists = ["Garden", "school", "WAITING ON", "garden", " Band  practice ", "For skydive", "Personal"]')
+    assert config.load().lists == ["Garden", "Band practice"]
+    config.file().write_text(f'lists = ["{"x" * 40}"]')
+    assert config.load().lists == ["x" * 40]
+
+
+@pytest.mark.parametrize(
+    "name", ["School\u200b", "Sch\u200dool", "\uff33\uff43\uff48\uff4f\uff4f\uff4c", "\u202eschool", "Scho\x07ol", "Waiting\u00a0on"]
+)
+def test_a_name_that_only_looks_different_is_the_built_in_list(retep_home, name):
+    """No agent may do coursework because of a letter that nobody sees."""
+    config.save(Config(roots=[], exclude=[], lists=[name, "Garden"]))
+    assert config.load().lists == ["Garden"]
+
+
+def test_an_ordinary_name_stays_as_typed(retep_home):
+    names = ["Caf\u00e9 & M\u00fcsli", "\u82b1\u56ed", "R&D (2027)"]
+    config.save(Config(roots=[], exclude=[], lists=names))
+    assert config.load().lists == names
+
+
+@pytest.mark.parametrize("text", ['""', '"  "', '"\\u0007\\u001b"', '"\\u200b"', f'"{"x" * 41}"', "5", '["Garden"]'])
+def test_an_unusable_list_is_named(retep_home, text):
+    for line in (f"lists = [{text}]", "lists = 5", 'lists = "Garden"'):
+        config.file().write_text(line)
+        with pytest.raises(config.ConfigError, match="config.toml.*lists"):
+            config.load()

@@ -73,6 +73,10 @@ def change(config: Config, apply: Callable[[Config], None]) -> None:
             # A copy, so a failed save leaves the running settings as they were.
             latest = replace(config)
         before = deepcopy(latest)
+        if latest.lists is None and config.lists is not None:
+            # They could not be saved at the start, or the line was deleted since. Without them,
+            # new to-dos would go to the wrong list.
+            latest.lists = list(config.lists)
         apply(latest)
         for name in _held:
             setattr(latest, name, False)  # Also if it was edited by hand.

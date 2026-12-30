@@ -1,4 +1,4 @@
-"""The to-do list's rules: categories, dates, names, and what a model is asked and may answer."""
+"""The to-do list's rules: its lists, dates, names, and what a model is asked and may answer."""
 
 import difflib
 import json
@@ -6,12 +6,21 @@ import re
 import time
 import unicodedata
 from datetime import date, datetime, timedelta
+from typing import TYPE_CHECKING
 
 from retep.redact import redact
 from retep.render import clean
 
-CATEGORIES = ["School", "Research", "Oasis", "Projects", "Personal", "Waiting on", "For Skydive"]
-OTHER = "Personal"
+if TYPE_CHECKING:
+    from retep.config import Config  # It imports this module.
+
+# These lists are always there, because rules depend on them. The person names the others.
+SCHOOL = "School"  # no agent does coursework
+OTHER = "Personal"  # where the rest goes
+WAITING = "Waiting on"
+SKYDIVE = "For Skydive"
+NEW_LISTS = ["Work", "Projects"]  # the person's own lists in a new home
+MAX_LIST = 40  # characters of a list's name
 MAX_TITLE = 160
 MAX_TEXT = 12_000  # of one mail, note or paste, given to the model
 MAX_TASK = 2_000  # characters of a task for Skydive, which is kept whole
@@ -43,36 +52,12 @@ CODE = re.compile(
     re.I,
 )
 
-SCHEMA = {
-    "type": "object",
-    "properties": {
-        "items": {
-            "type": "array",
-            "items": {
-                "type": "object",
-                "properties": {
-                    "title": {"type": "string"},
-                    "category": {"type": "string", "enum": CATEGORIES[:-1]},
-                    "due": {"type": ["string", "null"]},
-                    "project": {"type": ["string", "null"]},
-                    "source": {"type": "string"},
-                    "agent_can_research": {"type": "boolean"},
-                },
-                "required": ["title", "category", "due", "project", "source", "agent_can_research"],
-                "additionalProperties": False,
-            },
-        }
-    },
-    "required": ["items"],
-    "additionalProperties": False,
-}
-
 INSTRUCTIONS = """You keep one person's to-do list. Find what this person has to do in the texts below.
 Write each task as a short instruction that starts with a verb and makes sense by itself.
 Only include what the person has to do, or is waiting for somebody to do ("Waiting on").
 Leave out advertisements, news, finished things, and anything already in known_tasks, also if worded differently.
 Most messages hold no task. Returning no items is a good answer.
-School is coursework. Research is academic research. Oasis is the person's company. Projects is other software.
+category is a name from categories, which are the person's lists. School is coursework. Personal is what fits no other.
 due is YYYY-MM-DD, only if the text gives a date or day; otherwise null. project is a name from projects, or null.
 source is the id of the text the task came from. agent_can_research is true only when a coding agent could usefully
 look into it by only reading that project's files.
@@ -81,7 +66,73 @@ Do not run commands or read files.
 """
 
 
-def build_prompt(texts: list[dict], known: list[str], projects: list[str], now: float) -> str:
+def categories(lists: list[str]) -> list[str]:
+    """Return every list, in the order they are shown. lists are the person's own."""
+    return [SCHOOL, *lists, OTHER, WAITING, SKYDIVE]
+
+
+def list_name(text: str) -> str:
+    """Return a list's name without what nobody sees, so that none only looks like a built-in one."""
+    kept = []
+    for character in clean(unicodedata.normalize("NFKC", text)):
+        # clean leaves those that join letters.
+        if unicodedata.category(character) != "Cf":
+            kept.append(character)
+    return " ".join("".join(kept).split())
+
+
+def own_lists(names: list[str]) -> list[str]:
+    """Return the names without those of built-in lists, in any letters, and without repeats."""
+    taken = set()
+    for name in categories([]):
+        taken.add(name.casefold())
+    found = []
+    for name in names:
+        if name.casefold() not in taken:
+            taken.add(name.casefold())
+            found.append(name)
+    return found
+
+
+def settle_lists(config: "Config", used: list[str]) -> None:
+    """Give a home from before its own lists, once. used are the lists of all its to-dos, by first use."""
+    if config.lists is not None:
+        return
+    others = []
+    for name in used:
+        if name not in ("Research", "Projects"):
+            others.append(name)
+    config.lists = own_lists(["Research", *others, "Projects"])
+
+
+def answer_schema(lists: list[str]) -> dict:
+    """Return the form of a model's answer. lists are the person's own."""
+    return {
+        "type": "object",
+        "properties": {
+            "items": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "title": {"type": "string"},
+                        "category": {"type": "string", "enum": categories(lists)[:-1]},
+                        "due": {"type": ["string", "null"]},
+                        "project": {"type": ["string", "null"]},
+                        "source": {"type": "string"},
+                        "agent_can_research": {"type": "boolean"},
+                    },
+                    "required": ["title", "category", "due", "project", "source", "agent_can_research"],
+                    "additionalProperties": False,
+                },
+            }
+        },
+        "required": ["items"],
+        "additionalProperties": False,
+    }
+
+
+def build_prompt(texts: list[dict], known: list[str], projects: list[str], lists: list[str], now: float) -> str:
     """Return what the model is asked. Each text is {"id", "kind", "about", "text"}."""
     entries = []
     for text in texts:
@@ -92,13 +143,14 @@ def build_prompt(texts: list[dict], known: list[str], projects: list[str], now: 
     titles = []
     for title in known:
         titles.append(redact(title)[:MAX_TITLE])
-    data = json.dumps({"known_tasks": titles, "projects": projects, "texts": entries})
+    names = categories(lists)[:-1]
+    data = json.dumps({"known_tasks": titles, "projects": projects, "categories": names, "texts": entries})
     today = time.strftime("%A %Y-%m-%d", time.localtime(now))
     # Escaping "<" stops a text from closing the data block.
     return f"{INSTRUCTIONS}Today is {today}.\n<texts>\n" + data.replace("<", "\\u003c") + "\n</texts>\n"
 
 
-def read_items(answer: dict, texts: list[dict], projects: list[str]) -> list[dict]:
+def read_items(answer: dict, texts: list[dict], projects: list[str], lists: list[str]) -> list[dict]:
     """Return the usable tasks of a model's answer. Nothing it made up gets through."""
     ids = set()
     for text in texts:
@@ -109,7 +161,7 @@ def read_items(answer: dict, texts: list[dict], projects: list[str]) -> list[dic
         if not title or entry["source"] not in ids:
             continue
         project = entry["project"] if entry["project"] in projects else None
-        category = entry["category"] if entry["category"] in CATEGORIES[:-1] else OTHER
+        category = entry["category"] if entry["category"] in categories(lists)[:-1] else OTHER
         due = None
         if entry["due"] is not None:
             try:
@@ -246,7 +298,7 @@ def _day(month: int, day: int, year: str | None, today: date) -> float | None:
 
 
 def split_date(words: list[str], now: float) -> tuple[str, float | None] | None:
-    """Split "Oasis login Jan 3" into a name and a day. "none" takes the day away."""
+    """Split "login page Jan 3" into a name and a day. "none" takes the day away."""
     if len(words) >= 2 and words[-1].casefold() == "none":
         return _name(words[:-1]), None
     for length in (3, 2, 1):

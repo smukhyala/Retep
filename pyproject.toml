@@ -27,3 +27,6 @@ build-backend = "uv_build"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# A later -m replaces this one, so `-m stranger` chooses just those.
+addopts = "-m 'not stranger'"
+markers = ["stranger: sets Retep up from nothing, as a stranger would. Slow, and needs the network."]

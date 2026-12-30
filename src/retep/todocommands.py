@@ -69,8 +69,18 @@ def rows_of(items: list[dict], now: float) -> list[tuple[str, ...]]:
     return rows
 
 
-def render_todos(items: list[dict], now: float, everything: bool) -> Group:
-    """Lay out open to-dos: the most pressing ones, or all by category."""
+def lists_in(answer: dict) -> list[str]:
+    """Return every list, as the daemon's to-dos tell. One from before names only those in use."""
+    if "lists" in answer:
+        return answer["lists"]
+    used = []
+    for item in answer["items"]:
+        used.append(item["category"])
+    return todo.categories(todo.own_lists(used))
+
+
+def render_todos(items: list[dict], now: float, everything: bool, lists: list[str]) -> Group:
+    """Lay out open to-dos: the most pressing ones, or all by category, in the order of lists."""
     parts = []
     if not items:
         return Group(Text("Nothing to do. Add something: retep work <what you need to do>"))
@@ -100,13 +110,18 @@ def render_todos(items: list[dict], now: float, everything: bool) -> Group:
         if rest:
             parts.append(Text(f"\n{rest} more: retep todo all", style="dim"))
     else:
-        for category in todo.CATEGORIES:
+        shown = list(lists)
+        for item in items:
+            # The person removed this list, but not what is in it.
+            if item["category"] not in shown:
+                shown.append(item["category"])
+        for category in shown:
             some = []
             for item in items:
                 if item["category"] == category:
                     some.append(item)
             if some:
-                add_section(parts, f"{category.upper()} ({len(some)})", grid(rows_of(some, now)))
+                add_section(parts, f"{clean(category).upper()} ({len(some)})", grid(rows_of(some, now)))
     parts.append(Text("\nDone with one: retep todo complete <number>", style="dim"))
     return Group(*parts)
 
@@ -206,7 +221,7 @@ def run_todo(args: list[str], as_json: bool) -> int:
         if as_json:
             jobcommands._print_json(answer)
             return 0
-        Console().print(render_todos(answer["items"], time.time(), verb == "all"))
+        Console().print(render_todos(answer["items"], time.time(), verb == "all", lists_in(answer)))
         undated = 0
         for item in answer["left"]:
             if todo.was_undated(item):
@@ -300,7 +315,8 @@ def _details(daemon, number: int, as_json: bool) -> int:
 
 
 def _change(daemon, verb: str, rest: list[str], as_json: bool) -> int:
-    items = daemon.get("/todos")["items"]
+    answer = daemon.get("/todos")
+    items = answer["items"]
     if verb in ("complete", "delete"):
         state = {"complete": "done", "delete": "deleted"}[verb]
         moved = []
@@ -324,13 +340,21 @@ def _change(daemon, verb: str, rest: list[str], as_json: bool) -> int:
         item = daemon.post(f"/todos/{item['id']}/change", {"due": split[1], "no_due": split[1] is None})["item"]
         return _show(item, "Due " + day_words(item["due"], time.time()) if item["due"] else "No date", as_json)
     if verb == "move":
-        for category in todo.CATEGORIES:
-            size = len(category.split())
-            if len(rest) > size and " ".join(rest[-size:]).casefold() == category.casefold():
-                item = todo.find(items, " ".join(rest[:-size]))
-                item = daemon.post(f"/todos/{item['id']}/change", {"category": category})["item"]
-                return _show(item, f"Now in {category}", as_json)
-        raise ValueError("End with a category: " + ", ".join(todo.CATEGORIES))
+        # A quoted name or category may hold spaces.
+        words = " ".join(rest).split()
+        chosen = None
+        size = 0
+        for category in lists_in(answer):
+            length = len(category.split())
+            # The longest that fits: one list's name may end in another's.
+            if size < length < len(words) and " ".join(words[-length:]).casefold() == category.casefold():
+                chosen = category
+                size = length
+        if chosen is None:
+            raise ValueError("End with a category: " + clean(", ".join(lists_in(answer))))
+        item = todo.find(items, " ".join(words[:-size]))
+        item = daemon.post(f"/todos/{item['id']}/change", {"category": chosen})["item"]
+        return _show(item, f"Now in {clean(chosen)}", as_json)
     return _run(todo.find(items, " ".join(rest)))
 
 
@@ -338,9 +362,9 @@ def _run(item: dict) -> int:
     """Suggest a job for an item, and start it after a yes."""
     from retep import docommand, skydive
 
-    if item["category"] == todo.CATEGORIES[-1]:
+    if item["category"] == todo.SKYDIVE:
         return skydive.run_skydive(["--", item["title"]], False)
-    if item["source"] == "canvas" or item["category"] == "School":
+    if item["source"] == "canvas" or item["category"] == todo.SCHOOL:
         print("Retep starts no agent on coursework. See the assignment: retep assignments")
         return 1
     project = item["project"]

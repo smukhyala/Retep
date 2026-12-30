@@ -38,6 +38,9 @@ import json
 import os
 import sys
 
+if sys.argv[1:] == ["login", "status"]:
+    print("Logged in using ChatGPT", file=sys.stderr)
+    sys.exit()
 prompt = sys.stdin.read()
 with open(PROMPT_FILE, "w") as handle:
     handle.write(prompt)

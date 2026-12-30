@@ -119,6 +119,8 @@ class Agent(ABC):
     needs_repository: bool = False
     # True: tokens() gives the total of the whole session, with its earlier attempts.
     counts_whole_session: bool = False
+    # The most characters the path of a job's temporary folder may have, or None for any number.
+    longest_temporary: int | None = None
 
     @abstractmethod
     def available(self) -> str | None:

@@ -1,6 +1,7 @@
 """The to-do list. All mails, notes and tasks here are made up."""
 
 import io
+import json
 import time
 from datetime import date
 
@@ -11,6 +12,7 @@ from job_world import World
 from rich.console import Console
 
 from retep import client, commands, daemon, harvester, isolation, todo, todocommands
+from retep.config import Config
 from retep.models import Fact
 from retep.paths import db_path
 from retep.reasoner import base as reasoners
@@ -28,6 +30,7 @@ class Thinker(reasoners.Reasoner):
 
     def __init__(self):
         self.prompts = []
+        self.schemas = []
         self.items = []
 
     def explain(self, facts, project_names):
@@ -35,6 +38,7 @@ class Thinker(reasoners.Reasoner):
 
     def extract(self, prompt, schema):
         self.prompts.append(prompt)
+        self.schemas.append(schema)
         return {"items": self.items}
 
 
@@ -70,6 +74,7 @@ def todos(store):
 
 @pytest.fixture
 def finder(world, todos, thinker):
+    world.config.lists = ["Garden", "Projects"]
     plans = [Plan("fake", windows=[Window("week", 10, None, None)])]
     return harvester.Harvester(todos, world.store, world.config, world.runner, world.jobs, "thinker", lambda: plans)
 
@@ -107,7 +112,7 @@ def facts(store, kind, *values):
 
 
 def test_typed_work_is_sorted_and_completed_by_name(shell, thinker, todos, capsys):
-    thinker.items = [task("Email Sam the plots", category="Research", due="2030-01-04"), task("Fix the login page"), task("Invented", source="other")]
+    thinker.items = [task("Email Sam the plots", category="Garden", due="2030-01-04"), task("Fix the login page"), task("Invented", source="other")]
     assert shell("work", ["email Sam plots friday, fix login"]) == 0
     assert [item["title"] for item in todos.items()] == ["Email Sam the plots", "Fix the login page"]
     assert shell("todo", ["complete", "login"]) == 0
@@ -116,7 +121,7 @@ def test_typed_work_is_sorted_and_completed_by_name(shell, thinker, todos, capsy
     assert len(left) == 1 and time.localtime(left[0]["due"])[1:3] == (1, 3)
     assert shell("todo", ["all"]) == 0
     text = capsys.readouterr().out
-    assert "RESEARCH (1)" in text and "Done: Fix the login page" in text
+    assert "GARDEN (1)" in text and "Done: Fix the login page" in text
 
 
 def test_a_name_that_fits_two_or_none_changes_nothing(shell, todos, capsys):
@@ -359,7 +364,7 @@ def test_a_number_in_a_name_never_means_another_one():
 
 
 def test_a_typing_mistake_is_answered_with_a_guess_and_changes_nothing(shell, todos, capsys):
-    todos.add("Email Sam the plots", "Research", NOW)
+    todos.add("Email Sam the plots", "Garden", NOW)
     assert shell("todo", ["complete", "emial", "sam"]) == 1
     assert "Did you mean 1 (Email Sam the plots)" in capsys.readouterr().err
     assert shell("todo", ["compelte", "1"]) == 2
@@ -424,7 +429,7 @@ def test_the_short_list_shows_everything_while_it_is_short():
 
     def shown(items):
         console = Console(width=100, file=io.StringIO())
-        console.print(todocommands.render_todos(items, NOW, False))
+        console.print(todocommands.render_todos(items, NOW, False, []))
         return console.file.getvalue()
 
     text = shown([entry(1), entry(2, due=NOW), entry(3, source="canvas", due=NOW - 30 * 86400)])
@@ -746,3 +751,87 @@ def test_a_model_cannot_put_a_task_up_for_skydive(finder, thinker, todos):
     finder.harvest([{"id": "mail:x", "kind": "mail", "about": "password: hunter22", "text": "hello"}], NOW)
     assert todos.items()[0]["category"] == "Personal"
     assert "hunter22" not in todos.items()[0]["about"]
+
+
+def test_the_persons_lists_stand_between_the_built_in_ones():
+    wanted = ["School", "Work", "Projects", "Personal", "Waiting on", "For Skydive"]
+    assert todo.categories(["Work", "Projects"]) == wanted and todo.categories(todo.NEW_LISTS) == wanted
+    assert todo.SKYDIVE == "For Skydive"
+
+
+def test_the_model_gets_the_names_of_the_lists_and_nothing_about_them(world, finder, thinker, todos):
+    world.config.lists = ["Garden", "Band practice"]
+    thinker.items = [task("Water it", category="Garden"), task("Fix it", category="Projects"), task("Tune it", category="Band practice")]
+    finder.harvest_long("you", "", "water it, fix it, tune it", NOW)
+    names = ["School", "Garden", "Band practice", "Personal", "Waiting on"]
+    listed = thinker.schemas[0]["properties"]["items"]["items"]["properties"]["category"]["enum"]
+    assert listed == names
+    assert json.dumps(names) in thinker.prompts[0]
+    assert thinker.prompts[0].count("Garden") == 1 and "Research" not in thinker.prompts[0] and "Projects" not in thinker.prompts[0]
+    assert [item["category"] for item in todos.items()] == ["Garden", "Personal", "Band practice"]
+
+
+def test_commands_know_the_lists_from_the_daemon(shell, web, world, todos, capsys):
+    world.config.lists = ["Practice", "Band practice", "Odd\x1b[2J"]
+    assert web.get("/todos").json()["lists"] == todo.categories(world.config.lists)
+    todos.add("Tune the guitar", "Personal", NOW)
+    assert shell("todo", ["move", "tune", "guitar", "band", "practice"]) == 0
+    assert todos.items()[0]["category"] == "Band practice", "not the shorter name that also fits"
+    assert shell("todo", ["move", "tune the guitar", "Waiting on"]) == 0
+    assert todos.items()[0]["category"] == "Waiting on"
+    capsys.readouterr()
+    assert shell("todo", ["move", "guitar", "Projects"]) == 1
+    text = capsys.readouterr().err
+    assert "School, Practice, Band practice, Odd" in text and "\x1b" not in text
+
+
+def test_a_to_do_of_a_list_that_was_removed_stays_in_reach(shell, web, world, todos, capsys):
+    item = todos.add("Water the plants", "Garden", NOW, time.time() - 3600)
+    world.config.lists = []
+    for args in (["all"], [], ["1"], ["week"]):
+        assert shell("todo", args) == 0
+        text = capsys.readouterr().out
+        assert "Water the plants" in text, args
+        assert args != ["all"] or "GARDEN (1)" in text
+    assert shell("triage", []) == 0 and "Water the plants" in capsys.readouterr().out
+    assert shell("todo", ["assign", "date", "plants", "none"]) == 0 and shell("todo", ["complete", "plants"]) == 0
+    assert shell("todo", ["reopen", "1"]) == 0 and todos.items()[0]["category"] == "Garden"
+    assert web.post(f"/todos/{item['id']}/change", json={"category": "Garden"}).status_code == 400
+    assert shell("todo", ["move", "plants", "Personal"]) == 0 and todos.items()[0]["category"] == "Personal"
+
+
+def test_an_answer_without_lists_still_shows_and_moves(todos, monkeypatch, capsys):
+    """A daemon from before sends none. Those that its to-dos are in are known all the same."""
+    first = todos.add("Water the plants", "Garden", NOW)
+    second = todos.add("Fix the fence", "Personal", NOW)
+    sent = []
+
+    class Before:
+        def get(self, path, timeout=0):
+            return {"items": [first, second], "left": [], "off_list": [], "error": None}
+
+        def post(self, path, body=None, timeout=0):
+            sent.append((path, body))
+            return {"item": second}
+
+    monkeypatch.setattr(client, "Client", Before)
+    assert todocommands.run_todo(["all"], False) == 0
+    text = capsys.readouterr().out
+    assert "GARDEN (1)" in text and "PERSONAL (1)" in text
+    assert todocommands.run_todo(["move", "fence", "garden"], False) == 0
+    assert sent[-1] == ("/todos/2/change", {"category": "Garden"})
+
+
+def test_lists_are_settled_from_every_to_do_and_only_once(todos):
+    todos.add("Mend the fence", "Projects", NOW)
+    todos.move(todos.add("Water the plants", "Garden", NOW)["id"], "deleted", NOW)
+    todos.move(todos.add("Tune it", "Band", NOW)["id"], "done", NOW)
+    todos.add("Hand it in", "School", NOW)
+    todos.add("More water", "Garden", NOW)
+    assert todos.used_lists() == ["Projects", "Garden", "Band", "School"]
+    config = Config(roots=[], exclude=[])
+    todo.settle_lists(config, todos.used_lists())
+    assert config.lists == ["Research", "Garden", "Band", "Projects"]
+    config.lists = []
+    todo.settle_lists(config, todos.used_lists())
+    assert config.lists == [], "the person emptied it"

@@ -20,7 +20,7 @@ from retep.config import Config
 from retep.explain import explain_input
 from retep.status import build_status
 
-SITE = "bcourses.berkeley.edu"
+SITE = "canvas.example.edu"
 TOKEN = "1072~AbCdEfGhIjKlMnOp"
 REAL_KEYCHAIN = (keychain.save, keychain.load, keychain.delete)
 DAY = 86400
@@ -234,7 +234,7 @@ def test_what_is_no_site_is_refused_without_repeating_it(text):
     with pytest.raises(ValueError) as caught:
         canvas.site_of(text)
     assert text == "" or len(text) < 5 or text not in str(caught.value)
-    assert canvas.site_of(" https://bCourses.berkeley.edu/ ") == SITE
+    assert canvas.site_of(" https://Canvas.Example.edu/ ") == SITE
 
 
 def test_assignments_show_in_status_but_do_not_go_to_codex(server, store, config):
@@ -276,7 +276,7 @@ def test_connecting_asks_for_the_token_without_showing_it(monkeypatch, capsys, s
     monkeypatch.setattr(client, "Client", Direct)
     monkeypatch.setattr(sys.stdin, "isatty", lambda: True, raising=False)
     monkeypatch.setattr(canvascommands.getpass, "getpass", lambda message: f" {TOKEN}\n")
-    assert canvascommands.run_connect(["canvas"], False) == 0
+    assert canvascommands.run_connect(["canvas", SITE], False) == 0
     printed = capsys.readouterr()
     assert "4 open assignments" in printed.out and TOKEN not in printed.out + printed.err
     assert canvascommands.run_assignments([], False) == 0
@@ -285,6 +285,64 @@ def test_connecting_asks_for_the_token_without_showing_it(monkeypatch, capsys, s
     assert TOKEN not in printed.out + printed.err
     assert canvascommands.run_connect(["canvas", "off"], False) == 0
     assert canvascommands.run_assignments([], False) == 1
+
+
+ADDRESS = "Your school's Canvas address, such as canvas.example.edu:"
+
+
+@pytest.fixture
+def asked(monkeypatch, server):
+    """Note what connect asks for, in order. The address that is typed is the last of typed."""
+    questions = []
+    typed = [SITE]
+
+    class Direct:
+        def get(self, path, timeout=0):
+            return server.get(path).json()
+
+        def post(self, path, body=None, timeout=0):
+            return server.post(path, json=body).json()
+
+    def address(question=""):
+        questions.append("address")
+        if typed[-1] is None:
+            raise EOFError
+        return typed[-1]
+
+    def token(message):
+        questions.append("token")
+        return TOKEN
+
+    monkeypatch.setattr(client, "Client", Direct)
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True, raising=False)
+    monkeypatch.setattr("builtins.input", address)
+    monkeypatch.setattr(canvascommands.getpass, "getpass", token)
+    return questions, typed
+
+
+def test_the_address_is_asked_before_the_token_unless_it_is_known(asked, capsys):
+    questions, _ = asked
+    assert canvascommands.run_connect(["canvas"], True) == 0
+    printed = capsys.readouterr()
+    assert questions == ["address", "token"] and ADDRESS in printed.err
+    assert json.loads(printed.out)["site"] == SITE, "with --json, only that is on stdout"
+    questions.clear()
+    assert canvascommands.run_connect(["canvas"], False) == 0
+    assert questions == ["token"] and settings.load().canvas == SITE, "it is connected there already"
+    assert canvascommands.run_connect(["canvas", "off"], False) == 0
+    questions.clear()
+    assert canvascommands.run_connect(["canvas", SITE], False) == 0
+    assert questions == ["token"]
+
+
+@pytest.mark.parametrize("answer, code", [("", 1), (None, 1), (TOKEN, 2)])
+def test_without_a_usable_address_no_token_is_asked_for(asked, capsys, answer, code):
+    questions, typed = asked
+    typed.append(answer)
+    assert canvascommands.run_connect(["canvas"], False) == code
+    printed = capsys.readouterr()
+    assert questions == ["address"] and TOKEN not in printed.out + printed.err
+    assert settings.load().canvas is None
 
 
 def test_without_a_terminal_no_token_is_asked_for():

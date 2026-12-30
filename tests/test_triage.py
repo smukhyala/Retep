@@ -27,7 +27,7 @@ def desk(shell, world, todos, monkeypatch):  # noqa: F811
     facts(world.store, "canvas.closed", {"courses": [], "addresses": []})
     facts(world.store, "canvas.assignment", work(5), work(6, now + DAY))
     todos.add("Pay the bill", "Personal", now, now - 2 * DAY)
-    todos.add("Send Sam the plots", "Research", now, None, "mail", "mail:a1", "Plots · Sam")
+    todos.add("Send Sam the plots", "Garden", now, None, "mail", "mail:a1", "Plots · Sam")
     todos.add("Learn the capo song", "Personal", now - 30 * DAY)
     todos.add("Typed today", "Personal", now)
     todos.add("Export the invoices", "For Skydive", now - 30 * DAY)

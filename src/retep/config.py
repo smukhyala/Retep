@@ -8,7 +8,7 @@ from pathlib import Path
 import tomli_w
 
 import retep.agents  # noqa: F401  (registers the built-in agents)
-from retep import paths
+from retep import paths, todo
 from retep.agents import base
 from retep.canvas import site_of
 
@@ -20,6 +20,12 @@ TEAM = {
     "reviewer": "claude",
     "checker": "claude",
 }
+
+# In the home folder. Not Documents or Desktop, for which macOS would ask as well.
+FOLDERS = [
+    "projects", "Projects", "code", "Code", "dev", "Developer", "src", "repos", "git",
+    "workspace", "GitHub", "Claude/Projects",
+]  # fmt: skip
 
 
 class ConfigError(ValueError):
@@ -52,18 +58,30 @@ class Config:
     todo_granola: bool = False  # the same for meeting notes
     todo_jobs: bool = False  # whether read-only jobs may start for to-dos the person typed
     todo_block: list[str] = field(default_factory=list)  # senders whose mail is never sent
+    # The person's own to-do lists, beside the built-in ones. None is a home from before, until
+    # the daemon starts.
+    lists: list[str] | None = None
+
+
+def usual_folders() -> list[Path]:
+    """Return those of FOLDERS that are there, each place once. None of them is opened."""
+    found = []
+    for name in FOLDERS:
+        folder = Path.home() / name
+        if paths.is_dir(folder):
+            # As the disk spells it: a Mac's disk opens Code as code too.
+            place = paths.true_path(folder)
+            if place not in found:
+                found.append(place)
+    return found
 
 
 def suggested() -> Config:
     """Return the settings offered on first use, with those usual folders that are there."""
-    user = Path.home()
-    config = Config(roots=[], exclude=[])
-    for folder in [user / "projects", user / "Claude" / "Projects"]:
-        if folder.is_dir():
-            config.roots.append(folder)
-    old = user / "projects" / "old"
-    if old.is_dir():
-        config.exclude.append(old)
+    config = Config(roots=usual_folders(), exclude=[], lists=list(todo.NEW_LISTS))
+    old = Path.home() / "projects" / "old"
+    if paths.is_dir(old):
+        config.exclude.append(paths.true_path(old))
     return config
 
 
@@ -99,6 +117,7 @@ def load() -> Config | None:
         config.todo_granola = _to_switch(data, "todo_granola", config.todo_granola)
         config.todo_jobs = _to_switch(data, "todo_jobs", config.todo_jobs)
         config.todo_block = _to_names(data, "todo_block")
+        config.lists = _to_lists(data)
         config.keep_awake = _to_switch(data, "keep_awake", config.keep_awake)
     except FileNotFoundError:
         return None
@@ -137,6 +156,8 @@ def save(config: Config) -> None:
         data["school"] = str(config.school)
     if config.canvas is not None:
         data["canvas"] = config.canvas
+    if config.lists is not None:
+        data["lists"] = config.lists
     target = paths.home() / file().name
     temporary = target.with_suffix(".toml.new")
     temporary.write_text(tomli_w.dumps(data), encoding="utf-8")
@@ -198,6 +219,18 @@ def _to_names(data: dict, name: str) -> list[str]:
         if type(value) is not str or not value:
             raise ValueError(f"{name} must be a list of names")
     return list(values)
+
+
+def _to_lists(data: dict) -> list[str] | None:
+    if "lists" not in data:
+        return None
+    names = []
+    for value in _to_names(data, "lists"):
+        name = todo.list_name(value)
+        if not name or len(name) > todo.MAX_LIST:
+            raise ValueError(f"lists must have names of 1 to {todo.MAX_LIST} characters")
+        names.append(name)
+    return todo.own_lists(names)
 
 
 def _to_folder(data: dict, name: str) -> Path | None:

@@ -12,23 +12,54 @@ I had an AI agent sitting forgotten in a project for four months. Retep shows ev
 - **`retep agents`** and **`retep usage`**: which agents are open, and what is left of each plan.
 - **`retep ask <question>`**: an answer from those facts, with its sources.
 
-Retep connects agents rather than being one: projects, job history and settings stay when an agent or model is swapped out. It runs on your Mac, has no server and opens no network port. Sign-ins stay in the Keychain, and accounts are only read.
+Retep connects agents rather than being one: projects, job history and settings stay when an agent or model is swapped out. It runs on your Mac and has no server. Its background service cannot be reached over the network. Retep keeps the sign-ins for mail, calendar and Canvas in the Keychain, and only reads those accounts.
 
 **Status:** a personal project, for macOS, used daily from the terminal. The connections to mail, calendar and Canvas are read-only. Phone access is built, but nobody has used it from a real phone yet.
 
 ## Setup
 
-Needs macOS, Python 3.13 and [uv](https://docs.astral.sh/uv/).
+You need:
+
+- a Mac with git. Retep is for macOS only.
+- [uv](https://docs.astral.sh/uv/), which also gets Python 3.13 if it is missing.
+- [Codex](https://learn.chatgpt.com/docs/codex/cli) or [Claude Code](https://code.claude.com/docs/en/setup) (2.1.355 or newer), with a plan. Both is better: then one checks the other's work.
 
 ```sh
+git clone https://github.com/smukhyala/Retep.git
+cd Retep
 uv tool install --editable .   # makes `retep` work in every folder
-retep init                     # shows the folders Retep may look in, and saves them if you agree
-retep
+retep init                     # asks about agents, folders and where agents may work
 ```
 
-Install from the checkout you intend to keep: `retep` runs its code, so `git pull` there updates it. Run the install command again with `--force` if the dependencies have changed. While working on Retep itself, `uv run retep` runs the code of the current checkout.
+If `retep` is not found, run `uv tool update-shell` and open a new terminal.
 
-There is no service to start. The first command that needs the daemon starts it in the background, where it stays until the Mac restarts. `retep daemon stop` ends it, and jobs go on without it. To have it from login on, which phone jobs need, run `retep daemon install`. It shows the service definition and asks first.
+**Before you agree to anything,** read [what Retep touches on your Mac](docs/what-retep-touches.md): what it reads, what agents can do, what leaves the Mac, and how to remove all of it. The two things to know first:
+
+- A project's setup command, such as `npm ci`, runs as you, with the network and outside the agents' limits. Allow only projects whose code you trust.
+- Jobs use up your plan. `retep run` starts a team of agents, which may use up to one million new tokens. `--limit 300k` lowers that, and `--solo` uses one agent.
+
+A small first job is one agent that only reads:
+
+```sh
+retep projects                 # the names of your projects
+retep run <project> "Explain how the tests are organised" --profile read --limit 300k
+retep watch <id>               # wait for it; `run` prints the ID
+retep jobs <id>                # its answer
+```
+
+The next one changes a copy. When it has ended, `retep review` shows what it did:
+
+```sh
+retep run <project> "Fix a typo in the README" --solo --limit 300k
+retep watch <id>
+retep review <id>
+```
+
+`retep` alone opens the interface, and `retep guide` shows what else there is.
+
+Keep the folder you cloned where it is: `retep` runs its code, and stops working if the folder is moved or deleted. `git pull` there updates it; then run `retep daemon restart`. Run the install command again with `--force` if the dependencies have changed. While working on Retep itself, `uv run retep` runs the code of the current checkout.
+
+There is no service to start. The first command that needs the daemon starts it in the background, where it stays until the Mac restarts. `retep daemon stop` ends it, and jobs go on without it. To have it from login on, which phone jobs need, run `retep daemon install`. It shows the service definition and asks first. The service looks for the agents where your shell finds them at that moment, but not in a folder that other users of the Mac can write to. If it does not find one, `retep doctor` says what to do.
 
 ## The interface
 
@@ -49,8 +80,8 @@ Every command works in the shell, as `retep status`, and in the interface, as `/
 |---|---|
 | `guide`, `guide <topic>`, `guide all` | Show how to begin, or explain one part or everything with examples |
 | `help`, `help <command>` | List all commands, or explain one with its examples |
-| `init` | Approve the folders to look in. It suggests only usual ones that are there |
-| `connect canvas`, `connect canvas off` | Connect Canvas for reading, after asking for a token, or disconnect it. `connect canvas <site>` is for a Canvas other than bCourses |
+| `init` | Set Retep up: check and sign in the agents, agree to the folders to look in, and choose the projects where agents may work. Run again, it goes on with what is missing |
+| `connect canvas`, `connect canvas off` | Connect Canvas for reading, after asking for your school's Canvas address and a token, or disconnect it. `connect canvas <site>` gives the address at once |
 | `assignments` | List what is not handed in on Canvas. Canvas is slow, so an answer under two minutes old is shown again. `--refresh` asks in any case |
 | `connect google` | Connect Gmail and Google Calendar for reading, with a Google client of your own. It explains the steps. `connect google add` adds another account, such as a school one, which needs a client of its own. `connect google <address>` signs in again. With `--mail-only`, Retep asks for no access to that account's calendar |
 | `connect google off [<address>]` | Take the access back and remove the sign-in |
@@ -121,9 +152,11 @@ Every command works in the shell, as `retep status`, and in the interface, as `/
 | `daemon install`, `uninstall` | Start it at login, or no longer |
 | `daemon run` | Run it in this terminal, to see what it logs |
 
-Commands exit with 0 on success, 1 when something failed, 2 for wrong arguments and 3 when the daemon does not start or answer. `status --explain` needs the Codex CLI, signed in; everything else works without it.
+Commands exit with 0 on success, 1 when something failed, 2 for wrong arguments and 3 when the daemon does not start or answer. `ask`, `harvest` and `status --explain` need the Codex CLI, signed in. Without it, `work` keeps what you typed as it is. Jobs need Codex or Claude Code.
 
-Everything Retep stores is in `~/.retep`; set `RETEP_HOME` to move it. Settings are in `config.toml` there. Restart the daemon after editing them by hand. What the commands change applies at once.
+Retep keeps its data in `~/.retep`; set `RETEP_HOME` to move it. Settings are in `config.toml` there. Restart the daemon after editing them by hand. What the commands change applies at once. Some things are elsewhere, such as branches in your repositories and sign-ins in the Keychain: [the list](docs/what-retep-touches.md#where-everything-is).
+
+The to-do lists School, Personal, Waiting on and For Skydive are always there, because rules depend on them. The others are yours to name: `lists = ["Work", "Projects"]` in `config.toml`, with at most 40 characters for each. What is in a list that you take out stays on your to-do list, under its old name, until you move it.
 
 ## Jobs
 
@@ -137,7 +170,7 @@ retep watch <id>
 - In a terminal, `run` does not refuse a project that is not allowed yet: it asks what `projects allow` asks, and after a yes starts your task. In a folder without a repository, a job that is to edit lists the repositories inside, and the folder itself for reading only. Without a terminal, or with `--json`, `run` refuses both.
 - An editing job is done by a team: an agent plans it, one to four do the parts, and others test and review the result. Problems go back to the workers at most twice; after that the job is shown as "stuck", with what was tried. Codex works and tests, and Claude plans and reviews, unless `[team]` in `config.toml` says otherwise. `--solo` uses one agent, which is faster, but nobody else checks its work. Jobs from the phone, those the to-do list starts by itself, and `do` on a project or pull request use one agent too.
 - `--limit 300k` stops a job at that many new tokens, over all its agents, and keeps the work so far. Without it, the limit is `job_tokens` in `config.toml`, which is 1,000,000.
-- In a repository, each job works in its own worktree on the branch `retep/<id>`. It starts from the last commit, so uncommitted changes are not included. Retep commits the result there, and never pushes, merges or touches your main folder.
+- In a repository, each job works in its own worktree on the branch `retep/<id>`. It starts from the last commit, so uncommitted changes are not included. Retep commits the result there. It never merges or touches your main folder, and never pushes unless you agree to a pull request in `retep review`.
 - A folder without a repository allows only `--profile read`, and only Codex.
 - Claude Code needs version 2.1.355 or newer, signed in. Set `default_agent = "claude"` in `config.toml` to use it for every job with one agent. It takes no jobs from the phone yet. Its log does not show how a command ended.
 - Two agents work at once and the rest wait. Change `max_jobs` in `config.toml` for more.
@@ -165,6 +198,12 @@ uv run pytest -q
 ```
 
 The tests use temporary folders and a fake Codex, so they cost nothing and leave real projects and iCloud Drive alone.
+
+One more sets Retep up from nothing, as the Setup part above says, with stand-ins for both agents. It installs the last commit into a temporary home, needs the network, and runs on GitHub for every pull request:
+
+```sh
+uv run pytest -q -m stranger
+```
 
 ## Design
 

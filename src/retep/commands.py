@@ -15,15 +15,15 @@ from rich.table import Table
 from rich.text import Text
 
 from retep import (
+    agentcheck,
     agentsview,
     banner,
     canvascommands,
-    claude_cli,
     client,
-    codex_cli,
     config,
     connectcommands,
     context,
+    firstsetup,
     github,
     goalcommands,
     googlecommands,
@@ -265,47 +265,10 @@ def _explanation(daemon_client) -> dict:
 
 
 def run_init(args: list[str], as_json: bool) -> int:
-    """Approve the folders Retep may look in."""
+    """Set Retep up, or show what is there and ask about what is missing."""
     if args:
         raise UsageError("init [--json]")
-    current = config.load()
-    existing = current is not None
-    if not existing:
-        current = config.suggested()
-    roots = []
-    for root in current.roots:
-        roots.append(str(root))
-    exclude = []
-    for folder in current.exclude:
-        exclude.append(str(folder))
-    # With --json, stdout carries only the JSON answer.
-    out = sys.stderr if as_json else sys.stdout
-    target = config.file()
-    if current.roots:
-        print("Retep will look for projects in:", file=out)
-    else:
-        print("Retep has no folder to look in yet. You choose it in the next step.", file=out)
-    for root in current.roots:
-        print(f"  {one_line(str(root))}{'' if root.is_dir() else '  (it is not there)'}", file=out)
-    if exclude:
-        print("and will skip:", file=out)
-    for folder in exclude:
-        print(f"  {one_line(folder)}", file=out)
-    written = False
-    if existing:
-        print("These are already set. To change them: retep folders", file=out)
-    elif _confirm(f"Write these settings to {target}?", out):
-        config.save(current)
-        written = True
-        if current.roots:
-            print("Saved. Next: retep status", file=out)
-        else:
-            print("Saved. Now choose a folder: retep folders add <path>", file=out)
-    else:
-        print("Nothing was written.", file=out)
-    if as_json:
-        _print_json({"roots": roots, "exclude": exclude, "written": written})
-    return 0
+    return firstsetup.run(as_json)
 
 
 def run_projects(args: list[str], as_json: bool) -> int:
@@ -463,6 +426,8 @@ def run_doctor(args: list[str], as_json: bool) -> int:
         raise UsageError("doctor [--json]")
     checks = []
     phone_checks = []
+    # Which agents the daemon finds. One from before does not say.
+    found = {}
 
     try:
         loaded = config.load()
@@ -492,6 +457,7 @@ def run_doctor(args: list[str], as_json: bool) -> int:
         if health.get("code") != launcher.code_version():
             detail += f"; {OTHER_CODE}"
         checks.append(_check("daemon", True, detail))
+        found = health.get("agents", {})
         phone_checks = phonecommands.checks()
 
     # Only the file is looked at: the database belongs to the daemon.
@@ -511,23 +477,34 @@ def run_doctor(args: list[str], as_json: bool) -> int:
         )
         checks.append(_check("uv", False, detail))
 
-    codex = codex_cli.find_codex()
-    if codex is None:
-        checks.append(_check("codex", False, "not found; status --explain will not work"))
-    else:
-        checks.append(_check("codex", True, str(codex)))
-    claude = claude_cli.find_claude()
-    if claude is None:
-        checks.append(_check("claude", False, "not found; needed only for jobs with claude"))
-    else:
-        problem = claude_cli.version_problem(claude)
-        checks.append(_check("claude", problem is None, problem or str(claude)))
+    standings = agentcheck.check_all()
+    usable = []
+    for standing in standings:
+        if agentcheck.is_usable(standing):
+            usable.append(standing.name)
+    for standing in standings:
+        detail = standing.detail
+        if standing.name == "codex" and usable == ["claude"]:
+            detail += "; ask, work and harvest need Codex"
+        check = _check(standing.name, standing.state == "ready", detail)
+        check["state"] = standing.state
+        checks.append(check)
+    for standing in standings:
+        if standing.state != "missing" and found.get(standing.name) is False:
+            # The service has the PATH of its definition, any other daemon that of its shell.
+            if launchd.installed_label() is None:
+                advice = "Run: retep daemon restart"
+            else:
+                # Installing again does not help while it leaves out the agent's folder.
+                advice = launchd.left_out(standing.name) or "Run: retep daemon install"
+            detail = f"Retep's background service does not find {standing.name}. {advice}"
+            checks.append(_check("service", False, render.clean(detail)))
 
     for name, ok, detail in phone_checks:
         checks.append(_check(name, ok, detail))
 
-    # A new install has no database, and only --explain needs Codex.
-    failed = False
+    # A new install has no database, and one agent is enough.
+    failed = not usable
     for check in checks:
         if not check["ok"] and check["name"] in ("config", "daemon", "git", "inbox", "awake"):
             failed = True
@@ -536,7 +513,9 @@ def run_doctor(args: list[str], as_json: bool) -> int:
     else:
         for check in checks:
             mark = "ok" if check["ok"] else "--"
-            print(f"{mark}  {check['name']:<9} {check['detail']}")
+            if check.get("state") == "unknown":
+                mark = "?"
+            print(f"{mark:<2}  {check['name']:<9} {check['detail']}")
     return 1 if failed else 0
 
 
@@ -571,7 +550,13 @@ def run_daemon(args: list[str], as_json: bool) -> int:
             out = sys.stderr if as_json else sys.stdout
 
             def agree(definition: str) -> bool:
-                print(definition, file=out)
+                # It holds names of folders from the person's PATH.
+                for line in definition.split("\n"):
+                    print(render.clean(line), file=out)
+                for name in agentcheck.SIGN_IN:
+                    reason = launchd.left_out(name)
+                    if reason is not None:
+                        print(render.clean(f"The service will not find {name}. {reason}"), file=out)
                 if not _confirm("Install this service and start it now?", out):
                     return False
                 # One started by a command would keep the service's own from running.
@@ -683,7 +668,7 @@ COMMANDS: dict[str, Command] = {
         needs_daemon=False,
     ),
     "help": Command("help", "List all commands, or explain one: help <command>.", run_help, needs_daemon=False),
-    "init": Command("init", "Approve the folders Retep may look in.", run_init, needs_daemon=False),
+    "init": Command("init", "Set Retep up: your agents, your projects, and where agents may work. Run it again at any time.", run_init, needs_daemon=False),
     "status": Command(
         "status",
         "Show the current state of projects. What happened lately: status yesterday. Options: --refresh, --explain."

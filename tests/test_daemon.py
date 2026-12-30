@@ -8,6 +8,7 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
+from conftest import make_script
 from fastapi.testclient import TestClient
 from phone_stand_ins import install
 
@@ -17,6 +18,7 @@ from retep.collectors import sessions
 from retep.config import Config
 from retep.models import Checkout, Fact, FoundProject
 from retep.reasoner import base as reasoners
+from retep.todostore import TodoStore
 
 
 @pytest.fixture(autouse=True)
@@ -180,6 +182,18 @@ def test_health_and_status(store):
     answer = client.get("/status").json()
     assert answer["refreshed_at"] is None
     assert answer["refreshing"] is False
+
+
+def test_health_says_which_agents_the_daemon_finds(store, tmp_path, monkeypatch):
+    ran = tmp_path / "ran"
+    make_script(tmp_path / "claude", f"touch {ran}")
+    monkeypatch.setenv("PATH", str(tmp_path))
+    client = make_client(store)
+    assert client.get("/health").json()["agents"] == {"codex": False, "claude": True}
+    # One that is installed later is found without a restart.
+    make_script(tmp_path / "codex", f"touch {ran}")
+    assert client.get("/health").json()["agents"] == {"codex": True, "claude": True}
+    assert not ran.exists()
 
 
 def test_status_returns_during_refresh(store, fakes):
@@ -668,3 +682,71 @@ def test_a_second_daemon_makes_no_runner(short_home, fake_runner):
         with pytest.raises(SystemExit, match="already running"):
             daemon.serve()
     assert fake_runner.made == []
+
+
+def test_a_home_from_before_gets_its_lists_once(short_home, monkeypatch):
+    """The lists that its to-dos are in, also deleted ones, become the person's own."""
+    settings.save(Config(roots=[], exclude=[]))
+    todos = TodoStore(paths.db_path())
+    todos.move(todos.add("Water the plants", "Garden", 1.0)["id"], "deleted", 2.0)
+    todos.add("Fix the fence", "Garden", 3.0)
+    todos.add("Read the paper", "Research", 4.0)
+    before = [todos.items("deleted"), todos.items()]
+    saved = []
+    save = settings.save
+    monkeypatch.setattr(settings, "save", lambda config: (saved.append(config.lists), save(config)))
+
+    def lists_after_a_start():
+        with monkeypatch.context() as patch:
+            server, thread = start_serving(patch)
+            try:
+                return ask("/todos")["lists"][1:-3]
+            finally:
+                server.should_exit = True
+                thread.join(10)
+
+    try:
+        assert lists_after_a_start() == ["Research", "Garden", "Projects"]
+        assert settings.load().lists == ["Research", "Garden", "Projects"] and len(saved) == 1
+        assert [todos.items("deleted"), todos.items()] == before
+        save(Config(roots=[], exclude=[], lists=[]))
+        assert lists_after_a_start() == [] and settings.load().lists == [] and len(saved) == 1
+    finally:
+        todos.close()
+
+
+def block_somebody(sender):
+    """Change a setting that has nothing to do with lists."""
+    transport = httpx.HTTPTransport(uds=str(paths.socket_path()))
+    with httpx.Client(transport=transport, base_url="http://retep") as client:
+        assert client.post("/todos/settings", json={"block": sender}).status_code == 200
+
+
+def test_lists_that_could_not_be_saved_are_saved_with_the_next_change(short_home, monkeypatch, fake_runner):
+    settings.save(Config(roots=[], exclude=[]))
+    todos = TodoStore(paths.db_path())
+    todos.add("Water the plants", "Garden", 1.0)
+    todos.close()
+    wanted = ["Research", "Garden", "Projects"]
+
+    def full(config):
+        raise OSError("disk full")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(settings, "save", full)
+        server, thread = start_serving(monkeypatch)
+    running = fake_runner.made[0].config
+    try:
+        assert settings.load().lists is None and ask("/todos")["lists"][1:-3] == wanted
+        block_somebody("one@example.com")
+        assert running.lists == settings.load().lists == ask("/todos")["lists"][1:-3] == wanted
+        # The same when the person takes the line out of the file meanwhile.
+        settings.save(Config(roots=[], exclude=[]))
+        block_somebody("two@example.com")
+        assert running.lists == settings.load().lists == ask("/todos")["lists"][1:-3] == wanted
+        settings.save(Config(roots=[], exclude=[], lists=[]))
+        block_somebody("three@example.com")
+        assert running.lists == settings.load().lists == ask("/todos")["lists"][1:-3] == [], "emptied is not missing"
+    finally:
+        server.should_exit = True
+        thread.join(10)

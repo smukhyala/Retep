@@ -1,8 +1,8 @@
 """Shared fixtures and helpers.
 
 Fixtures are requested by name: `retep_home`, `short_home`, `store`, `jobs`, `fake_agent`.
-Helpers are plain functions: `from conftest import git, make_repo, make_project, make_job,
-make_context`. What the fake agent can do is described in fake_agent.py.
+Helpers are plain functions: `from conftest import git, make_script, make_repo, make_project,
+make_job, make_context`. What the fake agent can do is described in fake_agent.py.
 """
 
 import os
@@ -51,8 +51,10 @@ def pytest_unconfigure():
 
 @pytest.fixture(autouse=True)
 def isolated_machine(tmp_path_factory, monkeypatch):
-    """Point HOME and RETEP_HOME at temporary folders, outside the test's own tmp_path."""
+    """Point HOME, RETEP_HOME and /private/tmp at temporary folders, outside the test's own tmp_path."""
     base = tmp_path_factory.mktemp("machine")
+    (base / "short").mkdir()
+    monkeypatch.setattr(paths, "SHORT_TEMPORARY", base / "short")
     user_home = base / "user"
     user_home.mkdir()
     monkeypatch.setenv("HOME", str(user_home))
@@ -149,6 +151,13 @@ def open_git(*options: str, cwd: Path | None = None, command: str = "update-ref 
         working.stdin.close()
         working.wait(10)
         working.stdout.close()
+
+
+def make_script(path: Path, body: str) -> Path:
+    """Write a small shell program that stands in for a real one."""
+    path.write_text("#!/bin/sh\n" + body + "\n")
+    path.chmod(0o755)
+    return path
 
 
 def make_repo(path: Path, commit: bool = True) -> Path:

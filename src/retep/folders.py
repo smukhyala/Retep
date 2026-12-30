@@ -35,7 +35,7 @@ def change(config: Config, action: str, given: str) -> None:
 
     def apply(latest: Config) -> None:
         if action == "add":
-            _add(latest, folder)
+            add(latest, folder)
         elif action == "skip":
             _skip(latest, folder)
         else:
@@ -44,35 +44,12 @@ def change(config: Config, action: str, given: str) -> None:
     liveconfig.change(config, apply)
 
 
-def describe(config: Config, store: Store) -> dict:
-    """Return the folders as the routes answer them."""
-    projects = []
-    for project in store.projects():
-        if not project.hidden and not project.missing:
-            projects.append(project.path)
-    roots = []
-    for root in config.roots:
-        place = _true(root)
-        count = 0
-        for path in projects:
-            if paths.is_inside(path, place):
-                count += 1
-        problem = _problem(place)
-        if problem is None and count == 0 and (place / ".git").exists():
-            problem = "it is one project itself, so add it with: retep projects add"
-        roots.append({"path": str(root), "projects": count, "problem": problem})
-    exclude = []
-    for folder in config.exclude:
-        exclude.append(str(folder))
-    extra = []
-    for folder in config.extra:
-        extra.append(str(folder))
-    return {"roots": roots, "exclude": exclude, "extra": extra}
+def add(latest: Config, folder: Path) -> None:
+    """Add a folder, as paths.true_path spells it, to settings that the caller saves.
 
-
-def _add(latest: Config, folder: Path) -> None:
-    if not folder.is_dir():
-        raise ValueError(f"{folder} is not a folder.")
+    ValueError says in one line why Retep may not look there.
+    """
+    check_is_folder(folder)
     user = paths.true_path(Path.home())
     if paths.is_inside(user, folder):
         raise ValueError(f"{folder} holds your whole home folder. Choose folders inside it.")
@@ -90,6 +67,51 @@ def _add(latest: Config, folder: Path) -> None:
         if paths.is_inside(folder, _true(root)):
             raise ValueError(f"Retep already looks there, because of {root}.")
     latest.roots = [*latest.roots, folder]
+
+
+def check_is_folder(folder: Path) -> None:
+    """Raise ValueError, with one line to show, unless this is a folder that can be looked at."""
+    try:
+        is_folder = folder.is_dir()
+    except OSError as error:
+        # The reason first, because a long path is cut.
+        raise ValueError(f"That folder cannot be read: {error.strerror}: {folder}") from error
+    if not is_folder:
+        raise ValueError(f"{folder} is not a folder.")
+
+
+def is_repository(folder: Path) -> bool:
+    """Say whether a folder is the top of a repository. Retep never takes a root itself for a project."""
+    try:
+        return (folder / ".git").exists()
+    except OSError:
+        return False
+
+
+def describe(config: Config, store: Store) -> dict:
+    """Return the folders as the routes answer them."""
+    projects = []
+    for project in store.projects():
+        if not project.hidden and not project.missing:
+            projects.append(project.path)
+    roots = []
+    for root in config.roots:
+        place = _true(root)
+        count = 0
+        for path in projects:
+            if paths.is_inside(path, place):
+                count += 1
+        problem = _problem(place)
+        if problem is None and count == 0 and is_repository(place):
+            problem = "it is one project itself, so add it with: retep projects add"
+        roots.append({"path": str(root), "projects": count, "problem": problem})
+    exclude = []
+    for folder in config.exclude:
+        exclude.append(str(folder))
+    extra = []
+    for folder in config.extra:
+        extra.append(str(folder))
+    return {"roots": roots, "exclude": exclude, "extra": extra}
 
 
 def _skip(latest: Config, folder: Path) -> None:

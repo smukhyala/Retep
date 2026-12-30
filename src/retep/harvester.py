@@ -133,7 +133,7 @@ class Harvester:
             due = work["due_at"]
             if url not in known:
                 if due is not None and due > now - LATE_DAYS * 86400:
-                    self.todos.add(title, "School", now, due, "canvas", url, work["course"])
+                    self.todos.add(title, todo.SCHOOL, now, due, "canvas", url, work["course"])
             elif known[url]["found_due"] != due:
                 # A day the person chose stays.
                 chosen = known[url]["due"] != known[url]["found_due"]
@@ -262,18 +262,20 @@ class Harvester:
         for project in self._store.projects():
             if not project.hidden and not project.missing:
                 projects.append(project.name)
-        prompt = todo.build_prompt(texts, known, projects, now)
+        lists = self._config.lists or []
+        prompt = todo.build_prompt(texts, known, projects, lists, now)
+        schema = todo.answer_schema(lists)
         reasoner = reasoners.get_reasoner(self._reasoner)
         if begin is None:
-            answer = reasoner.extract(prompt, todo.SCHEMA)
+            answer = reasoner.extract(prompt, schema)
         else:
             begin(texts)
             try:
-                answer = reasoner.extract(prompt, todo.SCHEMA)
+                answer = reasoner.extract(prompt, schema)
             finally:
                 self.sending = None
         try:
-            items = todo.read_items(answer, texts, projects)
+            items = todo.read_items(answer, texts, projects, lists)
         except (KeyError, TypeError) as error:
             raise reasoners.ReasonerError("The answer could not be read.") from error
         kinds = {}
@@ -324,7 +326,7 @@ class Harvester:
                 allowed[project.name] = project
         waiting = []
         for item in self.todos.items():
-            if item["category"] == "School" or item["project"] not in allowed:
+            if item["category"] == todo.SCHOOL or item["project"] not in allowed:
                 continue  # No agent does coursework, and a project can still be allowed later.
             # The source is asked again here: nothing from a mail may start an agent.
             if item["source"] == "you" and item["can_research"] and not item["job_id"]:

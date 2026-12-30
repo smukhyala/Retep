@@ -51,7 +51,7 @@ def queue(todos: list[dict], kept: dict[int, float], assignments: list[dict], no
         # What Retep itself took off is not decided yet.
         if item["source"] == "canvas" and not todo.was_undated(item):
             decided.add(item["source_key"])
-        if item["state"] != "open" or item["category"] == todo.CATEGORIES[-1]:
+        if item["state"] != "open" or item["category"] == todo.SKYDIVE:
             continue
         kept_at = kept.get(item["id"], 0.0)
         is_late = item["due"] is not None and item["due"] < now

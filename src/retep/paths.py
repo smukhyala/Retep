@@ -1,8 +1,11 @@
 """Locations of everything Retep stores, and one spelling for every path."""
 
+import contextlib
 import ctypes
 import os
 import secrets
+import shutil
+import stat
 import struct
 import sys
 from pathlib import Path
@@ -12,6 +15,8 @@ ATTR_BIT_MAP_COUNT = 5
 ATTR_CMN_FULLPATH = 0x08000000
 FULL_PATH_BYTES = 4096
 SET_ASIDE = "set-aside"
+# Every program shares it, but its path is short for everybody. /tmp is only a link to it.
+SHORT_TEMPORARY = Path("/private/tmp")
 
 
 def true_path(path: Path) -> Path:
@@ -51,6 +56,14 @@ def _spelling_on_disk(path: Path) -> Path | None:
     if not text:
         return None
     return Path(os.fsdecode(text))
+
+
+def is_dir(path: Path) -> bool:
+    """Like Path.is_dir, but a path that may not be looked at is not a folder."""
+    try:
+        return path.is_dir()
+    except (OSError, ValueError):
+        return False
 
 
 def location() -> Path:
@@ -118,6 +131,53 @@ def setup_check_folder(project_id: str) -> Path:
 def temporary_folder(job_id: str) -> Path:
     """Return a job's private temporary folder, creating it."""
     return _private_folder("tmp", job_id)
+
+
+def temporary_length(job_id: str) -> int:
+    """Return how long the true path of temporary_folder is, without creating it."""
+    return len(str((location() / "tmp" / _checked_name(job_id)).resolve()))
+
+
+def short_temporary_folder(job_id: str) -> Path:
+    """Return a private temporary folder with a short path for a job, creating it.
+
+    It is below a folder for this person alone. Either may be gone at any time, because macOS
+    clears old files there. Anything unexpected in their place raises RuntimeError and stays.
+    """
+    _checked_name(job_id)
+    person = _short_root()
+    shared = os.open(SHORT_TEMPORARY, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        above = _open_own(person, shared, create=True)
+    finally:
+        os.close(shared)
+    try:
+        os.close(_open_own(person / job_id, above, create=True))
+    finally:
+        os.close(above)
+    return person / job_id
+
+
+def remove_short_temporary_folder(job_id: str) -> None:
+    """Remove a job's short temporary folder with all in it, if it is there. No link is followed.
+
+    Raises RuntimeError if the folder above is not this person's alone, and OSError if
+    something cannot be removed.
+    """
+    _checked_name(job_id)
+    shared = os.open(SHORT_TEMPORARY, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        above = _open_own(_short_root(), shared, create=False)
+    except FileNotFoundError:
+        return
+    finally:
+        os.close(shared)
+    try:
+        _open_up(job_id, above)
+        with contextlib.suppress(FileNotFoundError):
+            shutil.rmtree(job_id, dir_fd=above)
+    finally:
+        os.close(above)
 
 
 def worktree_folder(job_id: str) -> Path:
@@ -200,3 +260,43 @@ def _private_folder(*names: str) -> Path:
         folder.mkdir(mode=0o700, exist_ok=True)
         folder.chmod(0o700)
     return folder
+
+
+def _short_root() -> Path:
+    """Return the folder of this person's short temporary folders."""
+    return SHORT_TEMPORARY / f"r{os.getuid()}"
+
+
+def _open_own(folder: Path, parent: int, create: bool) -> int:
+    """Open a folder that only this person can use, or raise RuntimeError.
+
+    parent is the open folder above it, so that nobody can exchange that meanwhile.
+    """
+    if create:
+        with contextlib.suppress(FileExistsError):
+            os.mkdir(folder.name, 0o700, dir_fd=parent)
+    found = os.lstat(folder.name, dir_fd=parent)
+    if stat.S_ISLNK(found.st_mode):
+        raise RuntimeError(f"{folder} is a link, so it is not used.")
+    if not stat.S_ISDIR(found.st_mode):
+        raise RuntimeError(f"{folder} is not a folder, so it is not used.")
+    if found.st_uid != os.getuid():
+        raise RuntimeError(f"{folder} belongs to another user, so it is not used.")
+    if stat.S_IMODE(found.st_mode) & 0o077:
+        raise RuntimeError(f"{folder} is open to other users, so it is not used.")
+    opened = os.open(folder.name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
+    if not os.path.samestat(found, os.fstat(opened)):
+        os.close(opened)
+        raise RuntimeError(f"{folder} was exchanged just now, so it is not used.")
+    return opened
+
+
+def _open_up(name: str, parent: int) -> None:
+    """Let this person change every folder in a tree, since tools close some of their caches."""
+    # What fails here is told by the removal that follows.
+    with contextlib.suppress(OSError):
+        os.chmod(name, 0o700, dir_fd=parent, follow_symlinks=False)
+        for _, folders, _, opened in os.fwalk(name, dir_fd=parent):
+            for folder in folders:
+                with contextlib.suppress(OSError):
+                    os.chmod(folder, 0o700, dir_fd=opened, follow_symlinks=False)

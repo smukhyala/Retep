@@ -5,6 +5,7 @@ import os
 import plistlib
 import subprocess
 import time
+from pathlib import Path
 
 import psutil
 import pytest
@@ -168,6 +169,23 @@ def test_stop_is_refused_while_the_service_would_restart_it(monkeypatch, capsys)
     assert "retep daemon uninstall" in capsys.readouterr().err
 
 
+def test_stop_is_refused_for_a_service_with_the_old_name(monkeypatch, capsys):
+    folder = Path.home() / "Library" / "LaunchAgents"
+    folder.mkdir(parents=True)
+    (folder / f"{launchd.OLD_LABEL}.plist").write_bytes(launchd.plist())
+    asked = []
+
+    def run(args):
+        asked.append(args)
+        return subprocess.CompletedProcess(args, 0, "", "")
+
+    monkeypatch.setattr(launchd, "run_launchctl", run)
+    monkeypatch.setattr(launcher, "stop", None)
+    assert commands.dispatch("daemon", ["stop"]) == 1
+    assert "retep daemon uninstall" in capsys.readouterr().err
+    assert asked == [["print", f"gui/{os.getuid()}/{launchd.OLD_LABEL}"]]
+
+
 def test_kick_needs_an_installed_service(tmp_path):
     asked = []
 
@@ -204,6 +222,7 @@ def test_doctor_names_a_daemon_with_other_code(monkeypatch, capsys):
 
     monkeypatch.setattr(client, "Client", Older)
     monkeypatch.setattr(commands.phonecommands, "checks", lambda: [])
+    monkeypatch.setattr(commands.agentcheck, "check_all", lambda: [])
     commands.dispatch("doctor", [])
     assert "another version of Retep; run: retep daemon restart" in capsys.readouterr().out
 

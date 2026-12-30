@@ -15,7 +15,8 @@ from retep import canvas, client, connectcommands, googlecommands
 from retep.collectors.google import confirmation
 from retep.render import add_section, age, clean, due_rows, grid
 
-DEFAULT_SITE = "bcourses.berkeley.edu"
+ASK_SITE = "Your school's Canvas address, such as canvas.example.edu:"
+NO_TERMINAL = "This needs a terminal to type the token in."
 # Every course is asked, one after another.
 CANVAS_TIMEOUT = 300
 CONNECT_USAGE = (
@@ -49,8 +50,11 @@ def run_connect(args: list[str], as_json: bool) -> int:
     elif args[1:] == ["off"]:
         answer = client.Client().post("/canvas/off", timeout=CANVAS_TIMEOUT)
     else:
+        given = args[1] if len(args) == 2 else _known_site()
+        if given is None:
+            return 1
         try:
-            site = canvas.site_of(args[1] if len(args) == 2 else DEFAULT_SITE)
+            site = canvas.site_of(given)
         except ValueError as error:
             print(error, file=sys.stderr)
             return 2
@@ -81,10 +85,30 @@ def run_connect(args: list[str], as_json: bool) -> int:
     return 0
 
 
+def _known_site() -> str | None:
+    """Return the address that is connected, or else ask for it. None means there is none."""
+    if not sys.stdin.isatty():
+        print(NO_TERMINAL, file=sys.stderr)
+        return None
+    site = client.Client().get("/canvas")["site"]
+    if site is not None:
+        return site
+    print(ASK_SITE, end=" ", file=sys.stderr, flush=True)
+    try:
+        site = input().strip()
+    except (EOFError, KeyboardInterrupt):
+        print(file=sys.stderr)
+        site = ""
+    if not site:
+        print("Nothing was changed.", file=sys.stderr)
+        return None
+    return site
+
+
 def _ask_token(site: str) -> str | None:
     """Explain, then read the token without showing it. None means there is none."""
     if not sys.stdin.isatty():
-        print("This needs a terminal to type the token in.", file=sys.stderr)
+        print(NO_TERMINAL, file=sys.stderr)
         return None
     print(f"This connects Retep to your Canvas at {site}, for reading only.", file=sys.stderr)
     print("The token is kept in your Mac's Keychain, and sent to that site alone.", file=sys.stderr)
