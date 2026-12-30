@@ -20,7 +20,7 @@ Retep connects agents rather than being one: projects, job history and settings 
 
 You need:
 
-- a Mac with git. Retep is for macOS only.
+- a Mac with git. Retep is for macOS only. Git must know your name and email, because each agent's work becomes a commit: `git config --global user.name "Your Name"` and `git config --global user.email "Your Email"`.
 - [uv](https://docs.astral.sh/uv/), which also gets Python 3.13 if it is missing.
 - [Codex](https://learn.chatgpt.com/docs/codex/cli) or [Claude Code](https://code.claude.com/docs/en/setup) (2.1.355 or newer), with a plan. Both is better: then one checks the other's work.
 
@@ -35,7 +35,7 @@ If `retep` is not found, run `uv tool update-shell` and open a new terminal.
 
 **Before you agree to anything,** read [what Retep touches on your Mac](docs/what-retep-touches.md): what it reads, what agents can do, what leaves the Mac, and how to remove all of it. The two things to know first:
 
-- A project's setup command, such as `npm ci`, runs as you, with the network and outside the agents' limits. Allow only projects whose code you trust.
+- A project's setup command, such as `npm ci`, runs as you, with the network and outside the agents' limits. It also runs for jobs that only read, and in a team once in each copy. Allow only projects whose code you trust.
 - Jobs use up your plan. `retep run` starts a team of agents, which may use up to one million new tokens. `--limit 300k` lowers that, and `--solo` uses one agent.
 
 A small first job is one agent that only reads:
@@ -152,7 +152,7 @@ Every command works in the shell, as `retep status`, and in the interface, as `/
 | `daemon install`, `uninstall` | Start it at login, or no longer |
 | `daemon run` | Run it in this terminal, to see what it logs |
 
-Commands exit with 0 on success, 1 when something failed, 2 for wrong arguments and 3 when the daemon does not start or answer. `ask`, `harvest` and `status --explain` need the Codex CLI, signed in. Without it, `work` keeps what you typed as it is. Jobs need Codex or Claude Code.
+Commands exit with 0 on success, 1 when something failed, 2 for wrong arguments and 3 when the daemon does not start or answer. Jobs need Codex or Claude Code. These need Codex, signed in: `ask`, `status --explain`, `work`, `harvest`, `todo auto mail` and `granola`, phone jobs, and projects without a repository. Without it, `work` keeps what you typed as it is.
 
 Retep keeps its data in `~/.retep`; set `RETEP_HOME` to move it. Settings are in `config.toml` there. Restart the daemon after editing them by hand. What the commands change applies at once. Some things are elsewhere, such as branches in your repositories and sign-ins in the Keychain: [the list](docs/what-retep-touches.md#where-everything-is).
 

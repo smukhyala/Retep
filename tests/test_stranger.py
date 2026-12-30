@@ -480,8 +480,11 @@ def test_the_readme_leads_to_finished_jobs(stranger):
     lines = text.splitlines()
     assert "  ✓ Codex    signed in" in lines and "  ✓ Claude   signed in" in lines
     assert "Ready: 2 agents, 1 project, agents may work in 1." in lines
+    assert "  Retep now runs in the background. To end it: retep daemon stop" in lines
 
     _, reading, editing = readme_blocks()
+    # The screen and the README name the same first task.
+    assert f"Try it:  {editing[0].replace('<project>', 'engine')}" in lines
     read = stranger.follows(reading, {})
     job = stranger.job(read)
     assert (job["state"], job["profile"], job["changed_files"]) == ("succeeded", "read", [])
