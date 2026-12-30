@@ -1,7 +1,9 @@
 """Sets Retep up as somebody would who has just found it: by the README, in an empty home.
 
 Everything here is the real thing: the program that `uv tool install` puts there, a daemon that
-the setup starts by itself, a terminal and git. Only the vendors' programs are stand-ins.
+the setup starts by itself, a terminal and git. Only the vendors' programs are stand-ins. One
+thing the README promises is not tried: that uv gets Python 3.13 if it is missing. uv is given the
+Python of this test.
 
 What is committed is installed, not what is only in the working folder. It takes a while and
 needs the network, so a usual run leaves it out:
@@ -46,6 +48,7 @@ SHORT = SHARED / f"r{os.getuid()}"
 INSTALL_SECONDS = 300
 ANSWER_SECONDS = 60
 ENDING_SECONDS = 30
+KILL_SECONDS = 5
 INTERRUPTIONS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
 
 FOLDERS = "[Y/n, or type other folders] "
@@ -141,7 +144,8 @@ class Terminal:
         end = time.monotonic() + ANSWER_SECONDS
         while self._read(end):
             pass
-        self.code = os.waitstatus_to_exitcode(os.waitpid(self.pid, 0)[1])
+        # It can close its screen and go on.
+        assert self._wait(end), f"{self.command} does not end:\n{self.text}"
         return self.text
 
     def close(self) -> None:
@@ -151,8 +155,19 @@ class Terminal:
         if self.code is None:
             with contextlib.suppress(ProcessLookupError):
                 os.kill(self.pid, signal.SIGKILL)
-            with contextlib.suppress(ChildProcessError):
-                os.waitpid(self.pid, 0)
+            # If even that does not end it in time, the rest is still cleaned up.
+            self._wait(time.monotonic() + KILL_SECONDS)
+
+    def _wait(self, end: float) -> bool:
+        """Wait for the command and note its exit code. Return False if it still runs at the end."""
+        while True:
+            pid, status = os.waitpid(self.pid, os.WNOHANG)
+            if pid != 0:
+                self.code = os.waitstatus_to_exitcode(status)
+                return True
+            if time.monotonic() >= end:
+                return False
+            time.sleep(0.02)
 
     def _read(self, end: float) -> bool:
         """Take in what is new on the screen. Return False once the command has ended."""
@@ -278,25 +293,35 @@ class Stranger:
             found.append(json.loads(line))
         return found
 
-    def processes(self) -> list[psutil.Process]:
-        """Return all that runs from or in this stranger's folders, whoever started it."""
-        found = []
+    def processes(self) -> dict[psutil.Process, list[str]]:
+        """Return all that runs in or from this stranger's folders, with its command line.
+
+        Any of them may end at any moment, so nothing else should be asked of them unguarded.
+        """
+        found = {}
         for process in psutil.process_iter():
+            folder = ""
+            command = []
             with contextlib.suppress(psutil.Error, OSError):
-                if str(self.base) in " ".join([process.cwd() or "", *process.cmdline()]):
-                    found.append(process)
+                folder = process.cwd() or ""
+            with contextlib.suppress(psutil.Error, OSError):
+                command = process.cmdline()
+            # Not process.exe(), which for the installed Python is the one that its link leads to.
+            for place in [folder, *command[:1]]:
+                if Path(place).is_relative_to(self.base):
+                    found[process] = command
         return found
 
     def stop_daemon(self) -> None:
         """End the daemon that the setup started, and look at what it leaves."""
         daemons = []
-        for process in self.processes():
-            if process.cmdline()[-2:] == ["daemon", "run"]:
+        for process, command in self.processes().items():
+            if command[-2:] == ["daemon", "run"]:
                 daemons.append(process)
         assert len(daemons) == 1
         daemons[0].terminate()
         daemons[0].wait(ENDING_SECONDS)
-        wait_until(lambda: self.processes() == [])
+        wait_until(lambda: self.processes() == {})
         assert "Traceback" not in (self.home / ".retep" / "daemon.log").read_text()
 
     def clean_up(self) -> None:
@@ -307,30 +332,36 @@ class Stranger:
             end = time.monotonic() + ENDING_SECONDS
             running = self.processes()
             while running:
-                assert time.monotonic() < end, f"still running: {running}"
+                assert time.monotonic() < end, f"still running: {list(running.values())}"
                 for process in running:
                     with contextlib.suppress(psutil.Error):
                         process.terminate()
-                for process in psutil.wait_procs(running, 5)[1]:
+                for process in psutil.wait_procs(list(running), KILL_SECONDS)[1]:
                     with contextlib.suppress(psutil.Error):
                         process.kill()
                 # One that was ending may have started another.
                 running = self.processes()
         finally:
-            self._remove_short_folders()
-            shutil.rmtree(self.base)
+            try:
+                self._remove_short_folders()
+            finally:
+                shutil.rmtree(self.base)
 
     def _remove_short_folders(self) -> None:
         """Remove what a job of this home left in the shared place, and nothing else there."""
+        left = []
         jobs = self.home / ".retep" / "jobs"
         if jobs.is_dir() and SHORT.is_dir() and not SHORT.is_symlink():
             for name in os.listdir(jobs):
                 if name not in self.jobs_before:
                     shutil.rmtree(SHORT / name, ignore_errors=True)
+                    if os.path.lexists(SHORT / name):
+                        left.append(str(SHORT / name))
         if not self.short_was_there:
             # It stays if a job of the person's own has begun to use it.
             with contextlib.suppress(OSError):
                 SHORT.rmdir()
+        assert left == [], "could not be removed"
 
 
 def readme_blocks() -> list[list[str]]:
@@ -351,12 +382,18 @@ def started(text: str) -> str:
 
 
 def skip_unless_short_is_usable() -> None:
-    """Skip if Retep would refuse the place for short temporary folders, which is not ours to change."""
+    """Skip if Retep would refuse the place for short temporary folders, which is not ours to change.
+
+    On GitHub that is a failure, or nobody would notice that the tests with Claude no longer run.
+    """
     if not os.path.lexists(SHORT):
         return
     found = os.lstat(SHORT)
     if not stat.S_ISDIR(found.st_mode) or found.st_uid != os.getuid() or stat.S_IMODE(found.st_mode) & 0o077:
-        pytest.skip(f"{SHORT} is no folder of this user alone, so Retep does not use it")
+        problem = f"{SHORT} is no folder of this user alone, so Retep does not use it"
+        if os.environ.get("GITHUB_ACTIONS"):
+            pytest.fail(problem)
+        pytest.skip(problem)
 
 
 def interrupt(number, frame):
@@ -443,8 +480,11 @@ def test_the_readme_leads_to_finished_jobs(stranger):
     lines = text.splitlines()
     assert "  ✓ Codex    signed in" in lines and "  ✓ Claude   signed in" in lines
     assert "Ready: 2 agents, 1 project, agents may work in 1." in lines
+    assert "  Retep now runs in the background. To end it: retep daemon stop" in lines
 
     _, reading, editing = readme_blocks()
+    # The screen and the README name the same first task.
+    assert f"Try it:  {editing[0].replace('<project>', 'engine')}" in lines
     read = stranger.follows(reading, {})
     job = stranger.job(read)
     assert (job["state"], job["profile"], job["changed_files"]) == ("succeeded", "read", [])

@@ -42,7 +42,8 @@ $ uv tool install --editable .
 $ retep init
 
 Retep keeps track of your projects and lets coding agents work on copies of them.
-Everything it knows stays in ~/.retep on this Mac. More: docs/what-retep-touches.md
+Its data is in ~/.retep. What an agent reads goes to OpenAI or Anthropic.
+All it reads, sends and starts: https://github.com/smukhyala/Retep/blob/main/docs/what-retep-touches.md
 
 AGENTS
   ✓ Codex    signed in
@@ -52,25 +53,31 @@ AGENTS
 PROJECTS
   These usual folders are on this Mac:  ~/code  ~/Developer
   May Retep look for projects in them? It reads names, git history and dates. [Y/n, or type other folders]
+  Looking through them...
+  Retep now runs in the background. To end it: retep daemon stop
   Found 17 projects.
 
 WHERE AGENTS MAY WORK
   An agent works on a copy and cannot push or merge. First, a project's setup command
   runs as you, with the network and outside that protection. Choose only projects
-  whose code you trust.
+  whose code you trust. Setup also runs for jobs that only read, and in a team once
+  in each copy.
    1  website   ~/code/website    changed today        setup: npm ci
    2  api       ~/code/api        changed 3 days ago   setup: uv sync
    3  notes     ~/Developer/notes changed last week    no setup
   Which ones? Numbers, or Enter for none: 1 2
 
 Ready: 2 agents, 17 projects, agents may work in 2.
-Try it:  retep run website "Fix a typo in the README"
+Try it:  retep run website "Fix a typo in the README" --solo --limit 300k
+Setup:   retep projects check website  (tries its setup command, without an agent)
 Later:   retep connect (calendar, mail, Canvas) · retep guide
 ```
 
 - **Agents.** For each of Codex and Claude: not installed, too old, not signed in, or ready. `codex login status` (exit code) and `claude auth status` (its `loggedIn`) say whether somebody is signed in. No account name is shown or kept. An answer that cannot be read counts as "could not check", never as ready. For a missing one it shows the vendor's install page and goes on. After "Sign in now?", the vendor's own program runs in this terminal, and Retep checks again.
 - **Could not check** is not "not signed in". Such an agent is shown with `?`, keeps or gets its roles, and the end says "if Codex is signed in". `doctor` names it and does not fail for it.
-- **Which agent does what.** In a new home, setup writes `default_agent` and `team` so that only usable agents have a role: today's division with both, every role with one. In a home that has settings it changes roles only after a question: when a role belongs to an agent that is not ready ("Give its work to Codex?"), or when one agent has every role and the other is ready now ("Share the work between both?"). So nobody has to know who wrote the settings. **(call)**
+- **Which agent does what.** In a new home, setup writes `default_agent` and `team` so that only usable agents have a role: today's division with both, every role with one. In a home that has settings it changes roles only after a question: when a role belongs to an agent that is not ready ("Claude is not ready. Let Codex do all the work?"), or when one agent has every role and the other is ready now ("Share the work between both?"). So nobody has to know who wrote the settings. **(call)**
+- **What the background process finds.** It starts the jobs, with the PATH it began with. Setup compares, as `doctor` does. If it does not find a usable agent, setup starts it again; a login service it leaves alone and names what helps. An agent that is still not found is not ready and gets no role.
+- **A repository without a commit** is shown with "no commit yet" and cannot be chosen, because an agent starts from the last commit.
 - **Neither agent is ready.** Projects are still registered. It ends with "No agent is ready yet" and what to do, not with "Ready".
 - **Folders.** It offers those that exist of: `projects`, `Projects`, `code`, `Code`, `dev`, `Developer`, `src`, `repos`, `git`, `workspace`, `GitHub`, and `Claude/Projects`, all in the home folder. Only their existence is looked at before the yes. `Documents` and `Desktop` are not offered, because macOS then asks for permission, but can be typed. **(call)** The rules of `folders add` apply to what is typed. On a disk that ignores case, one folder is offered once.
 - **The count** comes from the first look, which starts after the yes. If that takes long, it says that Retep goes on looking, and leaves out the next question.

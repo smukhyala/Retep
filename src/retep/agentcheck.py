@@ -15,7 +15,7 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 
-from retep import claude_cli, codex_cli, processes, render
+from retep import claude_cli, codex_cli, launchd, processes, render
 from retep.agents.base import base_environment
 
 log = logging.getLogger(__name__)
@@ -27,6 +27,11 @@ INSTALL = {
 }
 # With one of these, an agent keeps its sign-in in another folder, where jobs do not look.
 ELSEWHERE = {"codex": "CODEX_HOME", "claude": "CLAUDE_CONFIG_DIR"}
+# For somebody who has only Claude Code.
+CODEX_ONLY = (
+    "These need Codex: ask, status --explain, work, harvest, todo auto mail and granola,"
+    " phone jobs, and projects without a repository."
+)
 # For everything that one agent is asked, with the ending of what still runs.
 SECONDS = 15
 # Between asking a program to end and killing it.
@@ -43,7 +48,8 @@ class Standing:
     """How one agent stands. detail is one line for the person, without any account's name.
 
     state is "ready", "unknown" (it is there, but gave no answer that Retep can read),
-    "signed_out", "too_old" or "missing".
+    "signed_out", "too_old" or "missing". The setup also has "unfound", for one that is usable
+    here, but that the daemon does not find.
     """
 
     name: str
@@ -82,6 +88,50 @@ def sign_in_command(name: str) -> list[str]:
 def is_usable(standing: Standing) -> bool:
     """Say whether an agent can be given work, as far as Retep knows."""
     return standing.state in ("ready", "unknown")
+
+
+def unfound(standings: list[Standing], health: dict) -> dict[str, str | None]:
+    """Return the agents that are here and whose jobs the daemon refuses, because it does not find them.
+
+    health is what GET /health answered. With each is the path of an older one that the daemon
+    finds instead, or None. A daemon from before may not say what it finds, or where.
+    """
+    names = {}
+    for standing in standings:
+        if standing.state == "missing":
+            continue
+        if health.get("agents", {}).get(standing.name) is False:
+            names[standing.name] = None
+        elif standing.name == "claude" and standing.state != "too_old":
+            program = health.get("programs", {}).get("claude")
+            if program is not None and _is_older_claude(program):
+                names["claude"] = program
+    return names
+
+
+def _is_older_claude(program: str) -> bool:
+    """Say whether the daemon's Claude Code is another one than this process finds, and too old."""
+    if program == str(claude_cli.find_claude()):
+        return False
+    limit = time.monotonic() + SECONDS - ENDING_SECONDS
+
+    def read_version(command: list[str]) -> str:
+        return _ask(command, limit, threading.Event())[1]
+
+    # One that does not say its version may be fine, so it does not count.
+    return claude_cli.version_problem(Path(program), read_version) not in (None, claude_cli.NO_VERSION)
+
+
+def unfound_advice(name: str, older: str | None = None) -> str:
+    """Return one line about an agent of unfound, with what helps."""
+    # The service has the PATH of its definition, any other daemon that of its shell.
+    if launchd.installed_label() is None:
+        advice = "Run: retep daemon restart"
+    else:
+        # Installing again does not help while it leaves out the agent's folder.
+        advice = launchd.left_out(name, exactly=older is not None) or "Run: retep daemon install"
+    what = f"does not find {name}" if older is None else f"finds an older {name}, {older}, which is too old"
+    return render.clean(f"Retep's background service {what}. {advice}")
 
 
 def _results(asked: list[Future]) -> list[Standing]:

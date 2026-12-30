@@ -24,6 +24,12 @@ CHECK_OUT = ["checkout", "--quiet", "--no-overwrite-ignore", "--no-recurse-submo
 # Commands that never lock an index or HEAD, and that a person may leave open in a pager. Not
 # "diff" and "status", which can write what they learned of the files into the index.
 READERS = ["blame", "cat-file", "log", "show"]
+# Both are needed for a commit. Without them git refuses, or makes up an address.
+PERSON = ["user.name", "user.email"]
+UNKNOWN_PERSON = (
+    "Git does not know your name and email, so an agent's work cannot be committed, or gets a made-up address."
+    ' Run: git config --global user.name "Your Name" && git config --global user.email "Your Email"'
+)
 # Options of git itself, before the command.
 OPTIONS_WITH_VALUE = ["-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env", "--attr-source"]
 PLAIN_OPTIONS = ["-p", "--paginate", "-P", "--no-pager", "--no-optional-locks", "--no-replace-objects"]
@@ -255,6 +261,30 @@ def ignored(path: Path, names: list[str], timeout: float = 10) -> set[str]:
         if line:
             found.add(line.removeprefix("./"))
     return found
+
+
+def knows_person(path: Path = Path("/"), timeout: float = 10) -> bool:
+    """Say whether git has a name and an email for commits in a repository, or else in any.
+
+    What they are is not told to anybody. If git cannot say, that is no reason to warn.
+    """
+    args = ["config", "-z", "--get-regexp", rf"^({'|'.join(PERSON)})$"]
+    try:
+        result = _run(["-C", str(path)], args, timeout, {}, "replace")
+    except GitError:
+        return True
+    # Exit code 1 means that neither is configured.
+    if result.returncode not in (0, 1):
+        return True
+    values = {}
+    for entry in result.stdout.split("\0"):
+        # The last one counts, and git takes an empty one for none.
+        key, _, value = entry.partition("\n")
+        values[key] = value.strip()
+    for key in PERSON:
+        if not values.get(key):
+            return False
+    return True
 
 
 def _filters_off(names: list[str]) -> list[tuple[str, str]]:

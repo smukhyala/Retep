@@ -16,7 +16,7 @@ from pathlib import Path
 from rich.console import Console
 from rich.text import Text
 
-from retep import agentcheck, client, config, launcher
+from retep import agentcheck, client, config, launchd, launcher
 from retep.agentcheck import Standing
 from retep.agents.base import base_environment
 from retep.config import Config
@@ -63,7 +63,7 @@ def show_agents() -> list[Standing]:
                 print(f"    Later: {clean(command)}")
         standings.append(standing)
     if usable_names(standings) == ["claude"]:
-        print("  ask, work and harvest need Codex. The rest works with Claude alone.")
+        print(f"  {agentcheck.CODEX_ONLY}")
     return standings
 
 
@@ -121,8 +121,8 @@ def offer_roles(settings: Config, standings: list[Standing]) -> None:
     for standing in standings:
         if standing.name in busy and standing.name not in usable and usable:
             other = usable[0]
-            print(f"    {TITLES[standing.name]} has work in your settings, and is not ready.")
-            if not ask_yes(f"    Give its work to {TITLES[other]}? [Y/n] "):
+            question = f"{TITLES[standing.name]} is not ready. Let {TITLES[other]} do all the work?"
+            if not ask_yes(f"    {question} [Y/n] "):
                 print(f"    Nothing was changed. Until {TITLES[standing.name]} is ready, that work may fail.")
                 return
             for role, name in settings.team.items():
@@ -142,8 +142,53 @@ def offer_roles(settings: Config, standings: list[Standing]) -> None:
 
 def start_daemon() -> None:
     """Start the daemon unless it runs, and raise if it is of another version."""
+    was_running = launcher.is_running()
     launcher.ensure_running(quietly=True)
+    # The login service is there because the person asked for it, and is not ended this way.
+    if not was_running and launcher.is_running() and launchd.installed_label() is None:
+        print("  Retep now runs in the background. To end it: retep daemon stop")
     launcher.check_version()
+
+
+def as_jobs_find_them(standings: list[Standing]) -> list[Standing]:
+    """Start the daemon, and return the standings with "unfound" for each agent that it does not find.
+
+    The daemon starts the jobs, and looks where it looked when it began. One that is no login
+    service is started again first, which gives it the PATH of this shell.
+    """
+    start_daemon()
+    lost = _lost(standings)
+    may_restart = launchd.installed_label() is None and not os.environ.get(launcher.OFF_SWITCH)
+    if lost and may_restart:
+        reasons = []
+        for name, older in lost.items():
+            if older is None:
+                reasons.append(f"does not find {TITLES[name]} yet")
+            else:
+                reasons.append(f"finds an older {TITLES[name]}, {clean(older)}")
+        print(
+            f"  Retep's background process {' and '.join(reasons)}, so it is started again. Running jobs go on.",
+            flush=True,
+        )
+        launcher.restart(quietly=True)
+        lost = _lost(standings)
+    found = []
+    for standing in standings:
+        if standing.name in lost:
+            advice = agentcheck.unfound_advice(standing.name, lost[standing.name])
+            print(f"  ! {TITLES[standing.name]:<8} {advice}")
+            standing = Standing(standing.name, "unfound", advice)
+        found.append(standing)
+    return found
+
+
+def _lost(standings: list[Standing]) -> dict[str, str | None]:
+    """Return the usable ones of agentcheck.unfound."""
+    usable = []
+    for standing in standings:
+        if agentcheck.is_usable(standing):
+            usable.append(standing)
+    return agentcheck.unfound(usable, client.Client().get("/health"))
 
 
 def usable_names(standings: list[Standing]) -> list[str]:

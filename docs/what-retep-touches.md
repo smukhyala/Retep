@@ -58,7 +58,7 @@ Retep has no server of its own and sends nothing to its author.
 - **OpenAI or Anthropic, with every job:** your task, your notes from `retep remember`, and whatever the agent reads in the project. With both agents ready, a team uses both companies. `--agent codex` or `--agent claude` keeps a job to one. Both are also asked what is left of your plans: by jobs of a team, `retep usage` and `retep watch`, and by itself after `retep notify on` or `retep todo auto jobs on`.
 - **OpenAI, through Codex, when you ask something:**
   - `retep status --explain` sends facts about your active projects.
-  - `retep ask` sends those, your notes from `retep remember`, and the tasks and report summaries of up to 20 jobs.
+  - `retep ask` sends those, facts about a quiet project that the question names, your notes from `retep remember`, and the tasks and report summaries of up to 20 jobs.
   - `retep ask --personal` adds open to-dos, events, mail subjects and senders, assignments, and the names of courses, course files and meeting notes.
 - **OpenAI, through Codex, to find to-dos.** Each of these also sends the names of your projects and of your lists.
   - `retep work` and `retep todo add` send what you type, and the open to-dos you typed before.

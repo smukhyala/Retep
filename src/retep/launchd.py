@@ -51,7 +51,8 @@ def search_path() -> list[str]:
     """Return the folders in which the service looks for programs.
 
     First those where this process finds PROGRAMS, as they are named on its PATH: a link to
-    the version in use stays a link. Then the usual ones.
+    the version in use stays a link. They keep their order there, or an older program could
+    come first. Then the usual ones.
     """
     usual = [
         str(Path.home() / ".local" / "bin"),
@@ -60,13 +61,15 @@ def search_path() -> list[str]:
         "/usr/bin",
         "/bin",
     ]
-    folders = []
+    holding = []
     for name in PROGRAMS:
         found = shutil.which(name)
-        if found is None:
-            continue
-        folder = str(Path(found).parent)
-        if folder not in folders and (folder in usual or _problem(folder) is None):
+        if found is not None:
+            holding.append(str(Path(found).parent))
+    folders = []
+    for entry in os.environ.get("PATH", os.defpath).split(os.pathsep):
+        folder = str(Path(entry))
+        if folder in holding and folder not in folders and (folder in usual or _problem(folder) is None):
             folders.append(folder)
     for folder in usual:
         if folder not in folders:
@@ -74,13 +77,17 @@ def search_path() -> list[str]:
     return folders
 
 
-def left_out(name: str) -> str | None:
+def left_out(name: str, exactly: bool = False) -> str | None:
     """Say why the service will not find a program that this process finds, and what helps.
 
-    Return None if it will, or if this process does not find it either.
+    Return None if it will, or if this process does not find it either. With exactly, another
+    program of that name does not count.
     """
     found = shutil.which(name)
-    if found is None or shutil.which(name, path=":".join(search_path())) is not None:
+    if found is None:
+        return None
+    other = shutil.which(name, path=":".join(search_path()))
+    if other is not None and (not exactly or os.path.realpath(other) == os.path.realpath(found)):
         return None
     folder = str(Path(found).parent)
     problem = _problem(folder)
@@ -198,7 +205,7 @@ def install(
             if label != kept and file in earlier and not file.exists():
                 message += f" Removed: {label}."
         if may_run:
-            message += " The new service may still be running. To end it, run: retep daemon uninstall"
+            message += " The new service may still be running. To end it, run: retep daemon uninstall, then: retep daemon install"
         raise LaunchdError(message) from error
     return True
 

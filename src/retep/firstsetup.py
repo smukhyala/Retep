@@ -13,11 +13,12 @@ from dataclasses import replace
 from pathlib import Path
 from urllib.parse import quote
 
-from retep import agentcheck, client, config, folders, launcher, paths
+from retep import agentcheck, client, config, folders, gitio, launchd, launcher, paths
 from retep.agentcheck import Standing
 from retep.agentsetup import (
     TITLES,
     Stopped,
+    as_jobs_find_them,
     ask,
     ask_yes,
     heading,
@@ -32,6 +33,7 @@ from retep.jobcommands import SETUP_WARNING
 from retep.render import ago, clean
 
 MOST_LISTED = 10
+TOUCHES = "https://github.com/smukhyala/Retep/blob/main/docs/what-retep-touches.md"
 
 
 def run(as_json: bool) -> int:
@@ -50,6 +52,8 @@ def run(as_json: bool) -> int:
 def _run_guided(settings: Config | None) -> int:
     """Go through the screen, and say how to go on if it ends early."""
     try:
+        # Before any question, because nothing can be done there.
+        launcher.check_path()
         return _guide(settings)
     except (Stopped, KeyboardInterrupt):
         print("\nStopped. What you agreed to is kept. Go on with: retep init")
@@ -63,7 +67,10 @@ def _run_guided(settings: Config | None) -> int:
         print(f"{what}, then: retep init")
         return 3
     except (launcher.LaunchFailed, client.DaemonUnavailable) as error:
-        print(f"{clean(error).rstrip('.')}. Your settings are kept. To see what is wrong: retep doctor. Then: retep init")
+        what = clean(error).rstrip(".")
+        if paths.socket_problem() is None:
+            what += ". Your settings are kept. To see what is wrong: retep doctor"
+        print(f"{what}. Then: retep init")
         return 3
 
 
@@ -81,29 +88,52 @@ def offer() -> bool:
 def _guide(settings: Config | None) -> int:
     """Go through the parts of the screen, one after the other."""
     print("\nRetep keeps track of your projects and lets coding agents work on copies of them.")
-    print(f"Everything it knows stays in {_short(paths.location())} on this Mac. More: docs/what-retep-touches.md")
+    print(f"Its data is in {_short(paths.location())}. What an agent reads goes to OpenAI or Anthropic.")
+    print(f"All it reads, sends and starts: {TOUCHES}")
     standings = show_agents()
     if settings is not None:
+        standings = as_jobs_find_them(standings)
         offer_roles(settings, standings)
-    projects = _show_projects(settings, standings)
+    heading("PROJECTS")
+    has_folders = _settle_folders(settings, standings)
+    if settings is None and (has_folders or launchd.installed_label() is not None):
+        standings = _match_roles(as_jobs_find_them(standings))
+    # Without a folder there is nothing to look for.
+    projects = _find_projects() if has_folders else []
     allowed = []
     if projects:
         allowed = _show_permissions(projects)
+        _tell_unknown_person(projects, allowed)
     return _show_end(standings, projects, allowed)
 
 
 # Projects
 
 
-def _show_projects(settings: Config | None, standings: list[Standing]) -> list[dict] | None:
-    """Settle where to look, and return the projects, the last changed first. None: not known yet."""
-    heading("PROJECTS")
-    if settings is not None and (settings.roots or settings.extra):
-        for folder in [*settings.roots, *settings.extra]:
+def _settle_folders(settings: Config | None, standings: list[Standing]) -> bool:
+    """Show where Retep looks, or ask for it. Return whether there is any folder."""
+    if settings is None or not (settings.roots or settings.extra):
+        return _choose_folders(settings, standings)
+    shown = []
+    for folder in [*settings.roots, *settings.extra]:
+        # One can be both.
+        if folder not in shown:
+            shown.append(folder)
             print(f"  Retep looks in {_short(folder)}{_trouble(folder)}")
-    elif not _choose_folders(settings, standings):
-        # There is nothing to look for, so nothing is started.
-        return []
+    return True
+
+
+def _match_roles(standings: list[Standing]) -> list[Standing]:
+    """In a new home, take the work from an agent that turned out to be unfound."""
+    default, team = roles(standings)
+    settings = config.load()
+    if (default, team) != (settings.default_agent, settings.team):
+        client.Client().post("/roles", {"default_agent": default, "team": team})
+    return standings
+
+
+def _find_projects() -> list[dict] | None:
+    """Return the projects, the last changed first. None: not known yet."""
     start_daemon()
     try:
         answer = client.Client().get("/projects")
@@ -196,7 +226,8 @@ def _with_offered(settings: Config, offered: list[Path]) -> Config:
 def _with_typed(settings: Config, typed: str) -> Config:
     """Add folders separated by commas. ValueError says in one line which one cannot be.
 
-    One that is a repository itself is added as a project, as `retep projects add` does.
+    One that is a repository itself is added as a project, as `retep projects add` does. Retep
+    looks in it too if it holds others.
     """
     chosen = replace(settings)
     for quoted, plain in re.findall(r"""\s*(?:("[^"]*"|'[^']*')\s*(?=,|$)|([^,]+))""", typed):
@@ -213,7 +244,10 @@ def _with_typed(settings: Config, typed: str) -> Config:
         roots = chosen.roots
         folders.add(chosen, folder)
         if folders.is_repository(folder):
-            chosen.roots = roots
+            # In a large one this takes a while.
+            print(f"  Looking through {_short(folder)}...", flush=True)
+            if not folders.holds_repositories(folder, chosen.exclude):
+                chosen.roots = roots
             chosen.extra = [*chosen.extra, folder]
     if not chosen.roots and not chosen.extra:
         raise ValueError("Type a folder, such as ~/work.")
@@ -269,32 +303,53 @@ def _show_permissions(projects: list[dict]) -> list[str]:
     return allowed
 
 
+def _tell_unknown_person(projects: list[dict], allowed: list[str]) -> None:
+    """Say it once if git has no name and email for the commits in a project where agents may work."""
+    looked = 0
+    for project in projects:
+        if project["kind"] == "git" and project["name"] in allowed and looked < MOST_LISTED:
+            looked += 1
+            if not gitio.knows_person(Path(project["path"])):
+                print(f"  {gitio.UNKNOWN_PERSON}")
+                return
+
+
 def _show_choices(repositories: list[dict]) -> list[dict]:
-    """List what can be chosen by number. Return for each what GET /projects/setup answered."""
+    """List what can be chosen by number. Return for each what GET /projects/setup answered.
+
+    One without a commit has no number, and its "has_commit" is set to False in repositories.
+    """
     shown = []
     hidden = []
     rows = []
+    # Rows of what has no commit, below those with a number.
+    others = []
     now = time.time()
     for project in repositories[:MOST_LISTED]:
         try:
             setup = client.Client().get(_setup_path(project["name"]))
         except client.RequestFailed:
             continue  # It has gone meanwhile.
+        changed = f"changed {ago(project['changed'], now)}" if project["changed"] else ""
+        if not setup["has_commit"]:
+            project["has_commit"] = False
+            others.append((clean(setup["name"]), _short(setup["path"]), changed, "no commit yet"))
+            continue
         command = setup["proposed"]
         # What is shown must be exactly what will run.
         if command is not None and clean(command) != command:
             hidden.append(setup)
             continue
         shown.append(setup)
-        changed = f"changed {ago(project['changed'], now)}" if project["changed"] else ""
-        about = "no setup" if command is None else f"setup: {command}"
+        about = "no setup" if command is None else f"setup: {command}{_missing(setup['missing_program'])}"
         rows.append((clean(setup["name"]), _short(setup["path"]), changed, about))
     widths = [0, 0, 0]
-    for row in rows:
+    for row in [*rows, *others]:
         for column in range(3):
             widths[column] = max(widths[column], len(row[column]))
-    for number, (name, path, changed, about) in enumerate(rows, 1):
-        line = f"  {number:>2}  {name:<{widths[0]}}  {path:<{widths[1]}}  {changed:<{widths[2]}}"
+    for number, (name, path, changed, about) in enumerate([*rows, *others], 1):
+        shown_number = number if number <= len(rows) else ""
+        line = f"  {shown_number:>2}  {name:<{widths[0]}}  {path:<{widths[1]}}  {changed:<{widths[2]}}"
         if len(f"{line}  {about}") <= shutil.get_terminal_size().columns:
             print(f"{line}  {about}")
         else:
@@ -305,6 +360,15 @@ def _show_choices(repositories: list[dict]) -> list[dict]:
     if len(repositories) > MOST_LISTED:
         print(f"  {len(repositories) - MOST_LISTED} more: retep projects allow <name>")
     return shown
+
+
+def _missing(program: str | None) -> str:
+    """Return what to add to a setup command on the screen if the daemon does not find its program."""
+    if program is None:
+        return ""
+    if shutil.which(program) is None:
+        return f"  ({clean(program)} is not installed)"
+    return f"  (Retep's background service does not find {clean(program)})"
 
 
 def numbers(typed: str, last: int) -> list[int] | None:
@@ -361,26 +425,61 @@ def _show_end(standings: list[Standing], projects: list[dict] | None, allowed: l
         print(f"{ready}: {', '.join(counts)}.")
     else:
         print("No agent is ready yet.")
-        print("Install Codex or Claude and sign in, as said above. Then: retep init")
-    repositories = set()
+        if any(standing.state == "unfound" for standing in standings):
+            print("Do what is said above. Then: retep init")
+        else:
+            print("Install Codex or Claude and sign in, as said above. Then: retep init")
+    # Without a repository, a project can only be read.
+    repositories = []
     for project in projects or []:
         if project["kind"] == "git":
-            repositories.add(project["name"])
-    # Without a repository, a project can only be read.
-    to_try = []
-    for name in allowed:
-        if name in repositories:
-            to_try.append(name)
-    has_repository = bool(repositories)
-    if to_try and usable:
-        print(f'Try it:  retep run {shlex.quote(clean(to_try[0]))} "Fix a typo in the README"')
-    elif has_repository and not allowed:
+            repositories.append(project)
+    to_try = _first_to_try(repositories, allowed)
+    without_commit = []
+    for project in repositories:
+        if project.get("has_commit") is False:
+            without_commit.append(project)
+    if to_try is not None:
+        if usable:
+            name = shlex.quote(clean(to_try["name"]))
+            print(f'Try it:  retep run {name} "Fix a typo in the README" --solo --limit 300k')
+            if to_try["setup_command"] is not None:
+                print(f"Setup:   retep projects check {name}  (tries its setup command, without an agent)")
+    elif repositories and len(without_commit) == len(repositories):
+        project = without_commit[0]
+        print(f"An agent starts from the last commit, and {clean(project['name'])} has none yet. Make the first one:")
+        print(f'  cd {_typed(project["path"])} && git add <files> && git commit -m "First commit"')
+        print("Then: retep init")
+    elif repositories:
         print("Let agents work in a project:  retep projects allow <name>")
-    elif projects is not None and not has_repository:
+    elif projects is not None:
         print("Agents need a project with a git repository. Add one:  retep projects add <path>")
         print("Or a folder with several:  retep folders add <path>")
     print("Later:   retep connect (calendar, mail, Canvas) · retep guide")
     return 0 if usable else 1
+
+
+def _first_to_try(repositories: list[dict], allowed: list[str]) -> dict | None:
+    """Return the first allowed project with a commit, as GET /projects/setup answers, or None.
+
+    For those without one, "has_commit" is set to False in repositories.
+    """
+    by_name = {}
+    for project in repositories:
+        by_name[project["name"]] = project
+    names = []
+    for name in allowed:
+        if name in by_name:
+            names.append(name)
+    for name in names[:MOST_LISTED]:
+        try:
+            setup = client.Client().get(_setup_path(name))
+        except client.RequestFailed:
+            continue  # It has gone meanwhile.
+        if setup["has_commit"]:
+            return setup
+        by_name[name]["has_commit"] = False
+    return None
 
 
 # Without a conversation
@@ -437,6 +536,12 @@ def _short(path: Path | str) -> str:
         if Path(path).is_relative_to(home):
             return clean(Path("~") / Path(path).relative_to(home))
     return clean(path)
+
+
+def _typed(path: str) -> str:
+    """Return a path for a command to copy. In quotation marks, a shell does not read ~."""
+    short = _short(path)
+    return short if shlex.quote(short.removeprefix("~")) == short.removeprefix("~") else shlex.quote(clean(path))
 
 
 def _trouble(folder: Path) -> str:

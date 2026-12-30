@@ -15,6 +15,8 @@ ATTR_BIT_MAP_COUNT = 5
 ATTR_CMN_FULLPATH = 0x08000000
 FULL_PATH_BYTES = 4096
 SET_ASIDE = "set-aside"
+# macOS has room for 104, with a zero at the end.
+MOST_SOCKET_BYTES = 103
 # Every program shares it, but its path is short for everybody. /tmp is only a link to it.
 SHORT_TEMPORARY = Path("/private/tmp")
 
@@ -90,6 +92,21 @@ def db_path() -> Path:
 def socket_path() -> Path:
     """Return the daemon socket's location."""
     return home() / "retep.sock"
+
+
+def socket_problem() -> str | None:
+    """Return one line if no socket can have the path of the daemon's, or None."""
+    folders = [location()]
+    if os.environ.get("RETEP_HOME"):
+        # The daemon is given the folder without links, which can be longer.
+        folders.append(location().resolve())
+    for folder in folders:
+        if len(os.fsencode(folder / "retep.sock")) > MOST_SOCKET_BYTES:
+            return (
+                f"The path of {folder} is too long for Retep's background service."
+                " In your shell's settings, set RETEP_HOME to a shorter folder."
+            )
+    return None
 
 
 def job_folder(job_id: str) -> Path:

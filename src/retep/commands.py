@@ -25,6 +25,7 @@ from retep import (
     context,
     firstsetup,
     github,
+    gitio,
     goalcommands,
     googlecommands,
     guide,
@@ -426,8 +427,8 @@ def run_doctor(args: list[str], as_json: bool) -> int:
         raise UsageError("doctor [--json]")
     checks = []
     phone_checks = []
-    # Which agents the daemon finds. One from before does not say.
-    found = {}
+    # What the daemon says of itself, if it runs.
+    health = {}
 
     try:
         loaded = config.load()
@@ -457,7 +458,6 @@ def run_doctor(args: list[str], as_json: bool) -> int:
         if health.get("code") != launcher.code_version():
             detail += f"; {OTHER_CODE}"
         checks.append(_check("daemon", True, detail))
-        found = health.get("agents", {})
         phone_checks = phonecommands.checks()
 
     # Only the file is looked at: the database belongs to the daemon.
@@ -469,6 +469,8 @@ def run_doctor(args: list[str], as_json: bool) -> int:
 
     git = shutil.which("git")
     checks.append(_check("git", git is not None, git or "not found on PATH"))
+    if git is not None and not gitio.knows_person():
+        checks.append(_check("identity", False, gitio.UNKNOWN_PERSON))
     uv = pythonchoice.intel_uv()
     if uv is not None:
         detail = (
@@ -478,33 +480,30 @@ def run_doctor(args: list[str], as_json: bool) -> int:
         checks.append(_check("uv", False, detail))
 
     standings = agentcheck.check_all()
+    unfound = agentcheck.unfound(standings, health)
     usable = []
+    # Those that also get jobs, as far as the daemon says.
+    startable = []
     for standing in standings:
         if agentcheck.is_usable(standing):
             usable.append(standing.name)
+            if standing.name not in unfound:
+                startable.append(standing.name)
     for standing in standings:
         detail = standing.detail
         if standing.name == "codex" and usable == ["claude"]:
-            detail += "; ask, work and harvest need Codex"
+            detail += f". {agentcheck.CODEX_ONLY}"
         check = _check(standing.name, standing.state == "ready", detail)
         check["state"] = standing.state
         checks.append(check)
-    for standing in standings:
-        if standing.state != "missing" and found.get(standing.name) is False:
-            # The service has the PATH of its definition, any other daemon that of its shell.
-            if launchd.installed_label() is None:
-                advice = "Run: retep daemon restart"
-            else:
-                # Installing again does not help while it leaves out the agent's folder.
-                advice = launchd.left_out(standing.name) or "Run: retep daemon install"
-            detail = f"Retep's background service does not find {standing.name}. {advice}"
-            checks.append(_check("service", False, render.clean(detail)))
+    for name, older in unfound.items():
+        checks.append(_check("service", False, agentcheck.unfound_advice(name, older)))
 
     for name, ok, detail in phone_checks:
         checks.append(_check(name, ok, detail))
 
     # A new install has no database, and one agent is enough.
-    failed = not usable
+    failed = not startable
     for check in checks:
         if not check["ok"] and check["name"] in ("config", "daemon", "git", "inbox", "awake"):
             failed = True
@@ -547,6 +546,7 @@ def run_daemon(args: list[str], as_json: bool) -> int:
             if config.load() is None:
                 _complain("Retep is not set up. Run `retep init` first.")
                 return 1
+            launcher.check_path()
             out = sys.stderr if as_json else sys.stdout
 
             def agree(definition: str) -> bool:
@@ -589,11 +589,10 @@ def _control_daemon(action: str, as_json: bool) -> int:
         _complain("The login service would start it again. Remove that: retep daemon uninstall")
         return 1
     if action == "restart":
-        # While the old one still runs.
-        launcher.check_can_start()
-    if action in ("stop", "restart"):
+        launcher.restart()
+    elif action == "stop":
         launcher.stop()
-    if action in ("start", "restart") and not launcher.is_running():
+    elif action == "start" and not launcher.is_running():
         launcher.start()
     pid = None
     if launcher.is_running():

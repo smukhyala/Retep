@@ -17,6 +17,7 @@ from retep import (
     config,
     daemon,
     launchd,
+    launcher,
     paths,
     pythonchoice,
     render,
@@ -390,6 +391,8 @@ def launchctl(monkeypatch):
     stand_in = FakeLaunchctl()
     monkeypatch.setattr(launchd, "run_launchctl", stand_in)
     monkeypatch.setattr(launchd, "RETRY_SECONDS", 0)
+    # The temporary home of a test has a longer path than a person's.
+    monkeypatch.setattr(launcher, "check_path", lambda: None)
     return stand_in
 
 
@@ -495,7 +498,7 @@ CLAUDE_IN = """echo '{"loggedIn": true, "email": "a@example.com"}'"""
 CLAUDE_OUT = """echo '{"loggedIn": false}'; exit 1"""
 CLAUDE_OLD = "2.1.354"
 CODEX_OUT = "echo 'Not logged in' >&2; exit 1"
-NEED_CODEX = "ask, work and harvest need Codex"
+NEED_CODEX = "These need Codex: ask, status --explain, work, harvest, "
 
 
 MARKS = {"ready": "ok", "unknown": "?", "signed_out": "--", "too_old": "--", "missing": "--"}
@@ -576,6 +579,7 @@ def test_doctor_reports_everything_and_changes_nothing(agents, monkeypatch):
         "daemon": True,
         "database": False,
         "git": True,
+        "identity": False,
         "codex": True,
         "claude": False,
     }
@@ -685,6 +689,57 @@ def test_doctor_says_nothing_of_agents_that_the_service_need_not_find(fake, agen
     if found is not None:
         fake.answers["/health"] = {"ok": True, "pid": 42, "agents": found}
     assert "does not find" not in shell("doctor").output
+
+
+@pytest.mark.parametrize(
+    "codex, claude, found, code",
+    [
+        ("exit 0", CLAUDE_IN, {"codex": False, "claude": False}, 1),
+        ("exit 0", CLAUDE_IN, {"codex": False, "claude": True}, 0),
+        ("exit 0", CLAUDE_OUT, {"codex": False, "claude": True}, 1),
+        ("exit 5", None, {"codex": False, "claude": False}, 1),
+        ("exit 0", None, {"codex": True, "claude": False}, 0),
+        ("exit 0", None, None, 0),
+    ],
+)
+def test_doctor_fails_when_the_service_finds_no_usable_agent(fake, agents, codex, claude, found, code):
+    config.save(config.suggested())
+    agents(codex, claude)
+    fake.answers["/health"] = {"ok": True, "pid": 42}
+    if found is not None:
+        fake.answers["/health"]["agents"] = found
+    assert shell("doctor").exit_code == code
+
+
+@pytest.mark.parametrize("version, code", [("2.0.1", 1), ("2.1.399", 0), ("hello", 0), (None, 0)])
+def test_doctor_fails_when_the_service_finds_only_an_older_claude(fake, agents, tmp_path, version, code):
+    config.save(config.suggested())
+    agents(None, CLAUDE_IN)
+    (tmp_path / "old").mkdir()
+    old = make_script(tmp_path / "old" / "claude", f"echo {version}")
+    fake.answers["/health"] = {"ok": True, "pid": 42, "agents": {"codex": False, "claude": True}}
+    if version is not None:
+        fake.answers["/health"]["programs"] = {"codex": None, "claude": str(old)}
+    exit_code, checks = doctor_checks()
+    assert exit_code == code
+    if code:
+        told = f"Retep's background service finds an older claude, {old}, which is too old. Run: retep daemon restart"
+        assert checks["service"]["detail"] == told
+    else:
+        assert "service" not in checks
+
+
+def test_doctor_says_when_git_does_not_know_the_person(agents):
+    config.save(config.suggested())
+    agents("exit 0", None)
+    code, checks = doctor_checks()
+    assert code == 0 and checks["identity"]["ok"] is False
+    assert "git config --global user.name" in checks["identity"]["detail"]
+    assert "git config --global user.email" in checks["identity"]["detail"]
+    (paths.Path.home() / ".gitconfig").write_text("[user]\n\tname = A Person\n\temail = person@example.com\n")
+    assert "identity" not in doctor_checks()[1]
+    output = shell("doctor").output
+    assert "A Person" not in output and "person@" not in output
 
 
 def test_doctor_creates_nothing_and_survives_a_broken_config(agents):
