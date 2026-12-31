@@ -476,3 +476,13 @@ C1 to C6 are in the [plan](superpowers/plans/2026-12-22-retep-4-claude.md#decisi
 - **N5** The Mac is kept awake for a shift, also with `awake off`, but only on power.
   - Why: Starting one is a clear wish for that. A drained battery is worse than a lost night.
   - If wrong: with the lid closed the Mac sleeps anyway, and the shift goes on when it wakes, if it is not morning yet.
+- **S1** The scoreboard counts decisions, not states: merged work was kept, and discarded or failed work was not. Work that waits, work that only reads, a used up plan and trouble of Retep's own do not count. A team counts for the agents of its workers.
+  - Why: An agent always says it succeeded. Only the merge says that the work was wanted.
+  - If wrong: work that was merged by hand and changed a lot may be missed by `landing.py`, and then waits.
+- **S2** Its ranges are confidence sequences from a betting argument (a uniform mixture against each share), so they hold at every look. A better agent is named only when the ranges do not meet, with at most 5% false alarms in a project over all looks.
+  - Why: The board is read after every job. An interval for a fixed number of jobs names a wrong winner sooner or later when it is read that way.
+  - If wrong: it is slow to decide. At best it takes about nine decisions for each agent, and dozens when they are close.
+  - Left: the person chooses who gets which task. If one agent gets the harder ones, the board is unfair to it, and it says so.
+- **S3** It suggests the agent that may still turn out best, and starts nothing by itself. The settings of the team stay as they are.
+  - Why: With Codex as the usual worker, Claude would otherwise never get a chance to be counted.
+  - If wrong: `--agent` gives one agent every role, so for that job nobody else checks the work (T2).

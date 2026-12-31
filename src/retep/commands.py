@@ -42,6 +42,7 @@ from retep import (
     pythonchoice,
     render,
     review,
+    scoreboard,
     sessionscommand,
     skydive,
     todocommands,
@@ -767,6 +768,11 @@ COMMANDS: dict[str, Command] = {
         "Print what an agent should know of a project. For the sessions you open: context setup.",
         context.run_context,
         needs_daemon=False,
+    ),
+    "scoreboard": Command(
+        "scoreboard",
+        "Codex or Claude: whose work you kept in each project, and which to try next. One alone: scoreboard <project>",
+        scoreboard.run_scoreboard,
     ),
     "sessions": Command(
         "sessions",

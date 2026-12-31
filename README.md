@@ -97,6 +97,8 @@ Text in quotation marks after a command that shows something always goes to Code
 
 `/night` is for when you go to bed. Choose from your to-dos, and teams work through them one after the other until the morning, with plan allowance you would not have used. You wake up to branches to review. It keeps 30% of a plan for your day, unless the plan resets before you are up. Leave the Mac on power with its lid open.
 
+`/scoreboard` learns from what you merge and discard whether Codex or Claude suits each project, and says so when it is too early to tell.
+
 `/watch` shows them live, `/handoff` goes on with a Claude session in Codex or the other way, and `/remember` tells every agent what you decided. Your projects, history and notes stay when you change agents. [More on jobs](docs/jobs.md).
 
 ## Make it yours

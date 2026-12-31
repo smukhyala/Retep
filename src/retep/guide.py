@@ -170,6 +170,7 @@ TOPICS: dict[str, Topic] = {
                 "Before bed: choose to-dos that teams do one after the other until 7:00. In the morning: what is ready to look at.",
             ),
             ("/night start --until 6 --limit 500k", "End earlier, and give each job a lower limit."),
+            ("/scoreboard", "Codex or Claude: whose work you merged and whose you discarded, by project."),
             ("/night stop", "Start no more. The job at work goes on."),
             ("/remember PuzzleEngine We chose SQLite, so add no other database", "Tell every agent from now on."),
             ("/remember --everywhere Use explicit loops", "The same for all projects."),
@@ -315,7 +316,7 @@ GROUPS: dict[str, list[str]] = {
     "YOUR PROJECTS": ["status", "back", "projects", "github", "folders"],
     "AGENTS AND JOBS": [
         "run", "night", "jobs", "watch", "review", "logs", "resume", "approve", "stop", "remember", "forget",
-        "context", "agents", "sessions", "handoff", "usage", "skydive",
+        "context", "agents", "sessions", "handoff", "usage", "scoreboard", "skydive",
     ],
     "SETTINGS": ["init", "connect", "eli5", "notify", "inbox", "awake", "banner", "doctor", "daemon"],
     "GETTING AROUND": ["guide", "help"],

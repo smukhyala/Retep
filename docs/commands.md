@@ -47,6 +47,7 @@ Every command works in the shell, as `retep status`, and in the interface, as `/
 | `notes`, `notes <id>` | List the meeting notes of the last 30 days, or open one. Its text is not stored |
 | `github`, `github <project>` | Pull requests that wait for your review and issues assigned to you, in any repository. Then each project's open pull requests, checks and what was last worked on. Read through `gh` |
 | `usage` | What is left of the Codex and Claude plans, on which accounts, when each resets, and which to use first |
+| `scoreboard`, `scoreboard <project>` | Whose work you kept in each project, Codex's or Claude's: merged against discarded or failed, the range that the true share likely lies in, and which agent to try next. It names a better one only once the ranges no longer meet, which takes about nine decisions for each at best |
 | `skydive`, `skydive <task>` | Open the Skydive app, with the task on the clipboard to paste |
 | `agents` | Every agent at work on this Mac: Retep's jobs, and Claude and Codex sessions |
 | `agents stop <id>` | End a Claude or Codex session, after asking. A background Claude session keeps its conversation. `--force` ends one that does not react |
