@@ -45,6 +45,7 @@ from retep import (
     skydive,
     todocommands,
     usage,
+    whereleft,
     yesterday,
 )
 
@@ -691,6 +692,11 @@ COMMANDS: dict[str, Command] = {
         "projects",
         "List projects, or show one on a page: projects <name>. Also: add <path>, relink <name> <path>, allow <name>, disallow <name>, check <name>.",
         run_projects,
+    ),
+    "back": Command(
+        "back",
+        "Where was I? What you were doing in a project, where you stopped, and how to go on: back <project>. Alone, what you left unfinished.",
+        whereleft.run_back,
     ),
     "banner": Command(
         "banner",

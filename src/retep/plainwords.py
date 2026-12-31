@@ -35,6 +35,8 @@ CHANGES = (
     ("remember", "<project> <note>", "a note for every agent that works there"),
     ("run", "<project> <task>", "have agents do a task in a project"),
 )
+# This shows something too, about the project that the person named.
+BACK = "back "
 # These reach an agent, or can.
 FOR_AGENTS = ("run", "remember", "todo add")
 # After these commands, words that are none of theirs are a request about what they show.
@@ -80,7 +82,11 @@ def _is_a_name(name: str, text: str) -> bool:
 
 def told() -> str:
     """List for the model the commands that it may suggest."""
-    lines = ["To show something: " + ", ".join(VIEWS), "To change something:"]
+    lines = [
+        "To show something: " + ", ".join(VIEWS),
+        "To tell where they were in a project they left: back <project>",
+        "To change something:",
+    ]
     for start, rest, what in CHANGES:
         lines.append(f"{start} {rest}: {what}")
     return "\n".join(lines)
@@ -92,6 +98,8 @@ def allowed(command: str, said: str) -> bool:
         return True
     if not command.isprintable() or re.search(r"(?:^|\s)(?:--|[\u2013\u2014])", command):
         return False
+    if command.startswith(BACK):
+        return bool(_words(command[len(BACK) :])) and _words(command[len(BACK) :]) <= _words(said)
     for start, _, _ in CHANGES:
         if command.startswith(start + " ") and command[len(start) :].strip():
             return start not in FOR_AGENTS or _words(command[len(start) :]) <= _words(said)
@@ -123,7 +131,7 @@ def run_request(text: str, about: str | None, as_json: bool) -> int:
     changes = []
     for command in answer["commands"][:MOST_COMMANDS]:
         if allowed(command, text):
-            (views if command in VIEWS else changes).append(command)
+            (views if command in VIEWS or command.startswith(BACK) else changes).append(command)
     if answer["statements"] or not (views or changes):
         Console().print(askcommand.render_answer(answer, True))
     code = 0

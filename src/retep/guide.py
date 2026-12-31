@@ -106,6 +106,8 @@ TOPICS: dict[str, Topic] = {
             ("/status --explain", "Add a summary written by Codex, marked as inferred."),
             ("/status yesterday", "What happened since yesterday: commits, merged work, jobs and to-dos, by project."),
             ("/projects", "Every project Retep found."),
+            ("/back", "What you left unfinished: work that is not committed or pushed."),
+            ("/back PuzzleEngine", "Where was I? What you were doing there, where you stopped and what is next. Codex reads your last conversations there for it."),
             (
                 "/projects PuzzleEngine",
                 "One project on a page: unfinished work, commits, pull requests, to-dos, notes, jobs and your last session.",
@@ -122,7 +124,7 @@ TOPICS: dict[str, Topic] = {
             ),
             ("/handoff PuzzleEngine --show", "Only read what the other agent would be told."),
             ("/sessions", "Your last conversations with Claude and Codex, and what you asked."),
-            ("/sessions find login redirect", "Search what was said in them. It all stays on this Mac."),
+            ("/sessions find login redirect", "Search what was said in them. The search stays on this Mac."),
             ("/sessions 4f21ab", "What that one was about, and the command to go on with it."),
             ("/agents stop bfbb1a92", "End a Claude or Codex session. Shows which one, and asks first."),
             (
@@ -304,7 +306,7 @@ MORE = {
 # Every command, by what it is for, as /help lists them.
 GROUPS: dict[str, list[str]] = {
     "YOUR DAY": ["today", "week", "do", "last", "ask", "work", "todo", "triage", "goals", "harvest", "calendar", "mail", "assignments", "school", "notes"],
-    "YOUR PROJECTS": ["status", "projects", "github", "folders"],
+    "YOUR PROJECTS": ["status", "back", "projects", "github", "folders"],
     "AGENTS AND JOBS": [
         "run", "jobs", "watch", "review", "logs", "resume", "approve", "stop", "remember", "forget",
         "context", "agents", "sessions", "handoff", "usage", "skydive",

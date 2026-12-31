@@ -18,6 +18,8 @@ Routes, all JSON. This is the contract between daemon, client and commands:
     POST /projects          body {"path"}; saves it to Config.extra, refreshes, and returns the
                             projects as GET /projects does, without "allowed" and "looking"
     POST /projects/relink   body {"name", "path"}; refreshes, returns the same as POST /projects
+    POST /projects/back     body {"name"}; {"page": as projectpage.read, "sessions", "story":
+                            {"were", "stopped", "next": [str]} | null, "error": str | null}
     POST /roles             body {"default_agent": str, "team": {role: agent}}; saves which agent
                             does what, and returns the same. A role left out stays as it is
     POST /explain           {"statements": [{"text", "fact_ids"}], "facts": [Fact], "error": str | null}
@@ -59,7 +61,7 @@ from pydantic import BaseModel, Field
 
 from retep import collectors  # noqa: F401  (registers the built-in collectors)
 from retep import config as settings
-from retep import claude_cli, codex_cli, folders, goalfacts, launcher, liveconfig, paths, processes, setupcheck, status, todo
+from retep import claude_cli, codex_cli, folders, goalfacts, launcher, liveconfig, paths, processes, setupcheck, status, todo, whereleft
 from retep.agents import base as agents_base
 from retep.awake import KeepAwake, is_on_power, start_caffeinate
 from retep.canvasroutes import add_canvas_routes
@@ -109,6 +111,10 @@ class AddRequest(BaseModel):
 class RelinkRequest(BaseModel):
     name: str
     path: str
+
+
+class NameRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=200)
 
 
 class MarkRequest(BaseModel):
@@ -269,6 +275,13 @@ def create_app(
         except ValueError as error:
             return _refusal(str(error))
         return {"name": name, "active": body.active}
+
+    @app.post("/projects/back")
+    def back(body: NameRequest):
+        try:
+            return whereleft.tell(body.name, time.time(), reasoners.get_reasoner(REASONER))
+        except (ValueError, OSError) as error:
+            return _refusal(_one_line(error))
 
     @app.get("/folders")
     def get_folders() -> dict:
