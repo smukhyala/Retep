@@ -77,9 +77,7 @@ def _offer(daemon, offered: list[dict], until: float, limit: int | None, now: fl
         print("Let agents work in a project: retep projects allow <project>")
         return 0
     rows = []
-    known = []
     for item in offered:
-        known.append(item["id"])
         rows.append((str(item["id"]), clean(item["project"]), due_when(item, now), first_line(item["title"], TITLE)))
     parts = []
     add_section(parts, "FOR TONIGHT", grid(rows))
@@ -99,15 +97,7 @@ def _offer(daemon, offered: list[dict], until: float, limit: int | None, now: fl
         )
     )
     Console().print(Group(*parts))
-    if not jobcommands._has_terminal():
-        print("To start it, run this in a terminal: retep night start")
-        return 0
-    try:
-        typed = input("Start? Enter for all, numbers for some, n for none: ").strip().lower()
-    except (EOFError, KeyboardInterrupt):
-        print()
-        typed = "n"
-    chosen = known if typed in ("", "y", "yes", "all") else _numbers(typed, known)
+    chosen = choose("Start? Enter for all, numbers for some, n for none: ", offered)
     if not chosen:
         print("Nothing was started.")
         return 0
@@ -115,6 +105,22 @@ def _offer(daemon, offered: list[dict], until: float, limit: int | None, now: fl
     many = "1 to-do" if len(chosen) == 1 else f"{len(chosen)} to-dos"
     print(f"The night shift is on, with {many}. Good night. In the morning: retep night")
     return 0
+
+
+def choose(question: str, offered: list[dict]) -> list[int]:
+    """Ask which of these to-dos agents should do, and return their numbers. None without a terminal."""
+    known = []
+    for item in offered:
+        known.append(item["id"])
+    if not jobcommands._has_terminal():
+        print("To start agents, run this in a terminal.")
+        return []
+    try:
+        typed = input(question).strip().lower()
+    except (EOFError, KeyboardInterrupt):
+        print()
+        return []
+    return known if typed in ("", "y", "yes", "all") else _numbers(typed, known)
 
 
 def _numbers(typed: str, known: list[int]) -> list[int]:

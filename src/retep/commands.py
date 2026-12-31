@@ -23,6 +23,7 @@ from retep import (
     config,
     connectcommands,
     context,
+    dayplan,
     firstsetup,
     github,
     gitio,
@@ -689,6 +690,11 @@ COMMANDS: dict[str, Command] = {
         "Show the current state of projects. What happened lately: status yesterday. Options: --refresh, --explain."
         " Which are active: status projects, status project <name> on|off|auto.",
         run_status,
+    ),
+    "plan": Command(
+        "plan",
+        "Split your day: what you do and when, and what agents do meanwhile. Asks before it starts them",
+        dayplan.run_plan,
     ),
     "projects": Command(
         "projects",
