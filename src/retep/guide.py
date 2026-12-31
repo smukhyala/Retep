@@ -175,6 +175,7 @@ TOPICS: dict[str, Topic] = {
             ("/scoreboard", "Codex or Claude: whose work you merged and whose you discarded, by project."),
             ("/night stop", "Start no more. The job at work goes on."),
             ("/remember PuzzleEngine We chose SQLite, so add no other database", "Tell every agent from now on."),
+            ("/learn", "What you keep telling Claude and Codex, found in your own conversations. A yes makes it a note for all of them."),
             ("/remember --everywhere Use explicit loops", "The same for all projects."),
             ("/remember", "All your notes, with numbers."),
             ("/context setup", "Let Claude and Codex sessions you open yourself ask for these too. Asks first."),
@@ -317,7 +318,7 @@ GROUPS: dict[str, list[str]] = {
     "YOUR DAY": ["morning", "today", "plan", "week", "do", "last", "ask", "work", "todo", "triage", "goals", "harvest", "calendar", "mail", "assignments", "school", "notes"],
     "YOUR PROJECTS": ["status", "back", "quiet", "projects", "github", "folders"],
     "AGENTS AND JOBS": [
-        "run", "night", "jobs", "watch", "review", "logs", "resume", "approve", "stop", "remember", "forget",
+        "run", "night", "jobs", "watch", "review", "logs", "resume", "approve", "stop", "learn", "remember", "forget",
         "context", "agents", "sessions", "handoff", "usage", "scoreboard", "skydive",
     ],
     "SETTINGS": ["init", "connect", "eli5", "notify", "inbox", "awake", "banner", "doctor", "daemon"],

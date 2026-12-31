@@ -22,6 +22,7 @@ Routes, all JSON. This is the contract between daemon, client and commands:
                             {"were", "stopped", "next": [str]} | null, "error": str | null,
                             "parked": {"at", "note"} | null}
     POST /projects/park     body {"name", "note"}; {"project", "at", "note", "story", "error"}, which is kept
+    POST /learn             {"read": number of messages, "rules": [as learn.read_rules]}
     POST /roles             body {"default_agent": str, "team": {role: agent}}; saves which agent
                             does what, and returns the same. A role left out stays as it is
     POST /explain           {"statements": [{"text", "fact_ids"}], "facts": [Fact], "error": str | null}
@@ -63,7 +64,7 @@ from pydantic import BaseModel, Field
 
 from retep import collectors  # noqa: F401  (registers the built-in collectors)
 from retep import config as settings
-from retep import claude_cli, codex_cli, folders, goalfacts, launcher, liveconfig, nightshift, paths, processes, setupcheck, status, todo, whereleft
+from retep import claude_cli, codex_cli, folders, goalfacts, launcher, learn, liveconfig, nightshift, paths, processes, setupcheck, status, todo, whereleft
 from retep.agents import base as agents_base
 from retep.awake import KeepAwake, is_on_power, start_caffeinate
 from retep.canvasroutes import add_canvas_routes
@@ -298,6 +299,23 @@ def create_app(
             return whereleft.park(body.name, body.note, time.time(), reasoners.get_reasoner(REASONER))
         except (ValueError, OSError) as error:
             return _refusal(_one_line(error))
+
+    @app.post("/learn")
+    def find_rules():
+        messages = learn.gather(time.time())
+        if not messages:
+            return {"read": 0, "rules": []}
+        known = []
+        for note in [] if jobs is None else jobs.memories():
+            known.append(note["text"])
+        names = set()
+        for project in store.projects():
+            names.add(project.name)
+        try:
+            rules = learn.find_rules(messages, known, names, reasoners.get_reasoner(REASONER))
+        except (reasoners.ReasonerError, OSError) as error:
+            return _refusal(_one_line(error))
+        return {"read": len(messages), "rules": rules}
 
     @app.get("/folders")
     def get_folders() -> dict:

@@ -34,6 +34,7 @@ from retep import (
     jobcommands,
     launchd,
     launcher,
+    learn,
     morning,
     nightcommand,
     notecommands,
@@ -870,6 +871,11 @@ COMMANDS: dict[str, Command] = {
         "handoff",
         "Go on with a Claude session in Codex, or the other way: handoff <project or id>. Options: --to, --show.",
         handoff.run_handoff,
+    ),
+    "learn": Command(
+        "learn",
+        "What you keep telling Claude and Codex, found in your conversations. Say yes, and every agent knows it",
+        learn.run_learn,
     ),
     "logs": Command(
         "logs",
