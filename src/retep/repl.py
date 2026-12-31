@@ -56,7 +56,7 @@ def run_prompt(
         except EOFError:
             return 0
         try:
-            words = split_line(line)
+            words = [line] if _is_request(line) else split_line(line)
         except ValueError as error:
             print(f"Cannot read that line: {error}.", file=sys.stderr)
             continue
@@ -66,7 +66,9 @@ def run_prompt(
             return 0
         name = words[0].removeprefix("/")
         try:
-            if extra and name in extra:
+            if _is_request(line):
+                commands.request(_unquoted(line.strip()))
+            elif extra and name in extra:
                 extra[name]()
             elif extra and name == "daemon" and "run" in words[1:]:
                 # Stopping that daemon would end the interface, which is the same process.
@@ -77,13 +79,27 @@ def run_prompt(
                 close = difflib.get_close_matches(name, commands.COMMANDS, n=1)
                 hint = f" Did you mean /{close[0]}?" if close and len(words) < 3 else ""
                 print(f"That is not a command.{hint}", file=sys.stderr)
-                print("  A question: /ask <question>     A task for an agent: /run <project> <task>", file=sys.stderr)
+                print("  Say more, in your own words, or give an agent a task: /run <project> <task>", file=sys.stderr)
                 print("  All commands: /help", file=sys.stderr)
         except KeyboardInterrupt:
             print()
         except Exception as error:
             # One failing command must not close the prompt.
             print(f"That command failed: {error!r}", file=sys.stderr)
+
+
+def _is_request(line: str) -> bool:
+    """Say whether a line is in the person's own words, rather than a command or a slip in one."""
+    said = re.sub(r"^\s*(uv run )?retep\s+", "", line).strip()
+    words = _unquoted(said).split()
+    if len(words) < 2 or said.startswith("/"):
+        return False
+    if said.startswith(('"', "'")) and said != _unquoted(said):
+        return True
+    if words[0] in commands.COMMANDS:
+        # "status of my app?" is a question. A task or a note may end like one.
+        return said.endswith("?") and words[0] not in (*FREE_TEXT, *WHOLE_TEXT) and GOAL_WORDS.match(said) is None and words[1] not in ("add", "find")
+    return len(words) > 2 or not difflib.get_close_matches(words[0], commands.COMMANDS, n=1)
 
 
 def split_line(line: str) -> list[str]:

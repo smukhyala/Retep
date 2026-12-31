@@ -27,16 +27,17 @@ TOPICS: dict[str, Topic] = {
         [
             ("/today", "Calendar, what is due, goals that need you, mail, pull requests, issues, and what to do first. Uses no AI."),
             ("/week", "The next seven days: events, what is due, and the free time between events. Uses no AI."),
-            ("/ask What did I leave unfinished last week?", "Codex answers from facts about your projects and jobs, and says which."),
             (
-                "/ask What should I finish before Friday? --personal",
-                "This once, your to-dos, calendar, assignments, mail subjects, course files and note titles go along too.",
+                "what should I do first?",
+                "Just say it, without a command. Codex answers from all of your dashboard, or suggests the command, and a change waits for Enter.",
             ),
+            ('/today "what can wait until Monday"', "In quotation marks after a command, a request about what that shows."),
+            ("/ask What did I leave unfinished last week?", "Codex answers from facts about your projects and jobs, and says which."),
             ("/do 1", "Act on the first thing in that list: opens it, or suggests a job and asks first."),
             ("/work email Sam the plots by Friday, finish hw5", "Put what is on your mind on the list."),
             ("/review", "What agents finished, waiting for your look."),
         ],
-        ["Without --personal, nothing from your to-dos, accounts or courses is sent to Codex."],
+        ["/ask sends Codex nothing from your to-dos, goals, accounts or courses, unless you add --personal. A request without /ask does."],
     ),
     "todo": Topic(
         "YOUR TO-DO LIST",
@@ -71,7 +72,7 @@ TOPICS: dict[str, Topic] = {
     ),
     "goals": Topic(
         "HABITS, GOALS AND RESOLUTIONS",
-        "Say a goal in your own words, log what you did, and see what is on pace. No AI reads them.",
+        "Say a goal in your own words, log what you did, and see what is on pace. No AI reads them, unless you ask it something.",
         [
             ("/goals add Swim 3x a week", "A habit. Shows how it was understood, and Enter saves it."),
             ("/goals add Read 20 books by end of year", "A number to add up to, against an even pace."),
@@ -80,6 +81,8 @@ TOPICS: dict[str, Topic] = {
             ("/goals add", "Asks for them, one per line. A whole list can be pasted, here or after /goals add."),
             ("/goals", "How all of them stand this week, with their numbers."),
             ("/goals done swim", "Done today. Also: /goals done swim yesterday, monday, 4th, 4 Jan, 1/4 (month first) or 2 days ago."),
+            ("/goals done swim tue and thu", "Several days at once. /goals swim yesterday is enough, too."),
+            ('/goals "what day of the week am I least consistent?"', "Any question about them. Your goals and what you logged go to Codex for it."),
             ("/goals log run 5", "A run also counts as a day of a cardio habit, if you have one."),
             ("/goals log books 1", "One more. With -1, one less. For a value, the new one: /goals log 4 74 kg."),
             ("/goals done piano scales", "Finish a step. Add one: /goals step piano a duet"),
@@ -103,6 +106,8 @@ TOPICS: dict[str, Topic] = {
             ("/status --explain", "Add a summary written by Codex, marked as inferred."),
             ("/status yesterday", "What happened since yesterday: commits, merged work, jobs and to-dos, by project."),
             ("/projects", "Every project Retep found."),
+            ("/back", "What you left unfinished: work that is not committed or pushed."),
+            ("/back PuzzleEngine", "Where was I? What you were doing there, where you stopped and what is next. Codex reads your last conversations there for it."),
             (
                 "/projects PuzzleEngine",
                 "One project on a page: unfinished work, commits, pull requests, to-dos, notes, jobs and your last session.",
@@ -119,7 +124,7 @@ TOPICS: dict[str, Topic] = {
             ),
             ("/handoff PuzzleEngine --show", "Only read what the other agent would be told."),
             ("/sessions", "Your last conversations with Claude and Codex, and what you asked."),
-            ("/sessions find login redirect", "Search what was said in them. It all stays on this Mac."),
+            ("/sessions find login redirect", "Search what was said in them. The search stays on this Mac."),
             ("/sessions 4f21ab", "What that one was about, and the command to go on with it."),
             ("/agents stop bfbb1a92", "End a Claude or Codex session. Shows which one, and asks first."),
             (
@@ -160,6 +165,13 @@ TOPICS: dict[str, Topic] = {
                 "/run PuzzleEngine Fix the failing check --from origin/parser",
                 "Start from another branch. If it is not yours, Retep asks before setup runs its code.",
             ),
+            (
+                "/night",
+                "Before bed: choose to-dos that teams do one after the other until 7:00. In the morning: what is ready to look at.",
+            ),
+            ("/night start --until 6 --limit 500k", "End earlier, and give each job a lower limit."),
+            ("/scoreboard", "Codex or Claude: whose work you merged and whose you discarded, by project."),
+            ("/night stop", "Start no more. The job at work goes on."),
             ("/remember PuzzleEngine We chose SQLite, so add no other database", "Tell every agent from now on."),
             ("/remember --everywhere Use explicit loops", "The same for all projects."),
             ("/remember", "All your notes, with numbers."),
@@ -247,7 +259,7 @@ TOPICS: dict[str, Topic] = {
             ("/notes", "Your notes of the last 30 days. /notes and an ID opens the summary."),
         ],
         [
-            "Tokens and sign-ins stay in your Mac's Keychain. What is read goes to no model, except with /ask --personal, /harvest and /todo auto.",
+            "Tokens and sign-ins stay in your Mac's Keychain. What is read goes to no model, except with requests in your own words, /ask --personal, /harvest and /todo auto.",
             "Canvas cannot see work handed in elsewhere, such as on Gradescope. Retep marks it.",
             "To drop such an item from the list, tick it off in the to-do list on your Canvas dashboard.",
             "A school may not allow connecting its accounts. Google then says so, and nothing changes.",
@@ -301,10 +313,10 @@ MORE = {
 # Every command, by what it is for, as /help lists them.
 GROUPS: dict[str, list[str]] = {
     "YOUR DAY": ["today", "week", "do", "last", "ask", "work", "todo", "triage", "goals", "harvest", "calendar", "mail", "assignments", "school", "notes"],
-    "YOUR PROJECTS": ["status", "projects", "github", "folders"],
+    "YOUR PROJECTS": ["status", "back", "projects", "github", "folders"],
     "AGENTS AND JOBS": [
-        "run", "jobs", "watch", "review", "logs", "resume", "approve", "stop", "remember", "forget",
-        "context", "agents", "sessions", "handoff", "usage", "skydive",
+        "run", "night", "jobs", "watch", "review", "logs", "resume", "approve", "stop", "remember", "forget",
+        "context", "agents", "sessions", "handoff", "usage", "scoreboard", "skydive",
     ],
     "SETTINGS": ["init", "connect", "eli5", "notify", "inbox", "awake", "banner", "doctor", "daemon"],
     "GETTING AROUND": ["guide", "help"],

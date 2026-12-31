@@ -40,6 +40,7 @@ SUBCOMMANDS = {
     "sessions": ["find"],
     "do": ["1", "2", "3"],
     "jobs": ["copies"],
+    "night": ["start", "stop"],
     "todo": ["all", "add", "complete", "assign", "delete", "move", "run", "done", "week", "read", "reopen", "auto", "block", "unblock"],
     "goals": ["all", "add", "done", "log", "step", "edit", "drop", "open", "undo"],
     "harvest": ["mail", "note"],
@@ -74,6 +75,7 @@ OPTIONS = {
         "--async": [],
     },
     "skydive": {"--later": []},
+    "night": {"--until": ["6", "7", "8"], "--limit": ["300k", "500k"]},
     "ask": {"--personal": []},
     "review": {"--diff": []},
     "handoff": {"--to": ["codex", "claude"], "--show": []},
@@ -122,7 +124,7 @@ class RetepCompleter(Completer):
             yield from _matching(typed, values)
         elif not before:
             yield from _matching(typed, SUBCOMMANDS.get(command, []))
-            if command in ("run", "github", "handoff", "remember", "context", "sessions", "jobs", "projects"):
+            if command in ("run", "github", "handoff", "remember", "context", "sessions", "jobs", "projects", "back", "scoreboard"):
                 yield from self._projects(typed)
             if command in jobcommands.STATES_FOR:
                 yield from self._jobs(typed, command)

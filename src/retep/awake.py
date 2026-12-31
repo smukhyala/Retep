@@ -40,6 +40,8 @@ class KeepAwake:
         self._thread: threading.Thread | None = None
         self._helper: Popen | None = None
         self._error: str | None = None
+        # Whether a night shift is on, which the person started and so wants the Mac awake for.
+        self.night: Callable[[], bool] = lambda: False
 
     def start(self) -> None:
         """Begin looking every 15 seconds, in the background."""
@@ -95,7 +97,7 @@ class KeepAwake:
 
     def _wanted(self) -> bool:
         if not self._config.keep_awake:
-            return False
+            return self.night() and self._on_power()
         # Jobs first, because they are reason enough if the power source is unknown.
         if self._jobs.jobs_in(["running"]):
             return True

@@ -1,4 +1,4 @@
-"""Who never sees a goal: no model, no agent, not `context`, the phone or the daemon's log.
+"""Who never sees a goal: no agent, not `context`, the phone or the daemon's log. A model does only when asked.
 
 Each test keeps a goal, a step and an entry with a marker word, takes one way out, and looks for
 the marker. That something else does get out that way shows that the test would see a goal there.
@@ -123,9 +123,12 @@ def test_the_daemon_has_the_goals(desk):
 
 
 @pytest.mark.parametrize("personal", [False, True])
-def test_a_question_takes_no_goal_to_the_model(desk, personal):
+def test_a_question_takes_goals_to_the_model_only_with_personal(desk, personal):
     sent = desk.answered("/ask", {"question": "What are my goals and habits in app?", "personal": personal})
-    private(sent)
+    if personal:
+        assert MARKER in sent, "the person let their own things go along"
+    else:
+        private(sent)
     assert f"{CONTROL} note" in sent
     assert (f"{CONTROL} to-do" in sent) == personal
 

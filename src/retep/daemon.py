@@ -18,18 +18,23 @@ Routes, all JSON. This is the contract between daemon, client and commands:
     POST /projects          body {"path"}; saves it to Config.extra, refreshes, and returns the
                             projects as GET /projects does, without "allowed" and "looking"
     POST /projects/relink   body {"name", "path"}; refreshes, returns the same as POST /projects
+    POST /projects/back     body {"name"}; {"page": as projectpage.read, "sessions", "story":
+                            {"were", "stopped", "next": [str]} | null, "error": str | null}
     POST /roles             body {"default_agent": str, "team": {role: agent}}; saves which agent
                             does what, and returns the same. A role left out stays as it is
     POST /explain           {"statements": [{"text", "fact_ids"}], "facts": [Fact], "error": str | null}
                             where facts are the cited ones. A refresh can give their IDs to
                             other facts, so look them up here and not in an earlier status
     POST /ask               body {"question", "personal": bool}; like /explain, with
-                            "project_names". Only personal lets what came from the person's
-                            accounts and courses go to the reasoner
+                            "project_names". Only personal lets goals, and what came from the
+                            person's accounts and courses, go to the reasoner
+    POST /request           body {"text", "about": the command it was typed after, or null}; like
+                            /ask with personal, and "commands": [str], which plainwords checks.
+                            About goals, only those go to the reasoner
 
 The routes for jobs are listed in jobroutes, those for phone access in phoneroutes, and
 those for the folders Retep looks in in folders, those for Canvas in canvasroutes,
-those for Google in googleroutes, those for to-dos in todoroutes, those for goals in goalroutes, those for finished work, notes and notifications in
+those for Google in googleroutes, those for to-dos in todoroutes, those for goals in goalroutes, those for the night shift in nightroutes, those for finished work, notes and notifications in
 workroutes, and those for Granola and school in connectroutes.
 
 A request that cannot be done answers 400 with {"detail": "<one line to show>"}.
@@ -56,7 +61,7 @@ from pydantic import BaseModel, Field
 
 from retep import collectors  # noqa: F401  (registers the built-in collectors)
 from retep import config as settings
-from retep import claude_cli, codex_cli, folders, launcher, liveconfig, paths, processes, setupcheck, status, todo
+from retep import claude_cli, codex_cli, folders, goalfacts, launcher, liveconfig, nightshift, paths, processes, setupcheck, status, todo, whereleft
 from retep.agents import base as agents_base
 from retep.awake import KeepAwake, is_on_power, start_caffeinate
 from retep.canvasroutes import add_canvas_routes
@@ -75,6 +80,8 @@ from retep.jobroutes import add_routes
 from retep.jobstore import JobStore
 from retep.landing import Landing
 from retep.models import CollectorError, Fact
+from retep.nightroutes import add_night_routes
+from retep.nightshift import NightShift
 from retep.notifier import Notifier
 from retep.phoneroutes import add_phone_routes
 from retep.reasoner import base as reasoners
@@ -108,6 +115,10 @@ class RelinkRequest(BaseModel):
     path: str
 
 
+class NameRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=200)
+
+
 class MarkRequest(BaseModel):
     name: str
     active: bool | None
@@ -116,6 +127,11 @@ class MarkRequest(BaseModel):
 class AskRequest(BaseModel):
     question: str = Field(min_length=1, max_length=4000)
     personal: bool = False
+
+
+class PlainRequest(BaseModel):
+    text: str = Field(min_length=1, max_length=4000)
+    about: str | None = Field(default=None, max_length=40)
 
 
 class RolesRequest(BaseModel):
@@ -138,6 +154,7 @@ def create_app(
     notifier: Notifier | None = None,
     harvester: Harvester | None = None,
     goals: GoalStore | None = None,
+    night: NightShift | None = None,
 ) -> FastAPI:
     """Build the application around an open store.
 
@@ -262,6 +279,13 @@ def create_app(
             return _refusal(str(error))
         return {"name": name, "active": body.active}
 
+    @app.post("/projects/back")
+    def back(body: NameRequest):
+        try:
+            return whereleft.tell(body.name, time.time(), reasoners.get_reasoner(REASONER))
+        except (ValueError, OSError) as error:
+            return _refusal(_one_line(error))
+
     @app.get("/folders")
     def get_folders() -> dict:
         return folders.describe(config, store)
@@ -310,19 +334,49 @@ def create_app(
             done = [] if jobs is None else jobs.jobs()
             notes = [] if jobs is None else jobs.memories()
             todos = [] if harvester is None else harvester.todos.items()
-            return ask_input(
+            facts, names = ask_input(
                 body.question, current_view(), store.facts(), done, body.personal, notes, todos, config.todo_block
             )
+            if body.personal and goals is not None:
+                facts.extend(goalfacts.facts_of(goals, time.time()))
+            return facts, names
 
         return reason(about, lambda reasoner, facts, names: reasoner.ask(body.question, facts, names))
 
-    def reason(about: Callable, put: Callable) -> dict:
-        """Give the reasoner what about returns, and return its answer with the cited facts."""
+    @app.post("/request")
+    def request(body: PlainRequest) -> dict:
+        suggested = []
+
+        def about() -> tuple[list[Fact], dict[str, str]]:
+            own = [] if goals is None else goalfacts.facts_of(goals, time.time())
+            if body.about == "goals":
+                return own, {}
+            done = [] if jobs is None else jobs.jobs()
+            notes = [] if jobs is None else jobs.memories()
+            todos = [] if harvester is None else harvester.todos.items()
+            facts, names = ask_input(
+                body.text, current_view(), store.facts(), done, True, notes, todos, config.todo_block
+            )
+            return facts + own, names
+
+        def put(reasoner, facts: list[Fact], names: dict[str, str]) -> list:
+            statements, found = reasoner.request(body.text, body.about, facts, names)
+            suggested.extend(found)
+            return statements
+
+        # Also without any fact: the first goal may be what is asked for.
+        return {**reason(about, put, True), "commands": suggested}
+
+    def reason(about: Callable, put: Callable, always: bool = False) -> dict:
+        """Give the reasoner what about returns, and return its answer with the cited facts.
+
+        Without any fact it is not asked, unless always says so.
+        """
         names = {}
         try:
             facts, names = about()
             statements = []
-            if facts:
+            if facts or always:
                 statements = put(reasoners.get_reasoner(REASONER), facts, names)
                 statements = reasoners.keep_cited(statements, facts)
             answer = []
@@ -353,6 +407,8 @@ def create_app(
         add_todo_routes(app, harvester, config)
     if goals is not None:
         add_goal_routes(app, goals)
+    if night is not None and jobs is not None:
+        add_night_routes(app, night, jobs, config)
     if inbox is not None and awake is not None:
         add_phone_routes(app, inbox, awake, config)
 
@@ -449,6 +505,7 @@ def _serve_with_phone(
     """Serve requests while phone jobs are taken and the Mac is kept awake, if turned on."""
     inbox = Inbox(runner, jobs, store, config, FolderChannel)
     awake = KeepAwake(jobs, config, is_on_power, start_caffeinate)
+    awake.night = nightshift.is_on
     todos = TodoStore(paths.db_path())
     goals = GoalStore(paths.db_path())
     _settle_lists(config, todos)
@@ -457,12 +514,14 @@ def _serve_with_phone(
         lambda now: _due(store, config, harvester, now), lambda now: _open_habits(goals, now)
     )
     landing = Landing(jobs, store)
+    night = NightShift(store, jobs, runner, config, todos, tell=notifier.tell)
     try:
         landing.start()
         inbox.start()
         awake.start()
         harvester.start()
-        app = create_app(store, config, runner, jobs, inbox, awake, notifier, harvester, goals)
+        night.start()
+        app = create_app(store, config, runner, jobs, inbox, awake, notifier, harvester, goals, night)
         _make_server(app).run(sockets=[listener])
     finally:
         # The helper goes first: closing the inbox can take seconds.
@@ -474,6 +533,7 @@ def _serve_with_phone(
                 # The store it asks is closed next.
                 notifier.close()
                 harvester.close()
+                night.close()
                 todos.close()
                 goals.close()
             finally:

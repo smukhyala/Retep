@@ -33,17 +33,21 @@ from retep import (
     jobcommands,
     launchd,
     launcher,
+    nightcommand,
     notecommands,
     paths,
     phonecommands,
+    plainwords,
     projectpage,
     pythonchoice,
     render,
     review,
+    scoreboard,
     sessionscommand,
     skydive,
     todocommands,
     usage,
+    whereleft,
     yesterday,
 )
 
@@ -108,11 +112,23 @@ def dispatch(name: str, args: list[str]) -> int:
     if "--help" in args[: args.index("--") if "--" in args else None]:
         rest = [name]
         command = COMMANDS["help"]
+    return _run(command, rest, as_json)
+
+
+def request(text: str) -> int:
+    """Answer a line that is no command, with failures in one line as for a command."""
+    return _run(Command("", "", lambda args, as_json: plainwords.run_request(args[0], None, as_json)), [text], False)
+
+
+def _run(command: Command, rest: list[str], as_json: bool) -> int:
     try:
         if command.needs_daemon:
             launcher.ensure_running()
             if not command.any_version:
                 launcher.check_version()
+            said = plainwords.meant(command.name, rest)
+            if said is not None:
+                return plainwords.run_request(said, command.name, as_json)
         return command.run(rest, as_json)
     except UsageError as error:
         _complain(f"Usage: retep {error}")
@@ -679,6 +695,11 @@ COMMANDS: dict[str, Command] = {
         "List projects, or show one on a page: projects <name>. Also: add <path>, relink <name> <path>, allow <name>, disallow <name>, check <name>.",
         run_projects,
     ),
+    "back": Command(
+        "back",
+        "Where was I? What you were doing in a project, where you stopped, and how to go on: back <project>. Alone, what you left unfinished.",
+        whereleft.run_back,
+    ),
     "banner": Command(
         "banner",
         "Show your own picture at the top: banner <picture>. The turtle again: banner off.",
@@ -712,7 +733,7 @@ COMMANDS: dict[str, Command] = {
     ),
     "ask": Command(
         "ask",
-        "Ask a question about your projects and jobs. --personal adds mail, calendar and courses.",
+        "Ask a question about your projects and jobs. --personal adds your day and goals, as a question without /ask has them.",
         _run_ask,
     ),
     "last": Command("last", "Go back to what you did last: a job, or a question with its answer. Before that: last 2.", _run_last),
@@ -748,6 +769,11 @@ COMMANDS: dict[str, Command] = {
         context.run_context,
         needs_daemon=False,
     ),
+    "scoreboard": Command(
+        "scoreboard",
+        "Codex or Claude: whose work you kept in each project, and which to try next. One alone: scoreboard <project>",
+        scoreboard.run_scoreboard,
+    ),
     "sessions": Command(
         "sessions",
         "Your earlier Claude and Codex conversations: sessions [<project>], find <words>, or <id> to open one.",
@@ -759,6 +785,11 @@ COMMANDS: dict[str, Command] = {
         "school",
         "List your courses and the documents changed last, from your school folder.",
         connectcommands.run_school,
+    ),
+    "night": Command(
+        "night",
+        "Agents work through to-dos you choose while you sleep. In the morning: what is ready to look at. Also: night start, night stop",
+        nightcommand.run_night,
     ),
     "notes": Command(
         "notes",
