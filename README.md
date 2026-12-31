@@ -79,6 +79,7 @@ Google needs a client of your own, which takes some minutes the first time. `ret
 | `/plan` | your day, split: your part in your free hours, and your agents' part, which starts with Enter |
 | `/today`, `/week` | your day or week on one screen, and what to do first |
 | `/todo`, `/work <what is on your mind>` | your to-do list, which sorts itself |
+| `/later call the bank tomorrow 9am` | a reminder that pops up then, or without a time a note to yourself |
 | `/goals` | your habits, yearly goals and resolutions, and how you stand |
 | `/status` | every project of yours, and what you last did in it |
 | `/back <project>` | where you were in a project you left: what you were doing, where you stopped and what is next |

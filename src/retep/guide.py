@@ -249,6 +249,9 @@ TOPICS: dict[str, Topic] = {
             ("/connect google", "Gmail and Calendar together. Explains the steps, then opens your browser."),
             ("/connect google add", "Add another account, such as your school one. It needs its own Google client."),
             ("/connect google add --mail-only", "The same without its calendar, such as when that is shared with your main one."),
+            ("/later call the bank tomorrow 9am", "A reminder for yourself. Retep tells you then, with a notification."),
+            ("/later the talk had a good idea about maps", "Without a time, it is a note. /later lists them all."),
+            ("/later done 3", "Take one off."),
             ("/calendar", "A recap of the next day, then the next week."),
             ("/calendar day", "Only the next 24 hours. Also: week, and all for two weeks."),
             ("/calendar 3f9a1c", "One event, with its description and guests. IDs are in the list."),
@@ -317,7 +320,7 @@ MORE = {
 
 # Every command, by what it is for, as /help lists them.
 GROUPS: dict[str, list[str]] = {
-    "YOUR DAY": ["morning", "today", "plan", "week", "do", "last", "ask", "work", "todo", "triage", "goals", "harvest", "calendar", "prepare", "mail", "assignments", "school", "notes"],
+    "YOUR DAY": ["morning", "today", "plan", "week", "do", "last", "ask", "work", "later", "todo", "triage", "goals", "harvest", "calendar", "prepare", "mail", "assignments", "school", "notes"],
     "YOUR PROJECTS": ["status", "back", "quiet", "projects", "github", "folders"],
     "AGENTS AND JOBS": [
         "run", "night", "jobs", "watch", "review", "logs", "resume", "approve", "stop", "learn", "remember", "forget",

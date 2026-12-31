@@ -89,6 +89,7 @@ from retep.jobstore import JobStore
 from retep.landing import Landing
 from retep.meeting import Reminder
 from retep.models import CollectorError, Fact
+from retep.later import Later, add_later_routes
 from retep.nightroutes import add_night_routes
 from retep.nightshift import NightShift
 from retep.notifier import Notifier
@@ -309,6 +310,9 @@ def create_app(
             return whereleft.park(body.name, body.note, time.time(), reasoners.get_reasoner(REASONER))
         except (ValueError, OSError) as error:
             return _refusal(_one_line(error))
+
+    # The notifier marks what it told, so both have to share a lock.
+    add_later_routes(app, Later() if notifier is None or notifier.later is None else notifier.later)
 
     @app.post("/prepare")
     def prepare(body: PrepareRequest):
@@ -570,6 +574,7 @@ def _serve_with_phone(
     notifier.evening = Evening(
         lambda now: _due(store, config, harvester, now), lambda now: _open_habits(goals, now)
     )
+    notifier.later = Later()
     notifier.meetings = Reminder(lambda: _events(store))
     landing = Landing(jobs, store)
     night = NightShift(store, jobs, runner, config, todos, tell=notifier.tell)

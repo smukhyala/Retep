@@ -73,6 +73,7 @@ Retep has no server of its own and sends nothing to its author.
 - **Your own sessions' company, after `retep context setup`:** your notes, recent jobs and the to-dos you typed.
 - **GitHub, Google, Canvas and Granola:** requests to read. GitHub also gets the branch and pull request you agree to. The pull request holds the first line of your task and the agent's summary. The question before it does not show that summary.
 - **Apple, after `retep inbox on`:** results of phone jobs and the names of allowed projects, through iCloud Drive.
+- **Nobody:** what you write down with `retep later` or `remind me`. It stays in `~/.retep/later.json`. Reminders show in macOS notifications, which may appear on your lock screen.
 - Retep masks passwords and keys that it recognises in what it sends itself. It cannot do that for what an agent reads.
 
 ## What is not safe

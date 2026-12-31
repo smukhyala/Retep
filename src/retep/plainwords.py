@@ -32,6 +32,7 @@ CHANGES = (
     ("todo add", "<text>", "a new to-do"),
     ("todo complete", "<words of its title>", "tick a to-do off"),
     ("todo assign date", "<words of its title> <YYYY-MM-DD>", "give a to-do another day"),
+    ("later", "<what> [<YYYY-MM-DD> [<HH:MM>]]", "a reminder for the person at that time, or without one a note to themselves"),
     ("remember", "<project> <note>", "a note for every agent that works there"),
     ("run", "<project> <task>", "have agents do a task in a project"),
 )

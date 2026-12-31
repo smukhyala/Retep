@@ -34,6 +34,7 @@ from retep import (
     jobcommands,
     launchd,
     launcher,
+    later,
     learn,
     meeting,
     morning,
@@ -122,6 +123,8 @@ def dispatch(name: str, args: list[str]) -> int:
 
 def request(text: str) -> int:
     """Answer a line that is no command, with failures in one line as for a command."""
+    if later.REMIND.match(text) and not text.rstrip().endswith("?"):
+        return dispatch("later", [text])
     return _run(Command("", "", lambda args, as_json: plainwords.run_request(args[0], None, as_json)), [text], False)
 
 
@@ -877,6 +880,11 @@ COMMANDS: dict[str, Command] = {
         "handoff",
         "Go on with a Claude session in Codex, or the other way: handoff <project or id>. Options: --to, --show.",
         handoff.run_handoff,
+    ),
+    "later": Command(
+        "later",
+        "Write down a reminder or a note for yourself: later call the bank tomorrow 9am. Alone, it lists them. later done <number> takes one off",
+        later.run_later,
     ),
     "learn": Command(
         "learn",

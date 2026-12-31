@@ -42,6 +42,7 @@ SUBCOMMANDS = {
     "jobs": ["copies"],
     "night": ["start", "stop"],
     "quiet": ["park"],
+    "later": ["note", "done"],
     "todo": ["all", "add", "complete", "assign", "delete", "move", "run", "done", "week", "read", "reopen", "auto", "block", "unblock"],
     "goals": ["all", "add", "done", "log", "step", "edit", "drop", "open", "undo"],
     "harvest": ["mail", "note"],

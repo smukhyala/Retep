@@ -511,3 +511,9 @@ C1 to C6 are in the [plan](superpowers/plans/2026-12-22-retep-4-claude.md#decisi
 - **M1** `prepare` sends mail and notes only when it is typed. The reminder before a meeting shows its title and asks no model.
   - Why: Otherwise the mail of every meeting would go out by itself.
   - If wrong: the notes take some seconds when one is late already.
+- **W1** `later` reads times by rules and shows how it understood them. Nothing of it goes to agents or a model, unlike `remember` and `ask`. A reminder asked for in other words than `remind me` goes to Codex first, like every such request.
+  - Why: Writing something down has to be instant, and may be private.
+  - If wrong: `later done <number>`, and say it anew. "At 5" without am or pm is 17:00, and hours from 8 on are in the morning.
+- **W2** A reminder shows also with notifications off. One that came while the Mac slept, or that macOS refused, is told afterwards.
+  - Why: The person asked for exactly this one.
+  - If wrong: nothing tells them while Retep's background service is not running, and it comes when it starts again.

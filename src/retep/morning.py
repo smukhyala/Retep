@@ -14,7 +14,7 @@ from rich.console import Console, Group
 from rich.text import Text
 
 from retep import (
-    client, commands, config, dayplan, docommand, goalcommands, home, jobcommands, nightcommand, nightroutes, nightshift, paths, quiet, today,
+    client, commands, config, dayplan, docommand, goalcommands, home, jobcommands, later, nightcommand, nightroutes, nightshift, paths, quiet, today,
     yesterday,
 )
 from retep.goalroutes import shown as shown_goal
@@ -142,6 +142,10 @@ def render_morning(told: dict, now: float, width: int) -> Group:
         add_section(parts, "TODAY", grid(rows))
     else:
         parts.append(Text("\nNothing is planned for today."))
+    pressing = later.near(later.shown(), now)
+    if pressing:
+        add_section(parts, "REMINDERS", grid(later.rows(pressing, now)))
+        parts.append(Text("  Done with one: retep later done <number>", style="dim"))
     if told["found"].get("google", {}).get("accounts"):
         for notice in told["plan"]["notices"]:
             parts.append(Text("  " + clean(notice), style="yellow"))
