@@ -1,0 +1,47 @@
+README.md
+  s_44cc3163746787::t_5be592686cc631 143
+docs/decisions.md
+  s_44cc3163746787::t_af00117453292d 3,427-432
+src/retep/dayplan.py
+  s_44cc3163746787::t_77bb60cbb53bbf 37,60-64,122
+src/retep/docommand.py
+  s_44cc3163746787::t_108a917111b643 34
+src/retep/jobcommands.py
+  s_44cc3163746787::t_facf384a16084f 94,184
+src/retep/last.py
+  s_44cc3163746787::t_167ba223e4ccba 120
+src/retep/later.py
+  s_44cc3163746787::t_334cb70d219f0b 226
+src/retep/learn.py
+  s_44cc3163746787::t_0c47b3cc3e146d 133
+src/retep/morning.py
+  s_44cc3163746787::t_889a75195c78d4 110
+src/retep/nightshift.py
+  s_44cc3163746787::t_6a3806776b0bfb 314
+src/retep/paths.py
+  s_44cc3163746787::t_fded245c5b0a10 5,88-95
+src/retep/quiet.py
+  s_44cc3163746787::t_133ca49108fdbb 64
+src/retep/runhelp.py
+  s_44cc3163746787::t_096ae148b97138 104
+src/retep/waiting.py
+  s_44cc3163746787::t_e66fa7b1b30ce0 47
+src/retep/whereleft.py
+  s_44cc3163746787::t_c76460d04c2031 93
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "0c9b8f4a9fccc472748a0aceb062cb27fb627fc6",
+  "prompts": {},
+  "sessions": {
+    "s_44cc3163746787": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "e0d0f859-4386-454f-a209-13408c6c523e",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "smukhyala <smukhyala@gmail.com>"
+    }
+  }
+}
