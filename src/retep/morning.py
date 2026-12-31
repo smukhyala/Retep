@@ -107,21 +107,12 @@ def day_rows(told: dict, now: float) -> list[tuple[str, str]]:
             when, what = event_rows([event], now, with_day=True)[0]
             rows.append((now if event["all_day"] else event["start"], when, what))
     end = now + 2 * DAY  # What has no time comes last.
-    for mine, row in zip(_by_time(told["plan"]["yours"]), dayplan.yours_rows(told["plan"]), strict=True):
+    for mine, row in zip(told["plan"]["yours"], dayplan.yours_rows(told["plan"]), strict=True):
         rows.append((mine["start"] or end, row[0], row[1]))
     result = []
     for _, when, what in sorted(rows, key=lambda row: row[0]):
         result.append((when, what))
     return result
-
-
-def _by_time(yours: list[dict]) -> list[dict]:
-    """Sort as dayplan.yours_rows does."""
-
-    def begin(mine: dict) -> tuple:
-        return mine["start"] is None, mine["start"] or 0
-
-    return sorted(yours, key=begin)
 
 
 def render_morning(told: dict, now: float, width: int) -> Group:

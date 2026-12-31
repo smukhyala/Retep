@@ -6,7 +6,6 @@ then the answer is kept, and shown again until there is newer work.
 """
 
 import json
-import os
 import shlex
 import sqlite3
 import sys
@@ -91,10 +90,7 @@ def park(name: str, note: str, now: float, reasoner: Reasoner) -> dict:
     kept = {"project": project, "at": now, "note": note, "story": told["story"]}
     target = _parked_file(project)
     target.parent.mkdir(mode=0o700, exist_ok=True)
-    temporary = target.with_suffix(".new")
-    temporary.write_text(json.dumps(kept, indent=1), encoding="utf-8")
-    temporary.chmod(0o600)
-    os.replace(temporary, target)
+    paths.save_json(target, kept)
     return {**kept, "error": told["error"]}
 
 

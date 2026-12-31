@@ -91,7 +91,7 @@ def run_allow(args: list[str], as_json: bool) -> int:
     else:
         command = setup["proposed"]
     try:
-        agreed = ask_allow(daemon_client, setup, command, out)
+        agreed = ask_allow(setup, command, out)
     except ValueError as error:
         print(error, file=sys.stderr)
         return 1
@@ -181,7 +181,7 @@ def run_check(args: list[str], as_json: bool) -> int:
     return 0 if answer["ok"] else 1
 
 
-def ask_allow(daemon, setup: dict, command: str | None, out) -> bool | None:
+def ask_allow(setup: dict, command: str | None, out) -> bool | None:
     """Show on out what allowing a project means, with this setup command, and ask.
 
     setup is the answer of GET /projects/setup. Return None if the input has ended. Raises

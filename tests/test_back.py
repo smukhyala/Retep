@@ -1,10 +1,8 @@
 """back: where the person was in a project. Every project and conversation here is made up."""
 
 import json
-import time
 
 import pytest
-from conftest import git
 from fastapi.testclient import TestClient
 from test_projectpage import DAY, commit, desk  # noqa: F401  (a fixture)
 

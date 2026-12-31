@@ -1,6 +1,6 @@
 # Decisions made while building
 
-Claude made these without asking Sanjay, on 21 and 22 December 2026. Each line says what was decided, why, and what it costs if it is wrong. All of them are open to change. Names in code style are explained in the code.
+Claude made these without asking Sanjay, on 21 and 22 December 2026. Each line says what was decided, why, and what it costs if it is wrong. All of them are open to change. The plans and the design they mention were removed once built, and are in git's history up to commit `30b4458`. Names in code style are explained in the code.
 
 ## Status (plan 1)
 
@@ -424,7 +424,12 @@ Claude made these without asking Sanjay, on 21 and 22 December 2026. Each line s
 
 ## Claude Code (plan 4)
 
-C1 to C6 are in the [plan](superpowers/plans/2026-12-22-retep-4-claude.md#decisions).
+- **C1** `confined = False`, so no phone jobs. Claude Code's guide says its sandbox "isn't a security boundary". Changing it is one line.
+- **C2** Projects without a repository are refused, because Claude Code leaves a `.claude` folder where it works, and there that is the person's own folder.
+- **C3** Versions before 2.1.355 are refused. An older one could ignore a setting it does not know, and so a limit. Newer ones are accepted untried.
+- **C4** A temporary folder with a path longer than 33 characters is refused. Claude Code then gives commands the folder that all its sessions share.
+- **C5** The log shows commands without how they ended, because the output gives that in a line that does not name the command.
+- **C6** Background commands are off, because the end of one starts another turn with its own report. If there are several reports, a later "done" does not replace an earlier one.
 
 ## Goals (plan 8)
 

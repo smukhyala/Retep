@@ -11,7 +11,6 @@ Routes:
 """
 
 import json
-import os
 import re
 import sys
 import threading
@@ -224,11 +223,7 @@ class Later:
 
 
 def _save(kept: dict) -> None:
-    target = paths.home() / "later.json"
-    temporary = target.with_suffix(".json.new")
-    temporary.write_text(json.dumps(kept, indent=1, ensure_ascii=False), encoding="utf-8")
-    temporary.chmod(0o600)
-    os.replace(temporary, target)
+    paths.save_json(paths.home() / "later.json", kept)
 
 
 class LaterRequest(BaseModel):

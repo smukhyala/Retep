@@ -4,7 +4,6 @@ import logging
 import socket
 from datetime import date, datetime
 
-import pytest
 from phone_stand_ins import StandInAwake, StandInInbox
 
 from retep import daemon, goalreading, paths

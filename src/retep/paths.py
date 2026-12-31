@@ -2,6 +2,7 @@
 
 import contextlib
 import ctypes
+import json
 import os
 import secrets
 import shutil
@@ -82,6 +83,14 @@ def home() -> Path:
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
     folder.chmod(0o700)
     return folder
+
+
+def save_json(file: Path, data) -> None:
+    """Replace a file in one step, so that a reader sees the old content or the new. Only this user can read it."""
+    temporary = file.with_name(file.name + ".new")
+    with open(os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf-8") as handle:
+        json.dump(data, handle, indent=1, ensure_ascii=False)
+    os.replace(temporary, file)
 
 
 def db_path() -> Path:

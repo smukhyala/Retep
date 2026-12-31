@@ -5,7 +5,6 @@ without a yes.
 """
 
 import json
-import os
 import re
 import sys
 import time
@@ -31,12 +30,8 @@ FETCH = [
 
 def keep(items: list[dict], now: float) -> None:
     """Remember the list that is being shown. Only this user can read the file."""
-    file = paths.home() / "today.json"
-    new = file.with_suffix(".new")
     try:
-        with open(os.open(new, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf-8") as handle:
-            json.dump({"at": now, "items": items}, handle)
-        os.replace(new, file)
+        paths.save_json(paths.home() / "today.json", {"at": now, "items": items})
     except OSError:
         pass  # The day still shows. do then says that it knows no list.
 

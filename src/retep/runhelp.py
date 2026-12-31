@@ -101,7 +101,7 @@ def _allow(daemon, setup: dict) -> bool:
     """Ask as `projects allow` does, with the proposed command, and allow after a yes."""
     command = setup["proposed"]
     try:
-        agreed = jobcommands.ask_allow(daemon, setup, command, sys.stdout)
+        agreed = jobcommands.ask_allow(setup, command, sys.stdout)
     except ValueError as error:
         print(error, file=sys.stderr)
         return False

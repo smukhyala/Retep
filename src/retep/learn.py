@@ -6,7 +6,6 @@ say yes to is kept, as `remember` keeps one.
 """
 
 import json
-import os
 
 from retep import client, handoff, jobcommands, memory, paths, sessionscommand
 from retep.reasoner.base import Reasoner, ReasonerError
@@ -131,11 +130,7 @@ def _declined() -> list[str]:
 
 
 def _decline(text: str) -> None:
-    target = paths.home() / "learn-declined.json"
-    temporary = target.with_suffix(".json.new")
-    temporary.write_text(json.dumps([*_declined(), text], indent=1), encoding="utf-8")
-    temporary.chmod(0o600)
-    os.replace(temporary, target)
+    paths.save_json(paths.home() / "learn-declined.json", [*_declined(), text])
 
 
 def run_learn(args: list[str], as_json: bool) -> int:

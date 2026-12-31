@@ -34,7 +34,7 @@ def split(found: dict, problems: dict, offered: list[dict], now: float) -> dict:
     """Return {"notices", "yours", "agents"}. found and problems are as today.read has them.
 
     offered are the to-dos that a night shift would take. One of yours is {"id", "title", "when",
-    "start", "end"}, without times if there is no room or the calendar is not known.
+    "start", "end"}, by the clock, without times if there is no room or the calendar is not known.
     """
     agents = []
     taken = set()
@@ -57,6 +57,11 @@ def split(found: dict, problems: dict, offered: list[dict], now: float) -> dict:
                 mine["end"] = gap[0] + seconds
                 gap[0] = _rounded(mine["end"])
         yours.append(mine)
+
+    def begin(mine: dict) -> tuple:
+        return mine["start"] is None, mine["start"] or 0
+
+    yours.sort(key=begin)
     return {"notices": laid_out["notices"], "knows_times": free is not None, "yours": yours, "agents": agents}
 
 
@@ -113,12 +118,8 @@ def _yours(found: dict, taken: set[int], now: float) -> list[dict]:
 
 def yours_rows(plan: dict) -> list[tuple[str, str]]:
     """Return when and what for each of the person's own things, by the clock, then those without a time."""
-
-    def begin(mine: dict) -> tuple:
-        return mine["start"] is None, mine["start"] or 0
-
     rows = []
-    for mine in sorted(plan["yours"], key=begin):
+    for mine in plan["yours"]:
         when = "no room today" if plan["knows_times"] else ""
         if mine["start"] is not None:
             when = f"{_clock(mine['start'])}–{_clock(mine['end'])}"

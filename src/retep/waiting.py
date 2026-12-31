@@ -10,7 +10,6 @@ So stopping it, a restart, and never running it twice work as for every queued j
 
 import json
 import logging
-import os
 import time
 
 from retep import paths, usage
@@ -45,10 +44,7 @@ def _read(job_id: str) -> dict | None:
 
 
 def _write(job_id: str, known: dict) -> None:
-    file = _file(job_id)
-    new = file.with_suffix(".new")
-    new.write_text(json.dumps(known), encoding="utf-8")
-    os.replace(new, file)
+    paths.save_json(_file(job_id), known)
 
 
 def settle(job_id: str, agent: str, used_up: UsedUp | None, message: str | None = None) -> None:

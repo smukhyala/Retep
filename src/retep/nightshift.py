@@ -6,7 +6,6 @@ stands in night.json, so a daemon that restarts goes on and starts nothing twice
 
 import json
 import logging
-import os
 import threading
 import time
 from collections.abc import Callable
@@ -312,11 +311,7 @@ def load() -> dict | None:
 
 
 def _save(state: dict) -> None:
-    target = paths.home() / "night.json"
-    temporary = target.with_suffix(".json.new")
-    temporary.write_text(json.dumps(state, indent=1), encoding="utf-8")
-    temporary.chmod(0o600)
-    os.replace(temporary, target)
+    paths.save_json(paths.home() / "night.json", state)
 
 
 def is_on() -> bool:

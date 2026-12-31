@@ -6,7 +6,6 @@ mail and calendar.
 """
 
 import json
-import os
 import sys
 import time
 
@@ -117,11 +116,8 @@ def _note(item: dict) -> None:
     for earlier in items():
         if (earlier["kind"], earlier.get("id"), earlier.get("question")) != (item["kind"], item.get("id"), item.get("question")):
             kept.append(earlier)
-    new = _file().with_suffix(".new")
     try:
-        with open(os.open(new, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf-8") as handle:
-            json.dump({"items": kept[:KEPT]}, handle)
-        os.replace(new, _file())
+        paths.save_json(_file(), {"items": kept[:KEPT]})
     except OSError:
         pass  # What the person asked for still happens.
 

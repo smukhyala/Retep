@@ -140,4 +140,4 @@ One more sets Retep up from nothing, as the Setup part above says, with stand-in
 uv run pytest -q -m stranger
 ```
 
-[Design](docs/superpowers/specs/2026-12-21-retep-design.md) · [Decisions made while building](docs/decisions.md)
+[Decisions made while building](docs/decisions.md)

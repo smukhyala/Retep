@@ -4,7 +4,6 @@ Parking keeps where the person was, as `back` tells it, so that it is still know
 """
 
 import json
-import os
 import shlex
 import sys
 import time
@@ -62,11 +61,7 @@ def load() -> dict[str, dict]:
 def _decide(name: str, choice: str) -> None:
     decided = load()
     decided[name] = {"choice": choice, "at": time.time()}
-    target = paths.home() / "quiet.json"
-    temporary = target.with_suffix(".json.new")
-    temporary.write_text(json.dumps(decided, indent=1), encoding="utf-8")
-    temporary.chmod(0o600)
-    os.replace(temporary, target)
+    paths.save_json(paths.home() / "quiet.json", decided)
 
 
 def run_quiet(args: list[str], as_json: bool) -> int:

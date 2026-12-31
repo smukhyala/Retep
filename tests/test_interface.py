@@ -17,7 +17,6 @@ import pytest
 from job_machine import machine  # noqa: F401  (a fixture)
 from machine import RETEP, wait_until
 from prompt_toolkit.document import Document
-from rich.console import Console
 
 from retep import client, launcher, livestate, repl
 from retep.completion import OPTIONS, RetepCompleter
