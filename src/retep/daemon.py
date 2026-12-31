@@ -22,6 +22,7 @@ Routes, all JSON. This is the contract between daemon, client and commands:
                             {"were", "stopped", "next": [str]} | null, "error": str | null,
                             "parked": {"at", "note"} | null}
     POST /projects/park     body {"name", "note"}; {"project", "at", "note", "story", "error"}, which is kept
+    POST /prepare           body {"words"}; what meeting.prepare returns
     POST /learn             {"read": number of messages, "rules": [as learn.read_rules]}
     POST /roles             body {"default_agent": str, "team": {role: agent}}; saves which agent
                             does what, and returns the same. A role left out stays as it is
@@ -46,6 +47,7 @@ A request that cannot be done answers 400 with {"detail": "<one line to show>"}.
 import fcntl
 import logging
 import os
+import pwd
 import signal
 import socket
 import threading
@@ -64,11 +66,14 @@ from pydantic import BaseModel, Field
 
 from retep import collectors  # noqa: F401  (registers the built-in collectors)
 from retep import config as settings
-from retep import claude_cli, codex_cli, folders, goalfacts, launcher, learn, liveconfig, nightshift, paths, processes, setupcheck, status, todo, whereleft
+from retep import claude_cli, codex_cli, folders, goalfacts, google, granola, keychain, launcher, learn, liveconfig, meeting, nightshift, paths, processes, setupcheck, status, todo, whereleft
 from retep.agents import base as agents_base
 from retep.awake import KeepAwake, is_on_power, start_caffeinate
 from retep.canvasroutes import add_canvas_routes
 from retep.channel.folder import FolderChannel
+from retep.collectors.google import secret_name as google_secret
+from retep.collectors.google import unpack
+from retep.collectors.granola import SECRET as GRANOLA_SECRET
 from retep.collectors.google import confirmation
 from retep.config import Config
 from retep.evening import Evening
@@ -82,6 +87,7 @@ from retep.inbox import Inbox
 from retep.jobroutes import add_routes
 from retep.jobstore import JobStore
 from retep.landing import Landing
+from retep.meeting import Reminder
 from retep.models import CollectorError, Fact
 from retep.nightroutes import add_night_routes
 from retep.nightshift import NightShift
@@ -120,6 +126,10 @@ class RelinkRequest(BaseModel):
 
 class NameRequest(BaseModel):
     name: str = Field(min_length=1, max_length=200)
+
+
+class PrepareRequest(BaseModel):
+    words: str = Field(default="", max_length=200)
 
 
 class ParkRequest(NameRequest):
@@ -297,6 +307,22 @@ def create_app(
     def park(body: ParkRequest):
         try:
             return whereleft.park(body.name, body.note, time.time(), reasoners.get_reasoner(REASONER))
+        except (ValueError, OSError) as error:
+            return _refusal(_one_line(error))
+
+    @app.post("/prepare")
+    def prepare(body: PrepareRequest):
+        events = []
+        notes = []
+        for fact in store.facts():
+            if fact.kind == "google.event":
+                events.append(fact.value)
+            elif fact.kind == "granola.note":
+                notes.append(fact.value)
+        todos = [] if harvester is None else harvester.todos.items()
+        sources = meeting.Sources(events, notes, todos, _google_account, _granola_notes, config.todo_block, _own_name())
+        try:
+            return meeting.prepare(body.words.strip(), sources, reasoners.get_reasoner(REASONER), time.time())
         except (ValueError, OSError) as error:
             return _refusal(_one_line(error))
 
@@ -544,6 +570,7 @@ def _serve_with_phone(
     notifier.evening = Evening(
         lambda now: _due(store, config, harvester, now), lambda now: _open_habits(goals, now)
     )
+    notifier.meetings = Reminder(lambda: _events(store))
     landing = Landing(jobs, store)
     night = NightShift(store, jobs, runner, config, todos, tell=notifier.tell)
     try:
@@ -695,6 +722,37 @@ def _project_list(store: Store) -> dict:
             }
         )
     return {"projects": result}
+
+
+def _google_account(address: str) -> google.Google:
+    kept = keychain.load(google_secret(address))
+    if kept is None:
+        raise google.GoogleError("There is no sign-in in the Keychain. Run: retep connect google")
+    return google.Google(unpack(kept))
+
+
+def _granola_notes() -> granola.Granola:
+    key = keychain.load(GRANOLA_SECRET)
+    if key is None:
+        raise granola.GranolaError("There is no key in the Keychain. Run: retep connect granola")
+    return granola.Granola(key)
+
+
+def _own_name() -> str:
+    """Return the person's name, as this Mac has it."""
+    try:
+        return pwd.getpwuid(os.getuid()).pw_gecos
+    except KeyError:
+        return ""
+
+
+def _events(store: Store) -> list[dict]:
+    """Return the events of every calendar, as they were last read."""
+    found = []
+    for fact in store.facts():
+        if fact.kind == "google.event":
+            found.append(fact.value)
+    return found
 
 
 def _refusal(detail: str) -> JSONResponse:

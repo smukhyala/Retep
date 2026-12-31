@@ -30,6 +30,8 @@ Every command works in the shell, as `retep status`, and in the interface, as `/
 | `connect google` | Connect Gmail and Google Calendar for reading, with a Google client of your own. It explains the steps. `connect google add` adds another account, such as a school one, which needs a client of its own. `connect google <address>` signs in again. With `--mail-only`, Retep asks for no access to that account's calendar |
 | `connect google off [<address>]` | Take the access back and remove the sign-in |
 | `today` | The day on one screen, with to-dos and Canvas work as one list, and up to three things to do first, chosen by rules without a model. Below what is due, up to three goals: habits that need today, then what is behind, then goals whose day has passed |
+| `morning` | What agents did overnight, what to start with, today by the clock, what agents could do and one question about a quiet project. The interface opens with it the first time between 04:00 and 12:00 each day, from what is stored |
+| `plan` | Split today: your own work goes into the free hours of your calendar, and what agents could do is listed beside it. Enter starts a team for each of those, or type numbers for some. A to-do takes an hour unless it says otherwise, as in `Read chapter 4 (30m)`. Chosen by rules, without a model |
 | `week` | The next seven days, day by day: events, what is due, and free time between 09:00 and 21:00. It says so when a calendar is missing or was not read lately |
 | `ask <question>` | Codex answers from facts about projects and jobs, and says which. Only with `--personal` do to-dos, goals, calendar, assignments, mail subjects, course file names and note titles go along, for that one question. A question typed without `ask` has them all |
 | `connect school <folder>`, `connect school off` | Choose a folder with a folder per term in it, such as `Fall2026`. Nothing else in it is looked at |
@@ -48,10 +50,12 @@ Every command works in the shell, as `retep status`, and in the interface, as `/
 | `github`, `github <project>` | Pull requests that wait for your review and issues assigned to you, in any repository. Then each project's open pull requests, checks and what was last worked on. Read through `gh` |
 | `usage` | What is left of the Codex and Claude plans, on which accounts, when each resets, and which to use first |
 | `scoreboard`, `scoreboard <project>` | Whose work you kept in each project, Codex's or Claude's: merged against discarded or failed, the range that the true share likely lies in, and which agent to try next. It names a better one only once the ranges no longer meet, which takes about nine decisions for each at best |
+| `learn` | Find what you keep telling Claude and Codex, from your own messages of the last 30 days. Each rule shows how often you said it. Yes makes it a note for every agent, as with `remember`. No is remembered |
 | `skydive`, `skydive <task>` | Open the Skydive app, with the task on the clipboard to paste |
 | `agents` | Every agent at work on this Mac: Retep's jobs, and Claude and Codex sessions |
 | `agents stop <id>` | End a Claude or Codex session, after asking. A background Claude session keeps its conversation. `--force` ends one that does not react |
 | `calendar`, `calendar <id>` | Recap the next day and week, or show one event with its description and guests. Google is asked each time |
+| `prepare`, `prepare <words>` | Get ready for the next meeting with other people, or the next event with those words in its title: what was last discussed, what you said you would do, and what to raise, from your mail with the guests, meeting notes and to-dos. Codex writes it |
 | `mail`, `mail <id>` | Sum up unread mail in Primary across all inboxes, and what Gradescope and Pensieve mailed, or open one message. It stays unread, and its text is not stored |
 | `banner <picture>`, `banner off` | Show your own picture and its reflection at the top of the interface, or the turtle again |
 | `folders` | Show the folders Retep looks in for projects, those it skips, and those added by themselves |
@@ -60,6 +64,7 @@ Every command works in the shell, as `retep status`, and in the interface, as `/
 | `status --refresh` | Look again now. Without it, that happens when the facts are over a minute old |
 | `status --explain` | Add a summary written by Codex, with the facts it rests on |
 | `status yesterday` | What happened since the start of yesterday, by project: commits, merged work, jobs that ended and to-dos you finished |
+| `quiet`, `quiet park <project> [note]` | Go through projects you left without a word: go on, park or drop. Parking keeps where you were, and `back` shows it until you work there again. Dropping only hides a project, and `status project <name> auto` takes it back |
 | `status projects` | List which projects are active and which are not |
 | `status project <name> on`, `off`, `auto` | Keep a project active, keep it off the active list, or let its activity decide |
 | `projects`, `projects <name>` | List projects, or show one on a page: unfinished work, last commits, pull requests made of its jobs, to-dos, notes, jobs, your last agent session and what to type next |
@@ -90,7 +95,7 @@ Every command works in the shell, as `retep status`, and in the interface, as `/
 | `inbox` | Say whether jobs are taken from iCloud Drive, from which folder, and any problem |
 | `inbox on [folder]`, `inbox off` | Turn that on, after asking, or off. Files stay |
 | `eli5`, `eli5 on`, `eli5 off` | Say or change whether a job's result is shown in simple words first (the default) or starts with the technical version. It changes how earlier jobs read too |
-| `notify`, `notify on`, `notify off` | Notifications on this Mac when a job ends, an agent needs you or a plan runs low. `notify test` shows one |
+| `notify`, `notify on`, `notify off` | Notifications on this Mac when a job ends, an agent needs you, a plan runs low, or a meeting with other people begins within ten minutes. `notify test` shows one |
 | `notify evening <hour>`, `notify evening off` | With notifications on, one an evening tells what is due by the next night and still open, and names habits that need today and are not logged. From 19:00, unless you choose another hour |
 | `awake`, `awake on`, `awake off` | Show or change whether the Mac is kept awake |
 | `doctor` | Check the installation, changing nothing |

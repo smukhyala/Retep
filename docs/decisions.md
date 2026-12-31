@@ -458,7 +458,7 @@ C1 to C6 are in the [plan](superpowers/plans/2026-12-22-retep-4-claude.md#decisi
 - **B1** `back <project>` has Codex tell the story, from Retep's facts and the end of the last three conversations there. The facts and the command to go on show also without an answer. `back` alone asks no model.
   - Why: Commits say what was done, and only the conversation says what was being tried.
   - If wrong: `projects <name>` shows the same facts without a model.
-- **B2** Nothing of the story is stored, and a to-do that somebody else worded is not in the prompt.
+- **B2** Nothing of the story is stored unless the project is parked (Q2), and a to-do that somebody else worded is not in the prompt.
   - Why: The first step it suggests can be handed to agents, so a mail must not word it (I34).
   - If wrong: a to-do from mail is missing in the story, and still in `todo`.
 - **N1** A night shift is for one night, begins only when the person chooses its to-dos, and offers only those they typed, about an allowed repository.
@@ -486,3 +486,28 @@ C1 to C6 are in the [plan](superpowers/plans/2026-12-22-retep-4-claude.md#decisi
 - **S3** It suggests the agent that may still turn out best, and starts nothing by itself. The settings of the team stay as they are.
   - Why: With Codex as the usual worker, Claude would otherwise never get a chance to be counted.
   - If wrong: `--agent` gives one agent every role, so for that job nobody else checks the work (T2).
+
+## The day: plan, morning, quiet, learn and prepare
+
+- **P1** `plan` gives agents only what a night shift would offer (N1), without to-dos that begin with a word such as email, call or buy. It uses no model, and nothing starts before Enter.
+  - Why: A model would take seconds each morning, and a wrong split costs only a glance.
+  - If wrong: `dayplan.FOR_PEOPLE` holds the words.
+- **P2** A to-do takes an hour unless it says so in brackets, and the screen says that. What does not fit is shown as such.
+  - Why: A guessed length would look like knowledge.
+  - If wrong: the hours are off, and nothing depends on them. Nothing is written to the calendar.
+- **P3** The interface opens with the morning once a day, from stored facts, between 04:00 and 12:00, and not on the first day.
+  - Why: Asking every source takes ten seconds or more. The first day belongs to the overview, which explains Retep.
+  - If wrong: `home` shows the overview, and `morning` asks anew.
+- **P4** What somebody else has to do is not put first, neither here nor in `today`.
+  - Why: "Start with: wait for the contract" is nothing to start with.
+- **Q1** `quiet` asks once for each time a project is left. Going on is asked about again after two weeks. What was left over 180 days ago is asked about only if work is unfinished there.
+  - Why: A question that comes back every day is not read any more.
+  - If wrong: `quiet.RECENT` and `quiet.ASK_AGAIN`.
+- **Q2** Parking stores the story of `back`, until there is newer work.
+  - Why: The conversations it rests on may be gone in some months.
+- **L1** `learn` offers a rule only if it names two or more messages that exist, and Retep counts them. Nothing becomes a note without a yes, and the messages are shown beside it.
+  - Why: A note reaches every agent from then on. Text that was pasted into a conversation could otherwise word one.
+  - If wrong: `forget <number>`. Whether the messages really ask for the rule is the model's reading, so the person has to look at them.
+- **M1** `prepare` sends mail and notes only when it is typed. The reminder before a meeting shows its title and asks no model.
+  - Why: Otherwise the mail of every meeting would go out by itself.
+  - If wrong: the notes take some seconds when one is late already.

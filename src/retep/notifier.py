@@ -70,6 +70,7 @@ class Notifier:
         self._sessions = sessions
         self._plans = plans
         self.evening = evening  # may also be given later, as what is due comes from elsewhere
+        self.meetings = None  # a meeting.Reminder, given later for the same reason
         self._known_jobs = self._job_states()
         self._was_on = config.notify
         self._known_sessions: set[str] | None = None
@@ -124,6 +125,9 @@ class Notifier:
         if now >= self._next_plans:
             self._next_plans = now + PLANS_SECONDS
             self._look_at_plans()
+        if self.meetings is not None:
+            for title, text in self.meetings.look(now):
+                self.tell(title, text)
         if self.evening is not None:
             said = self.evening.look(now, self._config.evening)
             if said is not None:

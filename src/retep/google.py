@@ -222,6 +222,14 @@ class Google:
             ids.append(str(message["id"]))
         return ids
 
+    def search(self, words: str, limit: int) -> list[str]:
+        """Return the newest messages that fit a Gmail search."""
+        answer = self._get(GMAIL + "/messages", {"q": words, "maxResults": limit})
+        ids = []
+        for message in answer.get("messages", []):
+            ids.append(str(message["id"]))
+        return ids
+
     def message(self, message_id: str) -> dict:
         """Return a message's sender, subject, time, labels, and whether it went to a list."""
         answer = self._get(
@@ -267,8 +275,15 @@ class Google:
             raise GoogleError("This event was cancelled or declined.")
         guests = []
         for guest in event.get("attendees", []):
-            name = str(guest.get("displayName") or guest.get("email") or "")
-            guests.append({"name": name, "answer": str(guest.get("responseStatus") or "")})
+            if guest.get("resource"):
+                continue  # A room.
+            email = str(guest.get("email") or "")
+            guests.append(
+                {
+                    "name": str(guest.get("displayName") or email), "answer": str(guest.get("responseStatus") or ""),
+                    "email": email, "is_self": bool(guest.get("self")),
+                }
+            )
         summary["guests"] = guests
         summary["link"] = str(event.get("hangoutLink") or "")
         summary["text"] = plaintext.tidy(plaintext.from_html(_with_breaks(event.get("description"))))
@@ -383,9 +398,12 @@ def _object(response: httpx.Response) -> dict:
 def _event(event: dict, calendar: dict) -> dict | None:
     if event.get("status") == "cancelled" or event.get("eventType") in ("workingLocation", "birthday"):
         return None
+    others = 0
     for guest in event.get("attendees", []):
         if guest.get("self") and guest.get("responseStatus") == "declined":
             return None
+        if not guest.get("self") and not guest.get("resource"):
+            others += 1
     try:
         start, all_day = _moment(event["start"])
         end, _ = _moment(event["end"])
@@ -400,6 +418,7 @@ def _event(event: dict, calendar: dict) -> dict | None:
         "end": end,
         "all_day": all_day,
         "place": str(event.get("location") or ""),
+        "guests_count": others,
     }
 
 

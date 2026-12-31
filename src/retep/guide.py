@@ -252,6 +252,8 @@ TOPICS: dict[str, Topic] = {
             ("/calendar", "A recap of the next day, then the next week."),
             ("/calendar day", "Only the next 24 hours. Also: week, and all for two weeks."),
             ("/calendar 3f9a1c", "One event, with its description and guests. IDs are in the list."),
+            ("/prepare", "Your next meeting: last time, what you said you would do, and what to raise."),
+            ("/prepare budget", "The next meeting with that word in its title."),
             ("/mail", "Unread mail in Primary, from all your inboxes together. Important first."),
             ("/mail --all", "Also what was left out: updates, promotions, social, forums and newsletters."),
             ("/mail 7b02de", "Open one message. It stays unread, and Retep does not keep what it says."),
@@ -315,7 +317,7 @@ MORE = {
 
 # Every command, by what it is for, as /help lists them.
 GROUPS: dict[str, list[str]] = {
-    "YOUR DAY": ["morning", "today", "plan", "week", "do", "last", "ask", "work", "todo", "triage", "goals", "harvest", "calendar", "mail", "assignments", "school", "notes"],
+    "YOUR DAY": ["morning", "today", "plan", "week", "do", "last", "ask", "work", "todo", "triage", "goals", "harvest", "calendar", "prepare", "mail", "assignments", "school", "notes"],
     "YOUR PROJECTS": ["status", "back", "quiet", "projects", "github", "folders"],
     "AGENTS AND JOBS": [
         "run", "night", "jobs", "watch", "review", "logs", "resume", "approve", "stop", "learn", "remember", "forget",

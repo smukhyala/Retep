@@ -35,6 +35,7 @@ from retep import (
     launchd,
     launcher,
     learn,
+    meeting,
     morning,
     nightcommand,
     notecommands,
@@ -698,6 +699,11 @@ COMMANDS: dict[str, Command] = {
         "plan",
         "Split your day: what you do and when, and what agents do meanwhile. Asks before it starts them",
         dayplan.run_plan,
+    ),
+    "prepare": Command(
+        "prepare",
+        "Walk into your next meeting prepared: last time, what you promised, and what to raise. Another one: prepare <words of its title>",
+        meeting.run_prepare,
     ),
     "projects": Command(
         "projects",
