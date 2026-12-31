@@ -445,7 +445,7 @@ C1 to C6 are in the [plan](superpowers/plans/2026-12-22-retep-4-claude.md#decisi
   - Why: The up arrow is how a log is repeated, and the file is readable only by the person.
   - If wrong: `interface._History` is the only place that decides.
 - **G6** A line that is no command goes to the model with all that `ask --personal` has, and so does what is in quotation marks after a command that shows something. After `/goals`, only goals go.
-  - Why: Sanjay asked for it on 31 December 2026, and said that giving up some privacy for it is fine. Until then no goal went to a model.
+  - Why: The owner asked for it on 31 December 2026, and prefers it to the stricter rule from before. Until then no goal went to a model.
   - If wrong: `repl._is_request` and `plainwords.meant` decide what is a request, and `daemon.request` what goes along.
 - **G7** The model may only suggest commands that `plainwords` lists. Those that show something run at once, and those that change something after Enter. A task for an agent, a note and a to-do must consist of words that the person typed.
   - Why: The subject of a mail is among the facts, and anybody can write one. It must not reach an agent as a task (I34), not even as a suggestion that is confirmed in haste.
