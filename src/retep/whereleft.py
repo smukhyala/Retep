@@ -1,20 +1,23 @@
 """back: where the person was in a project they left, and how to go on.
 
 What is known of the project, and the end of their last conversations with an agent there, go to
-the reasoner once, when the person asks. Nothing of it is stored.
+the reasoner once, when the person asks. Nothing of it is stored, unless they park the project:
+then the answer is kept, and shown again until there is newer work.
 """
 
 import json
+import os
 import shlex
 import sqlite3
 import sys
 import time
+from contextlib import closing
 from pathlib import Path
 
 from rich.console import Console, Group
 from rich.text import Text
 
-from retep import client, handoff, jobcommands, paths, projectpage, sessionscommand, status
+from retep import client, handoff, jobcommands, memory, paths, projectpage, sessionscommand, status
 from retep.gitio import GitError, run_git
 from retep.models import Project
 from retep.reasoner.base import Reasoner, ReasonerError
@@ -29,6 +32,7 @@ ASKED = 8  # of what was asked last in each
 LENGTH = 1200  # characters of each message
 FILES = 30
 LISTED = 12
+SETTLED = 3600  # seconds after parking in which work still belongs to what was parked
 UNREADABLE = "The answer could not be read."
 SCHEMA = {
     "type": "object",
@@ -52,21 +56,62 @@ Do not run commands or read files. Answer from the data alone.
 
 
 def tell(name: str, now: float, reasoner: Reasoner) -> dict:
-    """Return {"page", "sessions", "story", "error"}. Raises ValueError for a name nobody knows.
+    """Return {"page", "sessions", "story", "error", "parked"}. Raises ValueError for a name nobody knows.
 
     page is as projectpage.read has it. Without an answer, story is None and error says why.
+    parked is {"at", "note"} or None. Its story is told again if nothing was done since.
     """
     page = projectpage.read(name, now)
+    parked = _parked(page["project"])
     talks = _talks(page["project"], now)
     shown = []
     for talk in talks:
         shown.append({"agent": talk["agent"], "at": talk["at"], "command": talk["command"], "folder_is_there": talk["folder_is_there"]})
-    answer = {"page": page, "sessions": shown, "story": None, "error": None}
+    answer = {"page": page, "sessions": shown, "story": None, "error": None, "parked": None}
+    if parked is not None:
+        answer["parked"] = {"at": parked["at"], "note": parked["note"]}
+        if parked["story"] is not None and page["last_active"] <= parked["at"] + SETTLED:
+            answer["story"] = parked["story"]
+            return answer
     try:
         answer["story"] = _read_story(reasoner.extract(build_prompt(page, talks, now), SCHEMA))
     except ReasonerError as error:
         answer["error"] = str(error)
     return answer
+
+
+def park(name: str, note: str, now: float, reasoner: Reasoner) -> dict:
+    """Keep where the person was in a project. Return {"project", "at", "note", "story", "error"}.
+
+    Raises ValueError for a name nobody knows, and for a note that holds a password or key.
+    """
+    note = memory.check(note) if note.strip() else ""
+    told = tell(name, now, reasoner)
+    project = told["page"]["project"]
+    kept = {"project": project, "at": now, "note": note, "story": told["story"]}
+    target = _parked_file(project)
+    target.parent.mkdir(mode=0o700, exist_ok=True)
+    temporary = target.with_suffix(".new")
+    temporary.write_text(json.dumps(kept, indent=1), encoding="utf-8")
+    temporary.chmod(0o600)
+    os.replace(temporary, target)
+    return {**kept, "error": told["error"]}
+
+
+def _parked_file(project: str) -> Path:
+    """Return where a parked project is kept, by its lasting ID, so that a new name changes nothing."""
+    with closing(Store(paths.location() / "retep.db", read_only=True)) as store:
+        for known in store.projects():
+            if known.name == project:
+                return paths.home() / "parked" / f"{known.id}.json"
+    raise ValueError(f"There is no project named {project}.")
+
+
+def _parked(project: str) -> dict | None:
+    try:
+        return json.loads(_parked_file(project).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
 
 
 def _read_story(given: dict) -> dict:
@@ -202,6 +247,9 @@ def render_story(answer: dict, now: float) -> Group:
         Text(f"\n{clean(page['project'])}  {clean(projectpage._short(page['path']))}", style="bold"),
         Text(last_activity(page["last_active"], now), style="dim"),
     ]
+    if answer.get("parked"):
+        note = f': "{clean(answer["parked"]["note"])}"' if answer["parked"]["note"] else ""
+        parts.append(Text(f"Parked {ago(answer['parked']['at'], now)}{note}", style="yellow"))
     steps = []
     if story is not None:
         for title, said in (("YOU WERE", story["were"]), ("YOU STOPPED AT", story["stopped"])):

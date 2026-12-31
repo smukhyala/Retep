@@ -75,11 +75,16 @@ Google needs a client of your own, which takes some minutes the first time. `ret
 | Type | To see |
 |---|---|
 | `retep` | your dashboard, with a prompt that stays open |
+| `/morning` | what agents did overnight and what today holds. Your first look of the day opens with it |
+| `/plan` | your day, split: your part in your free hours, and your agents' part, which starts with Enter |
 | `/today`, `/week` | your day or week on one screen, and what to do first |
 | `/todo`, `/work <what is on your mind>` | your to-do list, which sorts itself |
+| `/later call the bank tomorrow 9am` | a reminder that pops up then, or without a time a note to yourself |
 | `/goals` | your habits, yearly goals and resolutions, and how you stand |
 | `/status` | every project of yours, and what you last did in it |
 | `/back <project>` | where you were in a project you left: what you were doing, where you stopped and what is next |
+| `/quiet` | projects you left without a word: go on, park or drop |
+| `/prepare` | your next meeting: last time, what you promised and what to raise |
 | `/agents`, `/usage` | which agents are at work, and what is left of your plans |
 
 ## Just say it
@@ -99,14 +104,14 @@ Text in quotation marks after a command that shows something always goes to Code
 
 `/scoreboard` learns from what you merge and discard whether Codex or Claude suits each project, and says so when it is too early to tell.
 
-`/watch` shows them live, `/handoff` goes on with a Claude session in Codex or the other way, and `/remember` tells every agent what you decided. Your projects, history and notes stay when you change agents. [More on jobs](docs/jobs.md).
+`/watch` shows them live, `/handoff` goes on with a Claude session in Codex or the other way, and `/remember` tells every agent what you decided. `/learn` finds what you keep repeating to them, and offers it as such a note. Your projects, history and notes stay when you change agents. [More on jobs](docs/jobs.md).
 
 ## Make it yours
 
 - `retep banner <picture>` puts your own picture at the top.
 - `lists = ["Work", "Music"]` in `~/.retep/config.toml` names your own to-do lists.
 - `retep folders add <path>` adds a place to look for projects, and `retep status project <name> off` hides one.
-- `retep notify on` tells you when an agent needs you, and in the evening what is still open.
+- `retep notify on` tells you when an agent needs you, ten minutes before a meeting, and in the evening what is still open.
 - `retep daemon install` has it ready from login on.
 
 [Every command](docs/commands.md) · [Agent jobs](docs/jobs.md) · [From your phone](docs/phone.md) · [What Retep touches](docs/what-retep-touches.md)

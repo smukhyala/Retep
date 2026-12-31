@@ -23,6 +23,7 @@ from retep import (
     config,
     connectcommands,
     context,
+    dayplan,
     firstsetup,
     github,
     gitio,
@@ -33,6 +34,10 @@ from retep import (
     jobcommands,
     launchd,
     launcher,
+    later,
+    learn,
+    meeting,
+    morning,
     nightcommand,
     notecommands,
     paths,
@@ -40,6 +45,7 @@ from retep import (
     plainwords,
     projectpage,
     pythonchoice,
+    quiet,
     render,
     review,
     scoreboard,
@@ -117,6 +123,8 @@ def dispatch(name: str, args: list[str]) -> int:
 
 def request(text: str) -> int:
     """Answer a line that is no command, with failures in one line as for a command."""
+    if later.REMIND.match(text) and not text.rstrip().endswith("?"):
+        return dispatch("later", [text])
     return _run(Command("", "", lambda args, as_json: plainwords.run_request(args[0], None, as_json)), [text], False)
 
 
@@ -690,6 +698,16 @@ COMMANDS: dict[str, Command] = {
         " Which are active: status projects, status project <name> on|off|auto.",
         run_status,
     ),
+    "plan": Command(
+        "plan",
+        "Split your day: what you do and when, and what agents do meanwhile. Asks before it starts them",
+        dayplan.run_plan,
+    ),
+    "prepare": Command(
+        "prepare",
+        "Walk into your next meeting prepared: last time, what you promised, and what to raise. Another one: prepare <words of its title>",
+        meeting.run_prepare,
+    ),
     "projects": Command(
         "projects",
         "List projects, or show one on a page: projects <name>. Also: add <path>, relink <name> <path>, allow <name>, disallow <name>, check <name>.",
@@ -786,6 +804,11 @@ COMMANDS: dict[str, Command] = {
         "List your courses and the documents changed last, from your school folder.",
         connectcommands.run_school,
     ),
+    "morning": Command(
+        "morning",
+        "Your morning on one screen: what agents did overnight, today by the clock, and one question. The prompt opens with it once a day",
+        morning.run_morning,
+    ),
     "night": Command(
         "night",
         "Agents work through to-dos you choose while you sleep. In the morning: what is ready to look at. Also: night start, night stop",
@@ -858,12 +881,27 @@ COMMANDS: dict[str, Command] = {
         "Go on with a Claude session in Codex, or the other way: handoff <project or id>. Options: --to, --show.",
         handoff.run_handoff,
     ),
+    "later": Command(
+        "later",
+        "Write down a reminder or a note for yourself: later call the bank tomorrow 9am. Alone, it lists them. later done <number> takes one off",
+        later.run_later,
+    ),
+    "learn": Command(
+        "learn",
+        "What you keep telling Claude and Codex, found in your conversations. Say yes, and every agent knows it",
+        learn.run_learn,
+    ),
     "logs": Command(
         "logs",
         "Show a job's events: logs <id>. Options: --follow, --raw.",
         jobcommands.run_logs,
     ),
     "stop": Command("stop", "Stop a job: stop <id>.", jobcommands.run_stop, any_version=True),
+    "quiet": Command(
+        "quiet",
+        "Projects you left without a word: go on, park or drop each. Park keeps where you were for later: quiet park <project> [note]",
+        quiet.run_quiet,
+    ),
     "resume": Command(
         "resume",
         "Give a job another attempt: resume <id> [message]. Options: --agent, --after-reset.",

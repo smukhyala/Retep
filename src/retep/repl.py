@@ -18,7 +18,7 @@ FREE_TEXT = {
     "resume": {"--agent": True, "--after-reset": False, "--json": False},
     "remember": {"--everywhere": False, "--json": False},
 }
-WHOLE_TEXT = {"ask": {"--personal": False, "--json": False}, "skydive": {"--later": False, "--json": False}, "work": {"--json": False}}
+WHOLE_TEXT = {"ask": {"--personal": False, "--json": False}, "skydive": {"--later": False, "--json": False}, "work": {"--json": False}, "later": {"--json": False}}
 # After these, a goal is told in the person's own words, and a pasted list keeps its lines.
 GOAL_WORDS = re.compile(r"(/?goals)\s+(add|edit|step)(?=\s|$)")
 # With this, a note names no project, so all of it is one text.

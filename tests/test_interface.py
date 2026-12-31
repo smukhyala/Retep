@@ -187,7 +187,7 @@ def complete(text):
     [
         ("/sta", ["/status"]),
         ("/ex", ["/exit"]),
-        ("/q", ["/quit"]),
+        ("/q", ["/quiet", "/quit"]),
         ("/run ", ["engine", "'My App'"]),
         ("/run my", ["'My App'"]),
         ("/run engine fix the ", []),

@@ -4,6 +4,7 @@ It works in the normal screen, line by line: what commands print stays in the te
 history, can be copied, and reads the same in an SSH app on a phone.
 """
 
+import logging
 import re
 import sqlite3
 import sys
@@ -19,7 +20,7 @@ from prompt_toolkit.styles import Style
 from rich.console import Console, Group, RenderableType
 from rich.text import Text
 
-from retep import banner, client, commands, config, docommand, firstsetup, home, last, launcher, paths, repl, tokens
+from retep import banner, client, commands, config, docommand, firstsetup, home, last, launcher, morning, paths, repl, tokens
 from retep.completion import RetepCompleter
 from retep.livestate import LiveState
 from retep.redact import redact
@@ -33,6 +34,7 @@ STYLE = Style.from_dict(
         "bottom-toolbar.needs": f"{home.NEEDS} bold",
     }
 )
+log = logging.getLogger(__name__)
 PROMPT_LINES = 3  # an empty one, the prompt and the bar
 
 
@@ -131,6 +133,9 @@ class Interface:
             names.append(project["name"])
         self.state.begin(stored["jobs"], names + stored["view"]["quiet"], launcher.is_running())
         console = Console()
+        if is_opening and self._show_morning(console, now):
+            threading.Thread(target=self._wake, daemon=True).start()
+            return
         room = console.height - PROMPT_LINES - _lines(console, _picture(console, 0))
         limit = home.MAX_LISTED
         while limit > home.MIN_LISTED and _lines(console, home.render_home(stored, now, limit)) > room:
@@ -139,6 +144,21 @@ class Interface:
         self._show_picture(console, _lines(console, overview))
         console.print(overview)
         threading.Thread(target=self._wake, daemon=True).start()
+
+    def _show_morning(self, console: Console, now: float) -> bool:
+        """Show the morning instead of the overview, once a day. Say whether it was shown."""
+        try:
+            if not morning.is_due(now):
+                return False
+            # First, so that trouble with it does not come back at every opening of the day.
+            morning.note_shown(now)
+            shown = morning.render_morning(morning.read_stored(now), now, console.width)
+        except Exception as error:
+            # The overview has all that presses. Only the kind is logged: the text may hold private words.
+            log.warning("the morning could not be shown: %s", type(error).__name__)
+            return False
+        console.print(shown)
+        return True
 
     def _read_stored(self, now: float) -> dict:
         try:

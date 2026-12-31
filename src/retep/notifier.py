@@ -70,6 +70,8 @@ class Notifier:
         self._sessions = sessions
         self._plans = plans
         self.evening = evening  # may also be given later, as what is due comes from elsewhere
+        self.meetings = None  # a meeting.Reminder, given later for the same reason
+        self.later = None  # a later.Later, whose reminders come also with notifications off
         self._known_jobs = self._job_states()
         self._was_on = config.notify
         self._known_sessions: set[str] | None = None
@@ -91,17 +93,24 @@ class Notifier:
         if self._thread is not None:
             self._thread.join(CLOSE_SECONDS)
 
-    def tell(self, title: str, text: str) -> None:
-        """Show one notification, and keep what went wrong for `notify` to say."""
+    def tell(self, title: str, text: str) -> bool:
+        """Show one notification, and keep what went wrong for `notify` to say. Return whether it was shown."""
         try:
             self._show(first_line(title, 60), first_line(text, 180))
             self.error = None
+            return True
         except (OSError, subprocess.SubprocessError) as error:
             self.error = f"macOS did not take the last notification ({type(error).__name__})."
             log.warning(self.error)
+            return False
 
     def look(self, now: float) -> None:
         """Tell what changed since the last look."""
+        if self.later is not None:
+            try:
+                self.later.look(now, self.tell)
+            except (ValueError, OSError):
+                log.warning("the reminders could not be read or changed")
         states = self._job_states()
         if not self._config.notify:
             self._known_jobs = states
@@ -124,6 +133,9 @@ class Notifier:
         if now >= self._next_plans:
             self._next_plans = now + PLANS_SECONDS
             self._look_at_plans()
+        if self.meetings is not None:
+            for title, text in self.meetings.look(now):
+                self.tell(title, text)
         if self.evening is not None:
             said = self.evening.look(now, self._config.evening)
             if said is not None:

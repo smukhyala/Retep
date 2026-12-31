@@ -6,7 +6,7 @@ For somebody who wants to know before running `retep init`. Paths are the usual 
 
 - **Before you agree to anything,** `retep init` looks which usual project folders exist, and asks the installed agents whether they are signed in, and Claude Code for its version. Retep signs in to nothing by itself: the vendor's own sign-in command runs only after your yes.
 - **In the folders you agree to:** names of folders, git history and state, names, dates and sizes of files, and the headings and open tasks in `README.md`, `AGENTS.md`, `STATUS.md`, `TASKS.md` and `DECISIONS.md`, at the top of a project and in its `docs`.
-- **Agent sessions:** the first lines of the files that Codex and Claude Code keep in `~/.codex/sessions` and `~/.claude/projects`, for the folder each ran in. The conversations are read only when you use `retep sessions`, `retep handoff`, `retep back <project>` or `retep projects <name>`.
+- **Agent sessions:** the first lines of the files that Codex and Claude Code keep in `~/.codex/sessions` and `~/.claude/projects`, for the folder each ran in. The conversations are read only when you use `retep sessions`, `retep handoff`, `retep back <project>`, `retep projects <name>`, `retep learn`, or when you park a project in `retep quiet`.
 - **Running programs:** which ones work in your projects.
 - **Only if you connect them:** Canvas, Gmail, Google Calendar, Granola, and the names and dates in one school folder. GitHub is read through `gh`, if you have it, with its own sign-in.
 - **The clipboard,** only with `retep harvest`, which asks before it sends the text to Codex.
@@ -61,6 +61,9 @@ Retep has no server of its own and sends nothing to its author.
   - `retep ask` sends those, facts about a quiet project that the question names, your notes from `retep remember`, and the tasks and report summaries of up to 20 jobs.
   - `retep ask --personal`, and **everything you type in your own words instead of a command**, or in quotation marks after a command that shows something, adds your open goals with what you logged, open to-dos, events, mail subjects and senders, assignments, and the names of courses, course files and meeting notes. Your request goes along. About `/goals`, only your goals go. Mail from blocked senders and subjects with a sign-in code stay here.
   - `retep back <project>` sends what that project's page shows, the names of its uncommitted files, and the last messages of your last three Claude or Codex conversations there. To-dos that came from mail or notes stay here.
+  - Parking a project in `retep quiet` sends the same, once. The answer and your note are kept in `~/.retep/parked`.
+  - `retep learn` sends what you typed to Claude and Codex in the last 30 days, in **all** your projects: up to 500 characters of each message and 60,000 in all, with project names, your notes and the rules you declined. What the agents answered stays here.
+  - `retep prepare` sends one event with its description and guests' names, up to five mails of the last 60 days from or to its first five guests, up to three meeting notes and the to-dos that fit. Mail from blocked senders and mail with a sign-in code stay here. None of it is stored. The notification before a meeting sends nothing.
   - The answer may suggest commands from a short list. One that changes something runs only after you have seen it and pressed Enter.
 - **OpenAI, through Codex, to find to-dos.** Each of these also sends the names of your projects and of your lists.
   - `retep work` and `retep todo add` send what you type, and the open to-dos you typed before.
@@ -70,6 +73,7 @@ Retep has no server of its own and sends nothing to its author.
 - **Your own sessions' company, after `retep context setup`:** your notes, recent jobs and the to-dos you typed.
 - **GitHub, Google, Canvas and Granola:** requests to read. GitHub also gets the branch and pull request you agree to. The pull request holds the first line of your task and the agent's summary. The question before it does not show that summary.
 - **Apple, after `retep inbox on`:** results of phone jobs and the names of allowed projects, through iCloud Drive.
+- **Nobody:** what you write down with `retep later` or `remind me`. It stays in `~/.retep/later.json`. Reminders show in macOS notifications, which may appear on your lock screen.
 - Retep masks passwords and keys that it recognises in what it sends itself. It cannot do that for what an agent reads.
 
 ## What is not safe

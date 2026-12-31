@@ -77,9 +77,7 @@ def _offer(daemon, offered: list[dict], until: float, limit: int | None, now: fl
         print("Let agents work in a project: retep projects allow <project>")
         return 0
     rows = []
-    known = []
     for item in offered:
-        known.append(item["id"])
         rows.append((str(item["id"]), clean(item["project"]), due_when(item, now), first_line(item["title"], TITLE)))
     parts = []
     add_section(parts, "FOR TONIGHT", grid(rows))
@@ -99,15 +97,7 @@ def _offer(daemon, offered: list[dict], until: float, limit: int | None, now: fl
         )
     )
     Console().print(Group(*parts))
-    if not jobcommands._has_terminal():
-        print("To start it, run this in a terminal: retep night start")
-        return 0
-    try:
-        typed = input("Start? Enter for all, numbers for some, n for none: ").strip().lower()
-    except (EOFError, KeyboardInterrupt):
-        print()
-        typed = "n"
-    chosen = known if typed in ("", "y", "yes", "all") else _numbers(typed, known)
+    chosen = choose("Start? Enter for all, numbers for some, n for none: ", offered)
     if not chosen:
         print("Nothing was started.")
         return 0
@@ -115,6 +105,22 @@ def _offer(daemon, offered: list[dict], until: float, limit: int | None, now: fl
     many = "1 to-do" if len(chosen) == 1 else f"{len(chosen)} to-dos"
     print(f"The night shift is on, with {many}. Good night. In the morning: retep night")
     return 0
+
+
+def choose(question: str, offered: list[dict]) -> list[int]:
+    """Ask which of these to-dos agents should do, and return their numbers. None without a terminal."""
+    known = []
+    for item in offered:
+        known.append(item["id"])
+    if not jobcommands._has_terminal():
+        print("To start agents, run this in a terminal.")
+        return []
+    try:
+        typed = input(question).strip().lower()
+    except (EOFError, KeyboardInterrupt):
+        print()
+        return []
+    return known if typed in ("", "y", "yes", "all") else _numbers(typed, known)
 
 
 def _numbers(typed: str, known: list[int]) -> list[int]:
@@ -140,6 +146,19 @@ def render_night(night: dict, now: float) -> Group:
         if night["waits_until"] is not None and night["waits_until"] > now:
             back = time.strftime("%H:%M", time.localtime(night["waits_until"]))
             parts.append(Text(f"It waits for your plans, and looks again at {back}."))
+    rows, reviews = result_rows(night)
+    add_section(parts, "TO-DOS", grid(rows))
+    if reviews:
+        add_section(parts, "LOOK AT", grid(reviews))
+    if night["ended_at"] is None:
+        parts.append(Text("\nStart no more: retep night stop · Follow it: retep watch", style="dim"))
+    else:
+        parts.append(Text("\nAnother one: retep night start", style="dim"))
+    return Group(*parts)
+
+
+def result_rows(night: dict) -> tuple[list[tuple[str, ...]], list[tuple[str, str]]]:
+    """Return project, state and title of each to-do, and the commands that show what waits for the person."""
     rows = []
     reviews = []
     for item in night["items"]:
@@ -156,11 +175,4 @@ def render_night(night: dict, now: float) -> Group:
             if result["waits_for_you"]:
                 reviews.append((f"retep review {clean(item['job'])}", first_line(item["title"], 50)))
         rows.append((clean(item["project"]), state, title))
-    add_section(parts, "TO-DOS", grid(rows))
-    if reviews:
-        add_section(parts, "LOOK AT", grid(reviews))
-    if night["ended_at"] is None:
-        parts.append(Text("\nStart no more: retep night stop · Follow it: retep watch", style="dim"))
-    else:
-        parts.append(Text("\nAnother one: retep night start", style="dim"))
-    return Group(*parts)
+    return rows, reviews

@@ -10,7 +10,7 @@ from dataclasses import asdict
 from rich.console import Group, RenderableType
 from rich.text import Text
 
-from retep import config, launcher, nightshift, paths, status, today, todocommands, triage, waiting
+from retep import config, launcher, later, nightshift, paths, status, today, todocommands, triage, waiting
 from retep.jobstore import JobStore, paths_to_text
 from retep.render import add_section, age, clean, due_when, event_rows, first_line, grid, header, primary
 from retep.store import Store
@@ -27,8 +27,8 @@ def read(now: float) -> dict:
     """Return what is stored, without changing anything.
 
     {"view", "jobs"} are what GET /status and /jobs have, "first" is what today.first_items
-    returns, "listed" what also_to_do returns, "open" the number of open to-dos, "to_sort" how many need a decision, and "chosen" what
-    today.pick returns. Raises launcher.NotSetUp, config.ConfigError, or RuntimeError if there is no
+    returns, "listed" what also_to_do returns, "open" the number of open to-dos, "to_sort" how many need a decision, "chosen" what
+    today.pick returns, and "found" what it was given. Raises launcher.NotSetUp, config.ConfigError, or RuntimeError if there is no
     database that this version can read.
     """
     settings = config.load()
@@ -36,6 +36,7 @@ def read(now: float) -> dict:
         raise launcher.NotSetUp("Retep is not set up yet. Run: retep init")
     path = paths.location() / "retep.db"
     course_mail = []
+    accounts = []
     jobs = []
     with (
         closing(Store(path, read_only=True)) as store,
@@ -46,6 +47,8 @@ def read(now: float) -> dict:
         for fact in store.facts():
             if fact.kind == "google.course_mail":
                 course_mail.append(fact.value)
+            elif fact.kind == "google.account":
+                accounts.append(fact.value)
         for job in job_store.jobs():
             jobs.append(waiting.add_to(paths_to_text(asdict(job))))
         todos = todo_store.items()
@@ -55,7 +58,7 @@ def read(now: float) -> dict:
     # Pull requests are not stored, so only `today` knows them.
     found = {
         "jobs": view["jobs"], "projects": view, "todos": todos, "off_list": off_list,
-        "google": {"events": view["events"], "mail": view["mail"], "course_mail": course_mail},
+        "google": {"events": view["events"], "mail": view["mail"], "course_mail": course_mail, "accounts": accounts},
         "canvas": {"assignments": view["assignments"]},
     }
     chosen = today.pick(found, now)
@@ -63,7 +66,7 @@ def read(now: float) -> dict:
     return {
         "view": view, "jobs": jobs, "chosen": chosen, "first": first,
         "listed": also_to_do(todos, chosen["due_this_week"], first, now), "open": len(todos),
-        "to_sort": len(to_sort), "night": nightshift.line(now),
+        "to_sort": len(to_sort), "night": nightshift.line(now), "found": found, "later": later.shown(),
     }
 
 
@@ -131,6 +134,7 @@ def render_home(stored: dict, now: float, limit: int = MAX_LISTED) -> Renderable
     if stored["to_sort"]:
         need = "1 needs" if stored["to_sort"] == 1 else f"{stored['to_sort']} need"
         parts.append(Text(f"  {need} a quick decision: /triage", style="dim"))
+    later.add_near(parts, stored.get("later", []), now)
     parts.append(Text(""))
     if stored.get("night"):
         parts.append(Text(stored["night"]))

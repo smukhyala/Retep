@@ -41,6 +41,8 @@ SUBCOMMANDS = {
     "do": ["1", "2", "3"],
     "jobs": ["copies"],
     "night": ["start", "stop"],
+    "quiet": ["park"],
+    "later": ["note", "done"],
     "todo": ["all", "add", "complete", "assign", "delete", "move", "run", "done", "week", "read", "reopen", "auto", "block", "unblock"],
     "goals": ["all", "add", "done", "log", "step", "edit", "drop", "open", "undo"],
     "harvest": ["mail", "note"],
@@ -130,7 +132,7 @@ class RetepCompleter(Completer):
                 yield from self._jobs(typed, command)
         elif (command, *before) in THEN:
             yield from _matching(typed, THEN[(command, *before)])
-        elif command == "projects" and len(before) == 1 and before[0] in NAMED_PROJECT:
+        elif (command == "projects" and len(before) == 1 and before[0] in NAMED_PROJECT) or (command, *before) == ("quiet", "park"):
             yield from self._projects(typed)
         elif command == "status" and before[0] == "project":
             if len(before) == 1:

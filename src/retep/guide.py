@@ -26,6 +26,8 @@ TOPICS: dict[str, Topic] = {
         "Your day on one screen, and answers about your own work.",
         [
             ("/today", "Calendar, what is due, goals that need you, mail, pull requests, issues, and what to do first. Uses no AI."),
+            ("/morning", "What agents did overnight, your day by the clock, and what to start with."),
+            ("/plan", "Your part goes into your free hours, and agents start theirs."),
             ("/week", "The next seven days: events, what is due, and the free time between events. Uses no AI."),
             (
                 "what should I do first?",
@@ -34,8 +36,6 @@ TOPICS: dict[str, Topic] = {
             ('/today "what can wait until Monday"', "In quotation marks after a command, a request about what that shows."),
             ("/ask What did I leave unfinished last week?", "Codex answers from facts about your projects and jobs, and says which."),
             ("/do 1", "Act on the first thing in that list: opens it, or suggests a job and asks first."),
-            ("/work email Sam the plots by Friday, finish hw5", "Put what is on your mind on the list."),
-            ("/review", "What agents finished, waiting for your look."),
         ],
         ["/ask sends Codex nothing from your to-dos, goals, accounts or courses, unless you add --personal. A request without /ask does."],
     ),
@@ -107,6 +107,8 @@ TOPICS: dict[str, Topic] = {
             ("/status yesterday", "What happened since yesterday: commits, merged work, jobs and to-dos, by project."),
             ("/projects", "Every project Retep found."),
             ("/back", "What you left unfinished: work that is not committed or pushed."),
+            ("/quiet", "Projects you left without a word, one by one: go on, park or drop."),
+            ("/quiet park PuzzleEngine Waiting for the new API", "Keep where you were, for when you are back in some months."),
             ("/back PuzzleEngine", "Where was I? What you were doing there, where you stopped and what is next. Codex reads your last conversations there for it."),
             (
                 "/projects PuzzleEngine",
@@ -173,6 +175,7 @@ TOPICS: dict[str, Topic] = {
             ("/scoreboard", "Codex or Claude: whose work you merged and whose you discarded, by project."),
             ("/night stop", "Start no more. The job at work goes on."),
             ("/remember PuzzleEngine We chose SQLite, so add no other database", "Tell every agent from now on."),
+            ("/learn", "What you keep telling Claude and Codex, found in your own conversations. A yes makes it a note for all of them."),
             ("/remember --everywhere Use explicit loops", "The same for all projects."),
             ("/remember", "All your notes, with numbers."),
             ("/context setup", "Let Claude and Codex sessions you open yourself ask for these too. Asks first."),
@@ -246,9 +249,14 @@ TOPICS: dict[str, Topic] = {
             ("/connect google", "Gmail and Calendar together. Explains the steps, then opens your browser."),
             ("/connect google add", "Add another account, such as your school one. It needs its own Google client."),
             ("/connect google add --mail-only", "The same without its calendar, such as when that is shared with your main one."),
+            ("/later call the bank tomorrow 9am", "A reminder for yourself. Retep tells you then, with a notification."),
+            ("/later the talk had a good idea about maps", "Without a time, it is a note. /later lists them all."),
+            ("/later done 3", "Take one off."),
             ("/calendar", "A recap of the next day, then the next week."),
             ("/calendar day", "Only the next 24 hours. Also: week, and all for two weeks."),
             ("/calendar 3f9a1c", "One event, with its description and guests. IDs are in the list."),
+            ("/prepare", "Your next meeting: last time, what you said you would do, and what to raise."),
+            ("/prepare budget", "The next meeting with that word in its title."),
             ("/mail", "Unread mail in Primary, from all your inboxes together. Important first."),
             ("/mail --all", "Also what was left out: updates, promotions, social, forums and newsletters."),
             ("/mail 7b02de", "Open one message. It stays unread, and Retep does not keep what it says."),
@@ -312,10 +320,10 @@ MORE = {
 
 # Every command, by what it is for, as /help lists them.
 GROUPS: dict[str, list[str]] = {
-    "YOUR DAY": ["today", "week", "do", "last", "ask", "work", "todo", "triage", "goals", "harvest", "calendar", "mail", "assignments", "school", "notes"],
-    "YOUR PROJECTS": ["status", "back", "projects", "github", "folders"],
+    "YOUR DAY": ["morning", "today", "plan", "week", "do", "last", "ask", "work", "later", "todo", "triage", "goals", "harvest", "calendar", "prepare", "mail", "assignments", "school", "notes"],
+    "YOUR PROJECTS": ["status", "back", "quiet", "projects", "github", "folders"],
     "AGENTS AND JOBS": [
-        "run", "night", "jobs", "watch", "review", "logs", "resume", "approve", "stop", "remember", "forget",
+        "run", "night", "jobs", "watch", "review", "logs", "resume", "approve", "stop", "learn", "remember", "forget",
         "context", "agents", "sessions", "handoff", "usage", "scoreboard", "skydive",
     ],
     "SETTINGS": ["init", "connect", "eli5", "notify", "inbox", "awake", "banner", "doctor", "daemon"],
