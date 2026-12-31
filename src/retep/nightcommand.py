@@ -146,6 +146,19 @@ def render_night(night: dict, now: float) -> Group:
         if night["waits_until"] is not None and night["waits_until"] > now:
             back = time.strftime("%H:%M", time.localtime(night["waits_until"]))
             parts.append(Text(f"It waits for your plans, and looks again at {back}."))
+    rows, reviews = result_rows(night)
+    add_section(parts, "TO-DOS", grid(rows))
+    if reviews:
+        add_section(parts, "LOOK AT", grid(reviews))
+    if night["ended_at"] is None:
+        parts.append(Text("\nStart no more: retep night stop · Follow it: retep watch", style="dim"))
+    else:
+        parts.append(Text("\nAnother one: retep night start", style="dim"))
+    return Group(*parts)
+
+
+def result_rows(night: dict) -> tuple[list[tuple[str, ...]], list[tuple[str, str]]]:
+    """Return project, state and title of each to-do, and the commands that show what waits for the person."""
     rows = []
     reviews = []
     for item in night["items"]:
@@ -162,11 +175,4 @@ def render_night(night: dict, now: float) -> Group:
             if result["waits_for_you"]:
                 reviews.append((f"retep review {clean(item['job'])}", first_line(item["title"], 50)))
         rows.append((clean(item["project"]), state, title))
-    add_section(parts, "TO-DOS", grid(rows))
-    if reviews:
-        add_section(parts, "LOOK AT", grid(reviews))
-    if night["ended_at"] is None:
-        parts.append(Text("\nStart no more: retep night stop · Follow it: retep watch", style="dim"))
-    else:
-        parts.append(Text("\nAnother one: retep night start", style="dim"))
-    return Group(*parts)
+    return rows, reviews

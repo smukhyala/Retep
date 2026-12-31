@@ -9,7 +9,7 @@ from concurrent.futures import ThreadPoolExecutor
 from rich.console import Console, Group
 from rich.text import Text
 
-from retep import canvascommands, client, commands, docommand, github, goalcommands, googlecommands, todocommands
+from retep import canvascommands, client, commands, docommand, github, goalcommands, googlecommands, todo, todocommands
 from retep.collectors.google import confirmation
 from retep.render import (
     DAY, add_due, add_ended_jobs, add_section, add_waiting_jobs, ago, clean, due_items, due_words, event_rows, first_line, grid,
@@ -183,6 +183,8 @@ def first_items(chosen: dict, now: float) -> list[dict]:
         else:
             add(later, f"Start {text}", "assignment", assignment)
     for item in chosen["todos"]:
+        if item.get("category") == todo.WAITING:
+            continue  # Somebody else has to do it.
         words = due_words(item["due"], now)
         text = f"{first_line(item['title'], 70)} ({words}) · to-do {item['id']}"
         if _is_long_late(item, now):

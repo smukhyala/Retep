@@ -26,23 +26,27 @@ class ShiftRequest(BaseModel):
     token_limit: int | None = Field(default=None, ge=1)
 
 
+def with_results(state: dict | None, jobs: JobStore, now: float) -> dict | None:
+    """Add "result" to each item of a shift, as GET /night has it, and return the shift."""
+    if state is None:
+        return None
+    for item in state["items"]:
+        item["result"] = None
+        if item["job"] is not None:
+            job = jobs.job(item["job"])
+            item["result"] = {
+                "state": job_state(waiting.add_to(paths_to_text(asdict(job))), now),
+                "did": "" if job.report is None else job.report.did,
+                "waits_for_you": nightshift.waits_for_you(job),
+            }
+    return state
+
+
 def add_night_routes(app: FastAPI, night: nightshift.NightShift, jobs: JobStore, config: Config) -> None:
     """Add them to the application."""
 
     def shown() -> dict:
-        now = time.time()
-        state = nightshift.load()
-        if state is not None:
-            for item in state["items"]:
-                item["result"] = None
-                if item["job"] is not None:
-                    job = jobs.job(item["job"])
-                    item["result"] = {
-                        "state": job_state(waiting.add_to(paths_to_text(asdict(job))), now),
-                        "did": "" if job.report is None else job.report.did,
-                        "waits_for_you": nightshift.waits_for_you(job),
-                    }
-        return {"night": state, "offered": night.offered()}
+        return {"night": with_results(nightshift.load(), jobs, time.time()), "offered": night.offered()}
 
     @app.get("/night")
     def get_night() -> dict:

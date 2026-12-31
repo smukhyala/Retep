@@ -691,3 +691,10 @@ def test_the_opening_screen_shows_no_goals(store, goal_store):
     stored = home.read(AT)
     text = show(home.render_home(stored, AT))
     assert stored["chosen"]["goals"] == [] and "Swim" not in text and "GOALS" not in text
+
+
+def test_what_you_only_wait_for_is_not_put_first():
+    items = [todo_item(1, "Bob sends the contract", NOW + 3600, category="Waiting on"), todo_item(2, "Send the form", NOW + 7200)]
+    chosen = today.pick({"jobs": [], "todos": items}, NOW)
+    assert [thing["about"]["id"] for thing in today.first_items(chosen, NOW)] == [2]
+    assert "Bob sends the contract" in show(today.render_today(chosen, {}, NOW))

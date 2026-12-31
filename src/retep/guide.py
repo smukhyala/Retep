@@ -26,6 +26,7 @@ TOPICS: dict[str, Topic] = {
         "Your day on one screen, and answers about your own work.",
         [
             ("/today", "Calendar, what is due, goals that need you, mail, pull requests, issues, and what to do first. Uses no AI."),
+            ("/morning", "What agents did overnight, your day by the clock, and what to start with."),
             ("/plan", "Your part goes into your free hours, and agents start theirs."),
             ("/week", "The next seven days: events, what is due, and the free time between events. Uses no AI."),
             (
@@ -35,7 +36,6 @@ TOPICS: dict[str, Topic] = {
             ('/today "what can wait until Monday"', "In quotation marks after a command, a request about what that shows."),
             ("/ask What did I leave unfinished last week?", "Codex answers from facts about your projects and jobs, and says which."),
             ("/do 1", "Act on the first thing in that list: opens it, or suggests a job and asks first."),
-            ("/work email Sam the plots by Friday, finish hw5", "Put what is on your mind on the list."),
         ],
         ["/ask sends Codex nothing from your to-dos, goals, accounts or courses, unless you add --personal. A request without /ask does."],
     ),
@@ -314,7 +314,7 @@ MORE = {
 
 # Every command, by what it is for, as /help lists them.
 GROUPS: dict[str, list[str]] = {
-    "YOUR DAY": ["today", "plan", "week", "do", "last", "ask", "work", "todo", "triage", "goals", "harvest", "calendar", "mail", "assignments", "school", "notes"],
+    "YOUR DAY": ["morning", "today", "plan", "week", "do", "last", "ask", "work", "todo", "triage", "goals", "harvest", "calendar", "mail", "assignments", "school", "notes"],
     "YOUR PROJECTS": ["status", "back", "quiet", "projects", "github", "folders"],
     "AGENTS AND JOBS": [
         "run", "night", "jobs", "watch", "review", "logs", "resume", "approve", "stop", "remember", "forget",
