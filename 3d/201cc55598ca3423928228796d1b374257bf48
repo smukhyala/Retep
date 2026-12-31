@@ -1,0 +1,33 @@
+src/retep/commands.py
+  s_44cc3163746787::t_ee210c7d6b56b5 48,696-700
+src/retep/completion.py
+  s_44cc3163746787::t_4d9e3f64266d67 125
+src/retep/daemon.py
+  s_44cc3163746787::t_43178ca8ebbd9b 21-22,64,116-119,279-285
+src/retep/guide.py
+  s_44cc3163746787::t_f8f8437b62bda4 109-110,127,309
+src/retep/plainwords.py
+  s_44cc3163746787::t_0ec35a4f3d26a1 38-39,85-89,101-102,134
+src/retep/whereleft.py
+  s_44cc3163746787::t_27e431034ffb46 1-276
+tests/test_back.py
+  s_44cc3163746787::t_f72ccd71ba474c 1-128
+tests/test_cli.py
+  s_44cc3163746787::t_89c7db9ae24b5b 121
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "3d201cc55598ca3423928228796d1b374257bf48",
+  "prompts": {},
+  "sessions": {
+    "s_44cc3163746787": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "e0d0f859-4386-454f-a209-13408c6c523e",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "smukhyala <smukhyala@gmail.com>"
+    }
+  }
+}
