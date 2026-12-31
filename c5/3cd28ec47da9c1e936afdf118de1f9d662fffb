@@ -1,0 +1,67 @@
+README.md
+  s_44cc3163746787::t_1d41551a28c4f0 5,7,9-14,16,20,30,57,59,61-69,71,73,75-82,84,86,88-89,91,93,95,97,99,101-105,107-119,133
+docs/commands.md
+  s_44cc3163746787::t_ecc470fbdcda57 1-103
+docs/decisions.md
+  s_44cc3163746787::t_3c29da34353ab7 437,447-454
+docs/jobs.md
+  s_44cc3163746787::t_5ea084d45cbb9c 1-25
+docs/superpowers/specs/2026-12-28-goals-design.md
+  s_44cc3163746787::t_1bd3ce4f2eff15 59
+docs/what-retep-touches.md
+  s_44cc3163746787::t_9bb926b1e92b80 62-63
+src/retep/askcommand.py
+  s_44cc3163746787::t_753aa309d7ae62 30,68-69,80
+src/retep/commands.py
+  s_44cc3163746787::t_854f8c4d1a447b 39,112-120,126-128,728
+src/retep/daemon.py
+  s_44cc3163746787::t_5b04ffaef3d919 27-31,62,124-128,321,324-326,330-358,363
+src/retep/goalcommands.py
+  s_44cc3163746787::t_22835a29550001 15-16,86-94,469-470,757-760,809,813-855
+src/retep/goalfacts.py
+  s_44cc3163746787::t_5b5060a13bf6a5 1-84
+src/retep/goalstore.py
+  s_44cc3163746787::t_dda97e3f991133 167,372-373,385
+src/retep/goalwords.py
+  s_44cc3163746787::t_d79581cf01347b 65-95,124,126
+src/retep/guide.py
+  s_44cc3163746787::t_a3f4da9bf061d7 31-32,34-35,40,75,84-85,253
+src/retep/plainwords.py
+  s_44cc3163746787::t_ae3cf1445424b7 1-168
+src/retep/reasoner/base.py
+  s_44cc3163746787::t_4a98c865b7e142 34-39
+src/retep/reasoner/codex.py
+  s_44cc3163746787::t_54d90394eda4db 12,67-90,110-133
+src/retep/repl.py
+  s_44cc3163746787::t_a5a95abb8099e7 59,69-71,82,91-104
+tests/test_cli.py
+  s_44cc3163746787::t_d1cd0878e817b7 291,296
+tests/test_goalcommands.py
+  s_44cc3163746787::t_64a4fa3421f42d 158,170
+tests/test_goaldays.py
+  s_44cc3163746787::t_35420ee45f74fa 1-64
+tests/test_goals_private.py
+  s_44cc3163746787::t_f0b17194e2b0af 1,126,128-131
+tests/test_guide.py
+  s_44cc3163746787::t_f1bc261d2894b7 39,87
+tests/test_jobcommands.py
+  s_44cc3163746787::t_efe51c0ab633b7 466-467
+tests/test_plainwords.py
+  s_44cc3163746787::t_811a015d8d8958 1-292
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "c53cd28ec47da9c1e936afdf118de1f9d662fffb",
+  "prompts": {},
+  "sessions": {
+    "s_44cc3163746787": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "e0d0f859-4386-454f-a209-13408c6c523e",
+        "model": "unknown"
+      },
+      "human_author": "smukhyala <smukhyala@gmail.com>"
+    }
+  }
+}
