@@ -41,6 +41,7 @@ from retep import (
     plainwords,
     projectpage,
     pythonchoice,
+    quiet,
     render,
     review,
     scoreboard,
@@ -870,6 +871,11 @@ COMMANDS: dict[str, Command] = {
         jobcommands.run_logs,
     ),
     "stop": Command("stop", "Stop a job: stop <id>.", jobcommands.run_stop, any_version=True),
+    "quiet": Command(
+        "quiet",
+        "Projects you left without a word: go on, park or drop each. Park keeps where you were for later: quiet park <project> [note]",
+        quiet.run_quiet,
+    ),
     "resume": Command(
         "resume",
         "Give a job another attempt: resume <id> [message]. Options: --agent, --after-reset.",

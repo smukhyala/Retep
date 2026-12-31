@@ -107,6 +107,8 @@ TOPICS: dict[str, Topic] = {
             ("/status yesterday", "What happened since yesterday: commits, merged work, jobs and to-dos, by project."),
             ("/projects", "Every project Retep found."),
             ("/back", "What you left unfinished: work that is not committed or pushed."),
+            ("/quiet", "Projects you left without a word, one by one: go on, park or drop."),
+            ("/quiet park PuzzleEngine Waiting for the new API", "Keep where you were, for when you are back in some months."),
             ("/back PuzzleEngine", "Where was I? What you were doing there, where you stopped and what is next. Codex reads your last conversations there for it."),
             (
                 "/projects PuzzleEngine",
@@ -313,7 +315,7 @@ MORE = {
 # Every command, by what it is for, as /help lists them.
 GROUPS: dict[str, list[str]] = {
     "YOUR DAY": ["today", "plan", "week", "do", "last", "ask", "work", "todo", "triage", "goals", "harvest", "calendar", "mail", "assignments", "school", "notes"],
-    "YOUR PROJECTS": ["status", "back", "projects", "github", "folders"],
+    "YOUR PROJECTS": ["status", "back", "quiet", "projects", "github", "folders"],
     "AGENTS AND JOBS": [
         "run", "night", "jobs", "watch", "review", "logs", "resume", "approve", "stop", "remember", "forget",
         "context", "agents", "sessions", "handoff", "usage", "scoreboard", "skydive",

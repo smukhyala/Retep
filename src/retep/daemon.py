@@ -19,7 +19,9 @@ Routes, all JSON. This is the contract between daemon, client and commands:
                             projects as GET /projects does, without "allowed" and "looking"
     POST /projects/relink   body {"name", "path"}; refreshes, returns the same as POST /projects
     POST /projects/back     body {"name"}; {"page": as projectpage.read, "sessions", "story":
-                            {"were", "stopped", "next": [str]} | null, "error": str | null}
+                            {"were", "stopped", "next": [str]} | null, "error": str | null,
+                            "parked": {"at", "note"} | null}
+    POST /projects/park     body {"name", "note"}; {"project", "at", "note", "story", "error"}, which is kept
     POST /roles             body {"default_agent": str, "team": {role: agent}}; saves which agent
                             does what, and returns the same. A role left out stays as it is
     POST /explain           {"statements": [{"text", "fact_ids"}], "facts": [Fact], "error": str | null}
@@ -117,6 +119,10 @@ class RelinkRequest(BaseModel):
 
 class NameRequest(BaseModel):
     name: str = Field(min_length=1, max_length=200)
+
+
+class ParkRequest(NameRequest):
+    note: str = Field(default="", max_length=2000)
 
 
 class MarkRequest(BaseModel):
@@ -283,6 +289,13 @@ def create_app(
     def back(body: NameRequest):
         try:
             return whereleft.tell(body.name, time.time(), reasoners.get_reasoner(REASONER))
+        except (ValueError, OSError) as error:
+            return _refusal(_one_line(error))
+
+    @app.post("/projects/park")
+    def park(body: ParkRequest):
+        try:
+            return whereleft.park(body.name, body.note, time.time(), reasoners.get_reasoner(REASONER))
         except (ValueError, OSError) as error:
             return _refusal(_one_line(error))
 
