@@ -33,6 +33,7 @@ from retep import (
     jobcommands,
     launchd,
     launcher,
+    nightcommand,
     notecommands,
     paths,
     phonecommands,
@@ -778,6 +779,11 @@ COMMANDS: dict[str, Command] = {
         "school",
         "List your courses and the documents changed last, from your school folder.",
         connectcommands.run_school,
+    ),
+    "night": Command(
+        "night",
+        "Agents work through to-dos you choose while you sleep. In the morning: what is ready to look at. Also: night start, night stop",
+        nightcommand.run_night,
     ),
     "notes": Command(
         "notes",

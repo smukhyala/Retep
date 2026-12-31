@@ -452,3 +452,27 @@ C1 to C6 are in the [plan](superpowers/plans/2026-12-22-retep-4-claude.md#decisi
   - If wrong: a good suggestion is dropped now and then, and the person types the command.
 - **G8** Retep counts the weekdays of a habit itself, and the model only says what the counts mean. Today counts only once it is logged.
   - Why: Models miscount long lists.
+
+## Back, the night shift and the scoreboard
+
+- **B1** `back <project>` has Codex tell the story, from Retep's facts and the end of the last three conversations there. The facts and the command to go on show also without an answer. `back` alone asks no model.
+  - Why: Commits say what was done, and only the conversation says what was being tried.
+  - If wrong: `projects <name>` shows the same facts without a model.
+- **B2** Nothing of the story is stored, and a to-do that somebody else worded is not in the prompt.
+  - Why: The first step it suggests can be handed to agents, so a mail must not word it (I34).
+  - If wrong: a to-do from mail is missing in the story, and still in `todo`.
+- **N1** A night shift is for one night, begins only when the person chooses its to-dos, and offers only those they typed, about an allowed repository.
+  - Why: It spends plan and writes code with nobody there. A setting that is forgotten would do so every night.
+  - If wrong: typing `night` each evening is a nuisance, and a schedule can be added.
+- **N2** Its jobs run one after the other, each by a team, and each from the commit that is checked out, not from the one before.
+  - Why: Each branch can be reviewed and dropped alone. Two teams at once would use a plan up without anybody noticing.
+  - If wrong: two to-dos about the same lines clash when the second is merged.
+- **N3** A job starts only while each plan that is used has 30% left, or 10% in a window that resets before the morning. If one agent has no room, the other does all roles. If none has, it waits for a reset before the morning, or ends.
+  - Why: What is left at a reset is lost, and the rest is the person's for the day. The numbers are guesses. One job can still use more than the share, up to its token limit.
+  - If wrong: `nightshift.KEPT`.
+- **N4** Three failed jobs in a row end it. A used up plan does not count.
+  - Why: Then something is wrong with the setup, and each try costs tokens.
+  - If wrong: the rest of the to-dos wait for the next night.
+- **N5** The Mac is kept awake for a shift, also with `awake off`, but only on power.
+  - Why: Starting one is a clear wish for that. A drained battery is worse than a lost night.
+  - If wrong: with the lid closed the Mac sleeps anyway, and the shift goes on when it wakes, if it is not morning yet.

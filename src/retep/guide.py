@@ -165,6 +165,12 @@ TOPICS: dict[str, Topic] = {
                 "/run PuzzleEngine Fix the failing check --from origin/parser",
                 "Start from another branch. If it is not yours, Retep asks before setup runs its code.",
             ),
+            (
+                "/night",
+                "Before bed: choose to-dos that teams do one after the other until 7:00. In the morning: what is ready to look at.",
+            ),
+            ("/night start --until 6 --limit 500k", "End earlier, and give each job a lower limit."),
+            ("/night stop", "Start no more. The job at work goes on."),
             ("/remember PuzzleEngine We chose SQLite, so add no other database", "Tell every agent from now on."),
             ("/remember --everywhere Use explicit loops", "The same for all projects."),
             ("/remember", "All your notes, with numbers."),
@@ -308,7 +314,7 @@ GROUPS: dict[str, list[str]] = {
     "YOUR DAY": ["today", "week", "do", "last", "ask", "work", "todo", "triage", "goals", "harvest", "calendar", "mail", "assignments", "school", "notes"],
     "YOUR PROJECTS": ["status", "back", "projects", "github", "folders"],
     "AGENTS AND JOBS": [
-        "run", "jobs", "watch", "review", "logs", "resume", "approve", "stop", "remember", "forget",
+        "run", "night", "jobs", "watch", "review", "logs", "resume", "approve", "stop", "remember", "forget",
         "context", "agents", "sessions", "handoff", "usage", "skydive",
     ],
     "SETTINGS": ["init", "connect", "eli5", "notify", "inbox", "awake", "banner", "doctor", "daemon"],

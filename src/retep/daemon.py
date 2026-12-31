@@ -34,7 +34,7 @@ Routes, all JSON. This is the contract between daemon, client and commands:
 
 The routes for jobs are listed in jobroutes, those for phone access in phoneroutes, and
 those for the folders Retep looks in in folders, those for Canvas in canvasroutes,
-those for Google in googleroutes, those for to-dos in todoroutes, those for goals in goalroutes, those for finished work, notes and notifications in
+those for Google in googleroutes, those for to-dos in todoroutes, those for goals in goalroutes, those for the night shift in nightroutes, those for finished work, notes and notifications in
 workroutes, and those for Granola and school in connectroutes.
 
 A request that cannot be done answers 400 with {"detail": "<one line to show>"}.
@@ -61,7 +61,7 @@ from pydantic import BaseModel, Field
 
 from retep import collectors  # noqa: F401  (registers the built-in collectors)
 from retep import config as settings
-from retep import claude_cli, codex_cli, folders, goalfacts, launcher, liveconfig, paths, processes, setupcheck, status, todo, whereleft
+from retep import claude_cli, codex_cli, folders, goalfacts, launcher, liveconfig, nightshift, paths, processes, setupcheck, status, todo, whereleft
 from retep.agents import base as agents_base
 from retep.awake import KeepAwake, is_on_power, start_caffeinate
 from retep.canvasroutes import add_canvas_routes
@@ -80,6 +80,8 @@ from retep.jobroutes import add_routes
 from retep.jobstore import JobStore
 from retep.landing import Landing
 from retep.models import CollectorError, Fact
+from retep.nightroutes import add_night_routes
+from retep.nightshift import NightShift
 from retep.notifier import Notifier
 from retep.phoneroutes import add_phone_routes
 from retep.reasoner import base as reasoners
@@ -152,6 +154,7 @@ def create_app(
     notifier: Notifier | None = None,
     harvester: Harvester | None = None,
     goals: GoalStore | None = None,
+    night: NightShift | None = None,
 ) -> FastAPI:
     """Build the application around an open store.
 
@@ -404,6 +407,8 @@ def create_app(
         add_todo_routes(app, harvester, config)
     if goals is not None:
         add_goal_routes(app, goals)
+    if night is not None and jobs is not None:
+        add_night_routes(app, night, jobs, config)
     if inbox is not None and awake is not None:
         add_phone_routes(app, inbox, awake, config)
 
@@ -500,6 +505,7 @@ def _serve_with_phone(
     """Serve requests while phone jobs are taken and the Mac is kept awake, if turned on."""
     inbox = Inbox(runner, jobs, store, config, FolderChannel)
     awake = KeepAwake(jobs, config, is_on_power, start_caffeinate)
+    awake.night = nightshift.is_on
     todos = TodoStore(paths.db_path())
     goals = GoalStore(paths.db_path())
     _settle_lists(config, todos)
@@ -508,12 +514,14 @@ def _serve_with_phone(
         lambda now: _due(store, config, harvester, now), lambda now: _open_habits(goals, now)
     )
     landing = Landing(jobs, store)
+    night = NightShift(store, jobs, runner, config, todos, tell=notifier.tell)
     try:
         landing.start()
         inbox.start()
         awake.start()
         harvester.start()
-        app = create_app(store, config, runner, jobs, inbox, awake, notifier, harvester, goals)
+        night.start()
+        app = create_app(store, config, runner, jobs, inbox, awake, notifier, harvester, goals, night)
         _make_server(app).run(sockets=[listener])
     finally:
         # The helper goes first: closing the inbox can take seconds.
@@ -525,6 +533,7 @@ def _serve_with_phone(
                 # The store it asks is closed next.
                 notifier.close()
                 harvester.close()
+                night.close()
                 todos.close()
                 goals.close()
             finally:

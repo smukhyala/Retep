@@ -10,7 +10,7 @@ from dataclasses import asdict
 from rich.console import Group, RenderableType
 from rich.text import Text
 
-from retep import config, launcher, paths, status, today, todocommands, triage, waiting
+from retep import config, launcher, nightshift, paths, status, today, todocommands, triage, waiting
 from retep.jobstore import JobStore, paths_to_text
 from retep.render import add_section, age, clean, due_when, event_rows, first_line, grid, header, primary
 from retep.store import Store
@@ -63,7 +63,7 @@ def read(now: float) -> dict:
     return {
         "view": view, "jobs": jobs, "chosen": chosen, "first": first,
         "listed": also_to_do(todos, chosen["due_this_week"], first, now), "open": len(todos),
-        "to_sort": len(to_sort),
+        "to_sort": len(to_sort), "night": nightshift.line(now),
     }
 
 
@@ -132,6 +132,8 @@ def render_home(stored: dict, now: float, limit: int = MAX_LISTED) -> Renderable
         need = "1 needs" if stored["to_sort"] == 1 else f"{stored['to_sort']} need"
         parts.append(Text(f"  {need} a quick decision: /triage", style="dim"))
     parts.append(Text(""))
+    if stored.get("night"):
+        parts.append(Text(stored["night"]))
     parts += _other_lines(stored, now)
     tips = "/today checks your accounts too · /guide · /help"
     parts.append(Text(("/do 1 begins the first · " if rows else "") + tips, style="dim"))

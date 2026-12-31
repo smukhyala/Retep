@@ -79,6 +79,7 @@ Google needs a client of your own, which takes some minutes the first time. `ret
 | `/todo`, `/work <what is on your mind>` | your to-do list, which sorts itself |
 | `/goals` | your habits, yearly goals and resolutions, and how you stand |
 | `/status` | every project of yours, and what you last did in it |
+| `/back <project>` | where you were in a project you left: what you were doing, where you stopped and what is next |
 | `/agents`, `/usage` | which agents are at work, and what is left of your plans |
 
 ## Just say it
@@ -93,6 +94,8 @@ Text in quotation marks after a command that shows something always goes to Code
 ## Your agents
 
 `/run <project> <task>` puts a team on it: one agent plans, others do the work, and others test and review it. They work in their own copies of your repository. Nothing is merged, and nothing is pushed unless you agree to a pull request in `/review`.
+
+`/night` is for when you go to bed. Choose from your to-dos, and teams work through them one after the other until the morning, with plan allowance you would not have used. You wake up to branches to review. It keeps 30% of a plan for your day, unless the plan resets before you are up. Leave the Mac on power with its lid open.
 
 `/watch` shows them live, `/handoff` goes on with a Claude session in Codex or the other way, and `/remember` tells every agent what you decided. Your projects, history and notes stay when you change agents. [More on jobs](docs/jobs.md).
 

@@ -79,7 +79,7 @@ TEAM_OVER = ["succeeded", "cancelled"]  # The person cannot let such a team go o
 # How the submission IDs of a team's agents begin, which JobStore.add_child makes.
 TEAM_PREFIX = "team:"
 # Where jobs come from that start with nobody at the Mac to ask.
-UNWATCHED = (PHONE, "todo")
+UNWATCHED = (PHONE, "todo", "night")
 # In the job's folder while its worktree is made and not yet recorded.
 COPY_MARK = "making-worktree"
 COPY_SECONDS = 0.2  # to wait for another copy of the project before a job goes back to the queue
