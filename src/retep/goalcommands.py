@@ -12,8 +12,8 @@ from rich.console import Console, Group
 from rich.table import Table
 from rich.text import Text
 
-from retep import client, goalreading, goals, goalwords, jobcommands, todo
-from retep.goalstore import BACK_DAYS
+from retep import client, goalreading, goals, goalwords, jobcommands, plainwords, todo
+from retep.goalstore import BACK_DAYS, check_day
 from retep.render import clean, first_line, grid
 
 USAGES = {
@@ -83,6 +83,15 @@ def run_goals(args: list[str], as_json: bool) -> int:
                 goal = _choose(goalwords.find(active, rest), " ".join(rest), can_ask)
                 return _move(daemon, goal, "dropped", None, as_json)
             return _reword(daemon, active, verb, rest, as_json, can_ask)
+        words = " ".join(args).split()
+        active = daemon.get("/goals")["goals"]
+        if goalwords.find(active, words):
+            return _page(daemon, " ".join(args), as_json, can_ask)
+        said = _habit_days(active, words)
+        if said is not None:
+            return _log_days(daemon, *said, as_json)
+        if len(words) >= plainwords.FEWEST and not goalwords.find(daemon.get("/goals?all=1")["goals"], words):
+            return plainwords.run_request(" ".join(words), "goals", as_json)
         return _page(daemon, " ".join(args), as_json, can_ask)
     except _Left:
         _say("Nothing was changed.")
@@ -457,6 +466,8 @@ def _hints(active: list[dict]) -> list[str]:
         examples.append(f"goals log {_short_name(amount, active)} {number}")
     if examples:
         hints.append("Log: " + ", ".join(examples))
+        if habit is not None:
+            hints.append(f"Another day: goals done {_short_name(habit, active)} yesterday, or tue and thu")
     elif active:
         hints.append("Done with one: goals done <n>")
     if hints:
@@ -743,6 +754,10 @@ def _log(daemon, active: list[dict], verb: str, words: list[str], as_json: bool,
     name = " ".join(words)
     typed = words
     day = None
+    said = _habit_days(active, words)
+    # One day at the end is read below, where it may also be part of an amount.
+    if said is not None and (len(said[1]) > 1 or goalwords.split_day(words, today)[1] is None):
+        return _log_days(daemon, *said, as_json)
     if not _is_title(active, name):
         left, day = goalwords.split_day(words, today)
         # "monday" may also be a word of the title.
@@ -790,13 +805,52 @@ def _log(daemon, active: list[dict], verb: str, words: list[str], as_json: bool,
     answer = daemon.post(f"/goals/{number}/log", {"value": value, "day": (day or today).isoformat()})
     if as_json:
         jobcommands._print_json(answer)
-    elif answer["entry"] is None:
-        _say(f"{_short_day(day or today)} is logged already. {_stands(answer['goal'], False)}")
     else:
-        _say(_stands(answer["goal"], answer["met"], day))
-        for also in answer["also"]:
-            _say(f"That counts as cardio too. {_stands(also, False, day)}")
+        _say_logged(answer, day or today)
     return 0
+
+
+def _habit_days(active: list[dict], words: list[str]) -> tuple[dict, list[date]] | None:
+    """Return the one habit and the days that "gym tue and thu" or "yesterday gym" name, or None.
+
+    A day that is also a word of a title is part of the name.
+    """
+    today = date.fromtimestamp(time.time())
+    if goalwords.find(active, words):
+        return None
+    rest, day = goalwords.split_day(words, today)
+    days = [day]
+    found = [] if day is None else goalwords.find(active, rest)
+    if not found:
+        rest, days = goalwords.split_days(words, today)
+        found = goalwords.find(active, rest) if days else []
+    if len(found) != 1 or found[0]["kind"] != "habit":
+        return None
+    return found[0], days
+
+
+def _log_days(daemon, goal: dict, days: list[date], as_json: bool) -> int:
+    """Log days of a habit: all of them, or none if one cannot be logged."""
+    for day in days:
+        check_day(day, time.time())
+    answers = []
+    for day in days:
+        answers.append(daemon.post(f"/goals/{goal['id']}/log", {"value": 1, "day": day.isoformat()}))
+    if as_json:
+        jobcommands._print_json(answers[0] if len(answers) == 1 else {"logged": answers})
+        return 0
+    for day, answer in zip(days, answers, strict=True):
+        _say_logged(answer, day)
+    return 0
+
+
+def _say_logged(answer: dict, day: date) -> None:
+    if answer["entry"] is None:
+        _say(f"{_short_day(day)} is logged already. {_stands(answer['goal'], False)}")
+        return
+    _say(_stands(answer["goal"], answer["met"], day))
+    for also in answer["also"]:
+        _say(f"That counts as cardio too. {_stands(also, False, day)}")
 
 
 def _which_day(goal: dict, typed: list[str], day: date, today: date) -> tuple[list[str], date]:

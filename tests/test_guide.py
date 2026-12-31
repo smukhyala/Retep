@@ -36,7 +36,7 @@ def test_every_example_is_a_command_that_exists():
     seen = set()
     for topic in guide.TOPICS.values():
         for example, _ in topic.examples:
-            if example == "/":
+            if example == "/" or repl._is_request(example):
                 continue
             assert example.startswith("/")
             words = repl.split_line(example)
@@ -84,7 +84,7 @@ def test_help_for_one_command_explains_only_that():
 
 def test_every_command_in_the_docs_exists():
     root = Path(__file__).parent.parent
-    for name in ["README.md", "docs/what-retep-touches.md"]:
+    for name in ["README.md", "docs/commands.md", "docs/jobs.md", "docs/what-retep-touches.md"]:
         words = re.findall(r"(?<![\w/])retep +([a-z]\w*)", (root / name).read_text(encoding="utf-8"))
         assert words, name
         for word in words:

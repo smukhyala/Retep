@@ -155,6 +155,7 @@ def test_the_picture(shell, picture, monkeypatch, capsys):
         "  5  Learn piano          1 of 3 · next: one sonata",
         "",
         "Log: goals done swim, goals log books 1",
+        "Another day: goals done swim yesterday, or tue and thu",
     ]
     # Its longest line has 86 columns, so at 80 the columns move together.
     assert shown(shell, monkeypatch, capsys, 80) == [
@@ -166,6 +167,7 @@ def test_the_picture(shell, picture, monkeypatch, capsys):
         "  5  Learn piano          1 of 3 · next: one sonata",
         "",
         "Log: goals done swim, goals log books 1",
+        "Another day: goals done swim yesterday, or tue and thu",
     ]
 
 

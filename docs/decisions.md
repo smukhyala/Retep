@@ -434,7 +434,7 @@ C1 to C6 are in the [plan](superpowers/plans/2026-12-22-retep-4-claude.md#decisi
 - **G2** When the rules are unsure, the goal becomes a plain one with steps, without a number or a date, with a hint. It is never an error.
   - Why: A guessed target or day would show the person as behind on something they never said.
   - If wrong: the person adds the number or the day with `goals edit`.
-- **G3** Goals and entries stay on this Mac. Retep gives them to no model and no agent: not to `ask` (also with `--personal`), `status --explain`, `work`, the search for to-dos, a job, `context`, the phone or its log. An error about goals is logged by its kind only. Only `goals`, `today` and the evening notification show them, and `today` never puts one in DO FIRST.
+- **G3** Goals and entries go to a model only when the person asks something: in their own words, or with `ask --personal`. See G6. They go to no agent, and not to `ask` alone, `status --explain`, `work`, the search for to-dos, a job, `context`, the phone or its log. An error about goals is logged by its kind only. Otherwise only `goals`, `today` and the evening notification show them, and `today` never puts one in DO FIRST.
   - Why: A resolution is more private than a task, and nothing Retep does for an agent needs one. SQLite and others put what they read into the text of an error.
   - If wrong: `tests/test_goals_private.py` lists each way out.
   - Left: the evening notification shows habits' titles on the Mac's screen. A session that the person opened, and that may read their files, can read Retep's database and typing history like any other file. One that runs `retep today` or `retep goals` reads the goals, as it can read the to-dos.
@@ -444,3 +444,11 @@ C1 to C6 are in the [plan](superpowers/plans/2026-12-22-retep-4-claude.md#decisi
 - **G5** What is typed about goals is kept in the typing history, as what is typed about to-dos is.
   - Why: The up arrow is how a log is repeated, and the file is readable only by the person.
   - If wrong: `interface._History` is the only place that decides.
+- **G6** A line that is no command goes to the model with all that `ask --personal` has, and so does what is in quotation marks after a command that shows something. After `/goals`, only goals go.
+  - Why: Sanjay asked for it on 31 December 2026, and said that giving up some privacy for it is fine. Until then no goal went to a model.
+  - If wrong: `repl._is_request` and `plainwords.meant` decide what is a request, and `daemon.request` what goes along.
+- **G7** The model may only suggest commands that `plainwords` lists. Those that show something run at once, and those that change something after Enter. A task for an agent, a note and a to-do must consist of words that the person typed.
+  - Why: The subject of a mail is among the facts, and anybody can write one. It must not reach an agent as a task (I34), not even as a suggestion that is confirmed in haste.
+  - If wrong: a good suggestion is dropped now and then, and the person types the command.
+- **G8** Retep counts the weekdays of a habit itself, and the model only says what the counts mean. Today counts only once it is logged.
+  - Why: Models miscount long lists.

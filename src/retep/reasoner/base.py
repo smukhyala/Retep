@@ -31,6 +31,12 @@ class Reasoner(ABC):
         """Answer a question from the facts alone, as explain does."""
         raise ReasonerError(f"{self.name} cannot answer questions.")
 
+    def request(
+        self, text: str, about: str | None, facts: list[Fact], project_names: dict[str, str]
+    ) -> tuple[list[Statement], list[str]]:
+        """Answer the person's own words, typed after the command about, and suggest commands of plainwords."""
+        raise ReasonerError(f"{self.name} cannot answer questions.")
+
     def extract(self, prompt: str, schema: dict) -> dict:
         """Return an answer of the schema's form to a prompt that holds all there is to know."""
         raise ReasonerError(f"{self.name} cannot make to-do lists.")

@@ -36,6 +36,7 @@ from retep import (
     notecommands,
     paths,
     phonecommands,
+    plainwords,
     projectpage,
     pythonchoice,
     render,
@@ -108,11 +109,23 @@ def dispatch(name: str, args: list[str]) -> int:
     if "--help" in args[: args.index("--") if "--" in args else None]:
         rest = [name]
         command = COMMANDS["help"]
+    return _run(command, rest, as_json)
+
+
+def request(text: str) -> int:
+    """Answer a line that is no command, with failures in one line as for a command."""
+    return _run(Command("", "", lambda args, as_json: plainwords.run_request(args[0], None, as_json)), [text], False)
+
+
+def _run(command: Command, rest: list[str], as_json: bool) -> int:
     try:
         if command.needs_daemon:
             launcher.ensure_running()
             if not command.any_version:
                 launcher.check_version()
+            said = plainwords.meant(command.name, rest)
+            if said is not None:
+                return plainwords.run_request(said, command.name, as_json)
         return command.run(rest, as_json)
     except UsageError as error:
         _complain(f"Usage: retep {error}")
@@ -712,7 +725,7 @@ COMMANDS: dict[str, Command] = {
     ),
     "ask": Command(
         "ask",
-        "Ask a question about your projects and jobs. --personal adds mail, calendar and courses.",
+        "Ask a question about your projects and jobs. --personal adds your day and goals, as a question without /ask has them.",
         _run_ask,
     ),
     "last": Command("last", "Go back to what you did last: a job, or a question with its answer. Before that: last 2.", _run_last),

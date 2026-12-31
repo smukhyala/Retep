@@ -288,12 +288,12 @@ def test_help_lists_all_and_explains_one(fake, capsys):
 
 
 def test_a_slip_is_answered_with_the_nearest_command(fake, capsys):
-    assert prompt("/stauts", "stauts", "what should I do today") == 0
+    assert prompt("/stauts", "stauts", "blorp") == 0
     lines = capsys.readouterr().err.splitlines()
     assert lines[0] == "There is no command named stauts. Did you mean status? All commands: retep help"
     assert lines[1] == "That is not a command. Did you mean /status?"
     assert lines[4] == "That is not a command."
-    assert "/ask <question>" in lines[5]
+    assert "in your own words" in lines[5]
 
 
 @pytest.mark.parametrize(

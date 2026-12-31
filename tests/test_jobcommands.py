@@ -463,6 +463,8 @@ def test_jobs_lists_and_shows_one(fake):
 
 
 def test_jobs_can_be_narrowed_to_a_project(fake):
+    # A name with a space is looked up, since it could be a question too.
+    fake.answers["/projects"] = {"projects": [{"name": "My App&x"}]}
     fake.answers["/jobs?project=My%20App%26x"] = {"jobs": [job()], "project": "My App&x"}
     fake.answers["/jobs?project=notes"] = {"jobs": [], "project": "notes"}
     assert "TABLE" in shell("jobs", "My App&x").output

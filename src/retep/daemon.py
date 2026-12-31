@@ -24,8 +24,11 @@ Routes, all JSON. This is the contract between daemon, client and commands:
                             where facts are the cited ones. A refresh can give their IDs to
                             other facts, so look them up here and not in an earlier status
     POST /ask               body {"question", "personal": bool}; like /explain, with
-                            "project_names". Only personal lets what came from the person's
-                            accounts and courses go to the reasoner
+                            "project_names". Only personal lets goals, and what came from the
+                            person's accounts and courses, go to the reasoner
+    POST /request           body {"text", "about": the command it was typed after, or null}; like
+                            /ask with personal, and "commands": [str], which plainwords checks.
+                            About goals, only those go to the reasoner
 
 The routes for jobs are listed in jobroutes, those for phone access in phoneroutes, and
 those for the folders Retep looks in in folders, those for Canvas in canvasroutes,
@@ -56,7 +59,7 @@ from pydantic import BaseModel, Field
 
 from retep import collectors  # noqa: F401  (registers the built-in collectors)
 from retep import config as settings
-from retep import claude_cli, codex_cli, folders, launcher, liveconfig, paths, processes, setupcheck, status, todo
+from retep import claude_cli, codex_cli, folders, goalfacts, launcher, liveconfig, paths, processes, setupcheck, status, todo
 from retep.agents import base as agents_base
 from retep.awake import KeepAwake, is_on_power, start_caffeinate
 from retep.canvasroutes import add_canvas_routes
@@ -116,6 +119,11 @@ class MarkRequest(BaseModel):
 class AskRequest(BaseModel):
     question: str = Field(min_length=1, max_length=4000)
     personal: bool = False
+
+
+class PlainRequest(BaseModel):
+    text: str = Field(min_length=1, max_length=4000)
+    about: str | None = Field(default=None, max_length=40)
 
 
 class RolesRequest(BaseModel):
@@ -310,19 +318,49 @@ def create_app(
             done = [] if jobs is None else jobs.jobs()
             notes = [] if jobs is None else jobs.memories()
             todos = [] if harvester is None else harvester.todos.items()
-            return ask_input(
+            facts, names = ask_input(
                 body.question, current_view(), store.facts(), done, body.personal, notes, todos, config.todo_block
             )
+            if body.personal and goals is not None:
+                facts.extend(goalfacts.facts_of(goals, time.time()))
+            return facts, names
 
         return reason(about, lambda reasoner, facts, names: reasoner.ask(body.question, facts, names))
 
-    def reason(about: Callable, put: Callable) -> dict:
-        """Give the reasoner what about returns, and return its answer with the cited facts."""
+    @app.post("/request")
+    def request(body: PlainRequest) -> dict:
+        suggested = []
+
+        def about() -> tuple[list[Fact], dict[str, str]]:
+            own = [] if goals is None else goalfacts.facts_of(goals, time.time())
+            if body.about == "goals":
+                return own, {}
+            done = [] if jobs is None else jobs.jobs()
+            notes = [] if jobs is None else jobs.memories()
+            todos = [] if harvester is None else harvester.todos.items()
+            facts, names = ask_input(
+                body.text, current_view(), store.facts(), done, True, notes, todos, config.todo_block
+            )
+            return facts + own, names
+
+        def put(reasoner, facts: list[Fact], names: dict[str, str]) -> list:
+            statements, found = reasoner.request(body.text, body.about, facts, names)
+            suggested.extend(found)
+            return statements
+
+        # Also without any fact: the first goal may be what is asked for.
+        return {**reason(about, put, True), "commands": suggested}
+
+    def reason(about: Callable, put: Callable, always: bool = False) -> dict:
+        """Give the reasoner what about returns, and return its answer with the cited facts.
+
+        Without any fact it is not asked, unless always says so.
+        """
         names = {}
         try:
             facts, names = about()
             statements = []
-            if facts:
+            if facts or always:
                 statements = put(reasoners.get_reasoner(REASONER), facts, names)
                 statements = reasoners.keep_cited(statements, facts)
             answer = []

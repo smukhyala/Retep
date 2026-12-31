@@ -59,7 +59,8 @@ Retep has no server of its own and sends nothing to its author.
 - **OpenAI, through Codex, when you ask something:**
   - `retep status --explain` sends facts about your active projects.
   - `retep ask` sends those, facts about a quiet project that the question names, your notes from `retep remember`, and the tasks and report summaries of up to 20 jobs.
-  - `retep ask --personal` adds open to-dos, events, mail subjects and senders, assignments, and the names of courses, course files and meeting notes.
+  - `retep ask --personal`, and **everything you type in your own words instead of a command**, or in quotation marks after a command that shows something, adds your open goals with what you logged, open to-dos, events, mail subjects and senders, assignments, and the names of courses, course files and meeting notes. Your request goes along. About `/goals`, only your goals go. Mail from blocked senders and subjects with a sign-in code stay here.
+  - The answer may suggest commands from a short list. One that changes something runs only after you have seen it and pressed Enter.
 - **OpenAI, through Codex, to find to-dos.** Each of these also sends the names of your projects and of your lists.
   - `retep work` and `retep todo add` send what you type, and the open to-dos you typed before.
   - `retep harvest` sends the text you give it, and the open to-dos that you typed or that came from such a text.

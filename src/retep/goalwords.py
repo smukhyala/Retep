@@ -62,6 +62,37 @@ def split_day(words: list[str], today: date) -> tuple[list[str], date | None]:
     return words, None
 
 
+def split_days(words: list[str], today: date) -> tuple[list[str], list[date]]:
+    """Take one or more days off the end, as in "gym tue, thu and yesterday", or else one off the start.
+
+    The days are in the order they were said, each once. At least one other word is left.
+    """
+    rest = []
+    for word in words:
+        # "tue," and "tue ," are one day and the next.
+        if word.strip(","):
+            rest.append(word.rstrip(","))
+    days = []
+    while True:
+        left = rest
+        if days and len(rest) > 1 and rest[-1].casefold() in ("and", "&"):
+            left = rest[:-1]
+        left, day = split_day(left, today)
+        if day is None:
+            break
+        rest = left
+        if day not in days:
+            days.insert(0, day)
+    if not days:
+        for length in (4, 3, 2, 1):
+            if not days and len(rest) > length:
+                day = _day(" ".join(rest[:length]).casefold(), today)
+                if day is not None:
+                    days.append(day)
+                    rest = rest[length:]
+    return rest, days
+
+
 def other_day(words: list[str], today: date) -> tuple[str, date] | None:
     """Return the second reading of an end such as "31 dec 26": the number 31, and the 26th. None if it has only one."""
     if len(words) < 4 or not re.fullmatch(r"\d{1,2}", words[-3]) or not re.fullmatch(r"\d{2}", words[-1]):
@@ -90,9 +121,9 @@ def fraction(words: list[str]) -> tuple[str, float, tuple[int, int]] | None:
 
 
 def _day(text: str, today: date) -> date | None:
-    if text in ("today", "tonight"):
+    if text in ("today", "tonight", "this morning", "this afternoon", "this evening"):
         return today
-    if text == "yesterday":
+    if text in ("yesterday", "last night", "yesterday morning", "yesterday afternoon", "yesterday evening"):
         return today - timedelta(days=1)
     if text == "tomorrow":
         return today + timedelta(days=1)

@@ -56,4 +56,4 @@ Log: goals done swim, goals log books 1
 - The first value logged for a measure is where it starts. Until then it says `Where are you now? goals log <goal> <number>`.
 - `today` shows a GOALS section of at most three lines: habits that need today to be met this week, then what is behind. Nothing of it goes into DO FIRST **(call)**.
 - The one evening notification adds habits that need today and are not logged. It is still one a day, and off until `notify on`.
-- Goals and entries never go to a model, an agent, `context`, `ask`, the phone or a log **(call)**.
+- *Changed on 31 December 2026: they go to a model when the person asks something in their own words. See G6 in the decisions.* Goals and entries never go to a model, an agent, `context`, `ask`, the phone or a log **(call)**.

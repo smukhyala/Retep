@@ -164,7 +164,7 @@ class GoalStore:
         """
         if not math.isfinite(value):
             raise ValueError("That is not a number.")
-        _check_day(day, now)
+        check_day(day, now)
         with self._writing():
             goal = self._one(goal_id)
             if goal["state"] != "active":
@@ -369,7 +369,8 @@ class GoalStore:
                 yield
 
 
-def _check_day(day: date, now: float) -> None:
+def check_day(day: date, now: float) -> None:
+    """Raise ValueError unless something can be logged for this day."""
     today = date.fromtimestamp(now)
     if day > today:
         raise ValueError("That day has not come yet.")
@@ -381,7 +382,7 @@ def _time_on(day: date | None, now: float) -> float:
     """Return now, or noon of an earlier day."""
     if day is None or day == date.fromtimestamp(now):
         return now
-    _check_day(day, now)
+    check_day(day, now)
     return datetime(day.year, day.month, day.day, 12).timestamp()
 
 
